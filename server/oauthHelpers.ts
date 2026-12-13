@@ -14,8 +14,11 @@ export interface TwitchUserProfile {
   profileImageUrl: string;
 }
 
+export type OAuthFlowMode = 'popup' | 'redirect';
+
 interface PendingStateEntry {
   nonceHash: string;
+  mode: OAuthFlowMode;
   expiresAt: number;
 }
 
@@ -54,16 +57,20 @@ function parseOrigin(raw: string | undefined): string | null {
 }
 
 export function getConfiguredOrigins(): string[] {
-  const candidates = [
+  const rawCandidates = [
     process.env['APP_URL'],
     process.env['CLIENT_ORIGIN'],
     process.env['RENDER_EXTERNAL_URL'],
+    'https://le-quiz.fr',
   ];
   const origins: string[] = [];
-  for (const candidate of candidates) {
-    const origin = parseOrigin(candidate);
-    if (origin && !origins.includes(origin)) {
-      origins.push(origin);
+  for (const raw of rawCandidates) {
+    if (!raw) continue;
+    for (const part of raw.split(',')) {
+      const origin = parseOrigin(part);
+      if (origin && !origins.includes(origin)) {
+        origins.push(origin);
+      }
     }
   }
   if (origins.length === 0) {
@@ -110,7 +117,7 @@ function sha256Hex(value: string): string {
   return crypto.createHash('sha256').update(value, 'utf8').digest('hex');
 }
 
-export function createOAuthState(): { state: string; nonce: string } {
+export function createOAuthState(mode: OAuthFlowMode = 'popup'): { state: string; nonce: string } {
   const now = Date.now();
   for (const [key, entry] of pendingStates.entries()) {
     if (entry.expiresAt <= now) pendingStates.delete(key);
@@ -124,27 +131,58 @@ export function createOAuthState(): { state: string; nonce: string } {
   const nonce = crypto.randomBytes(32).toString('hex');
   pendingStates.set(state, {
     nonceHash: sha256Hex(nonce),
+    mode,
     expiresAt: now + STATE_TTL_MS,
   });
   return { state, nonce };
+}
+
+export function popOAuthStateMode(incomingState: string | undefined): OAuthFlowMode {
+  if (!incomingState) return 'popup';
+  const entry = pendingStates.get(incomingState);
+  if (!entry) return 'popup';
+  pendingStates.delete(incomingState);
+  return entry.mode;
+}
+
+export type OAuthStateCheckResult =
+  | { ok: true; mode: OAuthFlowMode }
+  | {
+      ok: false;
+      mode: OAuthFlowMode;
+      reason: 'missing_state' | 'missing_cookie' | 'unknown_state' | 'expired' | 'nonce_mismatch';
+    };
+
+export function consumeOAuthStateDetailed(
+  incomingState: string | undefined,
+  cookieNonce: string | undefined,
+): OAuthStateCheckResult {
+  if (!incomingState) return { ok: false, mode: 'popup', reason: 'missing_state' };
+  const entry = pendingStates.get(incomingState);
+  if (!entry) return { ok: false, mode: 'popup', reason: 'unknown_state' };
+  pendingStates.delete(incomingState);
+  if (entry.expiresAt <= Date.now()) {
+    return { ok: false, mode: entry.mode, reason: 'expired' };
+  }
+  if (!cookieNonce) {
+    return { ok: false, mode: entry.mode, reason: 'missing_cookie' };
+  }
+
+  const expectedBuf = Buffer.from(entry.nonceHash, 'utf8');
+  const actualBuf = Buffer.from(sha256Hex(cookieNonce), 'utf8');
+  const matches =
+    expectedBuf.length === actualBuf.length &&
+    crypto.timingSafeEqual(expectedBuf, actualBuf);
+  return matches
+    ? { ok: true, mode: entry.mode }
+    : { ok: false, mode: entry.mode, reason: 'nonce_mismatch' };
 }
 
 export function consumeOAuthState(
   incomingState: string | undefined,
   cookieNonce: string | undefined,
 ): boolean {
-  if (!incomingState || !cookieNonce) return false;
-  const entry = pendingStates.get(incomingState);
-  if (!entry) return false;
-  pendingStates.delete(incomingState);
-  if (entry.expiresAt <= Date.now()) return false;
-
-  const expectedBuf = Buffer.from(entry.nonceHash, 'utf8');
-  const actualBuf = Buffer.from(sha256Hex(cookieNonce), 'utf8');
-  return (
-    expectedBuf.length === actualBuf.length &&
-    crypto.timingSafeEqual(expectedBuf, actualBuf)
-  );
+  return consumeOAuthStateDetailed(incomingState, cookieNonce).ok;
 }
 
 export function saveTwitchSession(
@@ -230,41 +268,90 @@ export function parseCookieHeader(
   return out;
 }
 
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 export function renderOAuthCallbackHtml(
   success: boolean,
   errorMessage?: string,
 ): string {
+  const safeError = errorMessage || 'Connexion Twitch annulée ou échouée.';
   const payload = success
     ? { type: 'OAUTH_AUTH_SUCCESS' }
-    : { type: 'OAUTH_AUTH_ERROR', error: errorMessage || 'Connexion Twitch annulée ou échouée' };
+    : { type: 'OAUTH_AUTH_ERROR', error: safeError };
   const safeJson = JSON.stringify(payload).replace(/</g, '\\u003c');
+  const titleText = success ? 'Connexion Twitch réussie' : 'Connexion Twitch impossible';
   const statusText = success
-    ? 'Connexion Twitch réussie ! Cette fenêtre va se fermer automatiquement.'
-    : 'Connexion Twitch impossible. Vous pouvez fermer cette fenêtre et réessayer.';
+    ? 'Cette fenêtre va se fermer automatiquement.'
+    : escapeHtml(safeError);
 
   return `<!doctype html>
 <html lang="fr">
   <head>
     <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Connexion Twitch — Le Quiz</title>
     <style>
-      body { font-family: system-ui, sans-serif; background: #090C15; color: #F8FAFC; display: grid; place-items: center; min-height: 100vh; margin: 0; padding: 24px; text-align: center; }
-      p { max-width: 360px; line-height: 1.5; color: #CBD5E1; }
+      body { font-family: system-ui, -apple-system, sans-serif; background: #090C15; color: #F8FAFC; display: grid; place-items: center; min-height: 100vh; margin: 0; padding: 24px; text-align: center; }
+      .card { max-width: 420px; background: #121524; border: 1px solid rgba(145, 70, 255, 0.35); border-radius: 16px; padding: 24px; }
+      h1 { font-size: 18px; margin: 0 0 10px; color: ${success ? '#34D399' : '#FDA4AF'}; }
+      p { margin: 0 0 16px; line-height: 1.5; font-size: 14px; color: #CBD5E1; }
+      .actions { display: flex; justify-content: center; gap: 10px; flex-wrap: wrap; }
+      button, a { display: inline-flex; align-items: center; justify-content: center; padding: 10px 16px; border-radius: 10px; font-weight: 700; font-size: 13px; text-decoration: none; cursor: pointer; border: 1px solid rgba(255,255,255,0.16); background: #9146FF; color: #fff; }
+      .secondary { background: rgba(255,255,255,0.06); color: #E2E8F0; }
     </style>
   </head>
   <body>
+    <div class="card">
+      <h1>${titleText}</h1>
+      <p id="status-msg">${statusText}</p>
+      <div class="actions">
+        ${success ? '<a href="/" class="secondary">Ouvrir Le Quiz ici</a>' : ''}
+        <button type="button" onclick="window.close()">Fermer la fenêtre</button>
+      </div>
+    </div>
     <script>
       (function () {
         var msg = ${safeJson};
-        if (window.opener) {
-          window.opener.postMessage(msg, window.location.origin);
-          window.close();
-        } else {
+        var isSuccess = ${success ? 'true' : 'false'};
+        var canMessageSameOriginOpener = false;
+        try {
+          canMessageSameOriginOpener = Boolean(
+            window.opener &&
+            !window.opener.closed &&
+            window.opener.location.origin === window.location.origin
+          );
+        } catch (e) {
+          canMessageSameOriginOpener = false;
+        }
+
+        if (canMessageSameOriginOpener) {
+          try {
+            window.opener.postMessage(msg, window.location.origin);
+            window.close();
+            return;
+          } catch (e) {}
+        }
+
+        if (isSuccess && !window.opener) {
           window.location.href = '/';
+          return;
+        }
+
+        if (isSuccess && window.opener) {
+          var el = document.getElementById('status-msg');
+          if (el) {
+            el.textContent = "Connexion réussie, mais l’onglet principal utilise une autre adresse. Cliquez sur « Ouvrir Le Quiz ici » pour continuer connecté.";
+          }
         }
       })();
     </script>
-    <p>${statusText}</p>
   </body>
 </html>`;
 }

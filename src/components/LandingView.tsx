@@ -15,7 +15,7 @@ interface RoomPreviewInfo {
 interface LandingViewProps {
   initialInviteCode: string | null;
   twitchAuth: TwitchAuthStatus;
-  onRefreshTwitchAuth: () => Promise<void>;
+  onRefreshTwitchAuth: () => Promise<TwitchAuthStatus | null>;
   onTwitchLogout: () => Promise<void>;
   onCreateRoom: (nickname: string) => Promise<void>;
   onCreateStreamerRoom: () => Promise<void>;
@@ -49,16 +49,34 @@ export function LandingView({
   error,
   loading,
 }: LandingViewProps) {
-  const [step, setStep] = useState<LandingStep>('choose');
+  const [step, setStep] = useState<LandingStep>(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      if (params.has('twitch') || params.has('twitch_error')) {
+        return 'streamer';
+      }
+    } catch {
+      // ignore
+    }
+    return 'choose';
+  });
   const [hostNick, setHostNick] = useState('');
   const [codeChars, setCodeChars] = useState<string[]>(['', '', '', '']);
   const [joinNick, setJoinNick] = useState('');
   const [preview, setPreview] = useState<RoomPreviewInfo | null>(null);
   const [oauthConnecting, setOauthConnecting] = useState(false);
-  const [oauthError, setOauthError] = useState<string | null>(null);
+  const [oauthError, setOauthError] = useState<string | null>(() => {
+    try {
+      const errParam = new URLSearchParams(window.location.search).get('twitch_error');
+      return errParam ? errParam.slice(0, 260) : null;
+    } catch {
+      return null;
+    }
+  });
 
   const popupRef = useRef<Window | null>(null);
   const pollTimerRef = useRef<number | null>(null);
+  const popupOpenedAtRef = useRef<number>(0);
 
   const codeRefs = [
     useRef<HTMLInputElement>(null),
@@ -67,6 +85,36 @@ export function LandingView({
     useRef<HTMLInputElement>(null),
   ];
   const joinNickRef = useRef<HTMLInputElement>(null);
+
+  // Handle return from direct top-level Twitch OAuth redirect (?twitch=connected / ?twitch_error=...)
+  useEffect(() => {
+    let params: URLSearchParams;
+    try {
+      params = new URLSearchParams(window.location.search);
+    } catch {
+      return;
+    }
+    const twitchStatusParam = params.get('twitch');
+    const twitchErrorParam = params.get('twitch_error');
+    if (!twitchStatusParam && !twitchErrorParam) return;
+
+    params.delete('twitch');
+    params.delete('twitch_error');
+    const nextSearch = params.toString();
+    const cleanUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}${window.location.hash}`;
+    window.history.replaceState({}, '', cleanUrl);
+
+    if (twitchStatusParam === 'connected') {
+      void (async () => {
+        const status = await onRefreshTwitchAuth();
+        if (status && !status.connected) {
+          setOauthError(
+            'Connexion Twitch validée, mais votre navigateur a bloqué le cookie de session. Vérifiez que les cookies sont autorisés sur ce site puis réessayez.',
+          );
+        }
+      })();
+    }
+  }, [onRefreshTwitchAuth]);
 
   const stopPolling = () => {
     if (pollTimerRef.current !== null) {
@@ -82,9 +130,17 @@ export function LandingView({
       if (event.data?.type === 'OAUTH_AUTH_SUCCESS') {
         stopPolling();
         popupRef.current = null;
-        setOauthConnecting(false);
-        setOauthError(null);
-        void onRefreshTwitchAuth();
+        void (async () => {
+          const status = await onRefreshTwitchAuth();
+          setOauthConnecting(false);
+          if (status && !status.connected) {
+            setOauthError(
+              'Connexion Twitch validée, mais le navigateur a bloqué le cookie de session. Autorisez les cookies (ou désactivez Brave Shields / la navigation privée) puis réessayez.',
+            );
+          } else {
+            setOauthError(null);
+          }
+        })();
       } else if (event.data?.type === 'OAUTH_AUTH_ERROR') {
         stopPolling();
         popupRef.current = null;
@@ -102,30 +158,122 @@ export function LandingView({
   const handleConnectTwitch = async () => {
     setOauthError(null);
     setOauthConnecting(true);
+
+    let isEmbeddedIframe = false;
     try {
-      const response = await fetch('/api/auth/url', { credentials: 'include' });
-      const data = (await response.json()) as { url?: string; error?: string };
+      isEmbeddedIframe = window.self !== window.top;
+    } catch {
+      isEmbeddedIframe = true;
+    }
+
+    // Standalone site (e.g. https://le-quiz.fr): use direct same-tab OAuth redirect so
+    // popup blockers, mobile browsers, Opera GX, Brave, and Safari never kill the window.
+    if (!isEmbeddedIframe) {
+      try {
+        const response = await fetch('/api/auth/url?mode=redirect', {
+          credentials: 'include',
+          cache: 'no-store',
+        });
+        const data = (await response.json()) as {
+          url?: string;
+          expectedOrigin?: string;
+          error?: string;
+        };
+        if (!response.ok || !data.url) {
+          throw new Error(data.error || 'Impossible de lancer la connexion Twitch.');
+        }
+        if (data.expectedOrigin && data.expectedOrigin !== window.location.origin) {
+          setOauthConnecting(false);
+          setOauthError(
+            `La connexion Twitch doit être lancée depuis l’adresse officielle : ${data.expectedOrigin}`,
+          );
+          return;
+        }
+        window.location.assign(data.url);
+        return;
+      } catch (err) {
+        setOauthConnecting(false);
+        setOauthError(err instanceof Error ? err.message : 'Erreur Twitch OAuth');
+        return;
+      }
+    }
+
+    // Embedded iframe context (e.g. AI Studio preview): Twitch blocks framing via X-Frame-Options,
+    // so open the popup synchronously inside the click gesture and navigate directly to Twitch.
+    const popup = window.open('', 'lequiz_twitch_oauth', 'width=600,height=720');
+    if (!popup) {
+      setOauthConnecting(false);
+      setOauthError('Autorisez les popups dans votre navigateur pour connecter votre compte Twitch.');
+      return;
+    }
+
+    try {
+      popup.document.title = 'Connexion Twitch — Le Quiz';
+      popup.document.body.style.cssText =
+        'margin:0;min-height:100vh;display:grid;place-items:center;background:#090C15;color:#E2E8F0;font-family:system-ui,sans-serif;';
+      popup.document.body.textContent = 'Redirection vers Twitch...';
+    } catch {
+      // ignore if popup already navigated
+    }
+
+    try {
+      const response = await fetch('/api/auth/url?mode=popup', {
+        credentials: 'include',
+        cache: 'no-store',
+      });
+      const data = (await response.json()) as {
+        url?: string;
+        expectedOrigin?: string;
+        error?: string;
+      };
       if (!response.ok || !data.url) {
+        try {
+          popup.close();
+        } catch {
+          // ignore
+        }
         throw new Error(data.error || 'Impossible de lancer la connexion Twitch.');
       }
 
-      const popup = window.open(data.url, 'oauth_popup', 'width=600,height=720');
-      if (!popup) {
+      if (data.expectedOrigin && data.expectedOrigin !== window.location.origin) {
+        try {
+          popup.close();
+        } catch {
+          // ignore
+        }
         setOauthConnecting(false);
-        setOauthError('Autorisez les popups pour connecter votre compte Twitch.');
+        setOauthError(
+          `La connexion Twitch doit être lancée depuis l’adresse officielle : ${data.expectedOrigin}`,
+        );
         return;
       }
 
       popupRef.current = popup;
+      popupOpenedAtRef.current = Date.now();
+      popup.location.replace(data.url);
+
       stopPolling();
       pollTimerRef.current = window.setInterval(() => {
         if (!popup.closed) return;
         stopPolling();
         popupRef.current = null;
-        setOauthConnecting(false);
-        void onRefreshTwitchAuth();
-      }, 500);
+        const elapsedMs = Date.now() - popupOpenedAtRef.current;
+        void (async () => {
+          const status = await onRefreshTwitchAuth();
+          setOauthConnecting(false);
+          if (status && !status.connected && elapsedMs < 3000) {
+            setOauthError(
+              'La fenêtre Twitch s’est fermée immédiatement sans établir la session. Vérifiez que les cookies et popups ne sont pas bloqués (Brave Shields, Safari, bloqueur de pub ou navigation privée).',
+            );
+          }
+        })();
+      }, 450);
     } catch (err) {
+      try {
+        if (!popup.closed) popup.close();
+      } catch {
+        // ignore
+      }
       setOauthConnecting(false);
       setOauthError(err instanceof Error ? err.message : 'Erreur Twitch OAuth');
     }

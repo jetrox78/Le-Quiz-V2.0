@@ -10,15 +10,17 @@ import { Server } from 'socket.io';
 import {
   SESSION_COOKIE_NAME,
   STATE_COOKIE_NAME,
-  consumeOAuthState,
+  consumeOAuthStateDetailed,
   consumeSocketAuthTicket,
   createOAuthState,
   createSocketAuthTicket,
   deleteTwitchSession,
+  getAppUrl,
   getRedirectUri,
   getTwitchSession,
   isAllowedRequestOrigin,
   parseCookieHeader,
+  popOAuthStateMode,
   renderOAuthCallbackHtml,
   saveTwitchSession,
 } from './server/oauthHelpers.ts';
@@ -1366,6 +1368,7 @@ async function startServer() {
 
   // Twitch OAuth 2.0 Routes
   app.get('/api/auth/url', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
     const clientId = process.env['TWITCH_CLIENT_ID']?.trim();
     const clientSecret = process.env['TWITCH_CLIENT_SECRET']?.trim();
     if (!clientId || !clientSecret) {
@@ -1376,9 +1379,20 @@ async function startServer() {
       return;
     }
 
-    const { state, nonce } = createOAuthState();
-    res.cookie(STATE_COOKIE_NAME, nonce, {
+    const flowMode = req.query['mode'] === 'redirect' ? 'redirect' : 'popup';
+    const appUrl = getAppUrl(req);
+    const isHttps = appUrl.startsWith('https://') || req.secure;
+    // Top-level same-tab redirect flows use first-party SameSite=Lax cookies (never blocked by
+    // Safari ITP / Brave Shields / Firefox ETP). Iframe popup flows require SameSite=None; Secure.
+    const stateCookieOptions = {
       ...STATE_COOKIE_BASE,
+      secure: isHttps,
+      sameSite: (flowMode === 'redirect' ? 'lax' : isHttps ? 'none' : 'lax') as 'none' | 'lax',
+    };
+
+    const { state, nonce } = createOAuthState(flowMode);
+    res.cookie(STATE_COOKIE_NAME, nonce, {
+      ...stateCookieOptions,
       maxAge: 10 * 60 * 1000,
     });
 
@@ -1389,32 +1403,85 @@ async function startServer() {
       scope: 'chat:read',
       state,
     });
-    res.json({ url: `https://id.twitch.tv/oauth2/authorize?${params.toString()}` });
+    res.json({
+      url: `https://id.twitch.tv/oauth2/authorize?${params.toString()}`,
+      expectedOrigin: appUrl,
+    });
   });
 
   app.get(['/auth/callback', '/auth/callback/'], async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
     const error = typeof req.query['error'] === 'string' ? req.query['error'] : undefined;
+    const errorDescription =
+      typeof req.query['error_description'] === 'string'
+        ? req.query['error_description']
+        : undefined;
     const code = typeof req.query['code'] === 'string' ? req.query['code'] : undefined;
     const state = typeof req.query['state'] === 'string' ? req.query['state'] : undefined;
     const stateNonce = req.cookies?.[STATE_COOKIE_NAME] as string | undefined;
 
-    res.clearCookie(STATE_COOKIE_NAME, STATE_COOKIE_BASE);
+    const appUrl = getAppUrl(req);
+    const isHttps = appUrl.startsWith('https://') || req.secure;
+    const clearStateCookie = (mode: 'popup' | 'redirect') => {
+      res.clearCookie(STATE_COOKIE_NAME, {
+        ...STATE_COOKIE_BASE,
+        secure: isHttps,
+        sameSite: (mode === 'redirect' ? 'lax' : isHttps ? 'none' : 'lax') as 'none' | 'lax',
+      });
+    };
+    const respondError = (mode: 'popup' | 'redirect', status: number, message: string) => {
+      if (mode === 'redirect') {
+        res.redirect(302, `/?twitch_error=${encodeURIComponent(message)}`);
+        return;
+      }
+      res.status(status).type('html').send(renderOAuthCallbackHtml(false, message));
+    };
 
-    if (error || !code || !consumeOAuthState(state, stateNonce)) {
-      res
-        .status(400)
-        .type('html')
-        .send(renderOAuthCallbackHtml(false, error || 'État OAuth invalide ou expiré.'));
+    if (error) {
+      const mode = popOAuthStateMode(state);
+      clearStateCookie(mode);
+      const msg =
+        error === 'access_denied'
+          ? 'Autorisation Twitch annulée.'
+          : errorDescription || `Erreur Twitch : ${error}`;
+      console.warn('[twitch-oauth] callback error from provider:', error);
+      respondError(mode, 400, msg);
       return;
     }
+
+    if (!code) {
+      const mode = popOAuthStateMode(state);
+      clearStateCookie(mode);
+      console.warn('[twitch-oauth] callback missing authorization code');
+      respondError(mode, 400, 'Code d’autorisation Twitch manquant.');
+      return;
+    }
+
+    const stateCheck = consumeOAuthStateDetailed(state, stateNonce);
+    clearStateCookie(stateCheck.mode);
+    if (!stateCheck.ok) {
+      console.warn('[twitch-oauth] state check failed:', stateCheck.reason);
+      const reasonMsg =
+        stateCheck.reason === 'missing_cookie'
+          ? 'Cookie de sécurité OAuth absent. Vérifiez que votre navigateur autorise les cookies sur ce site puis réessayez.'
+          : stateCheck.reason === 'expired'
+            ? 'La demande de connexion Twitch a expiré. Veuillez réessayer.'
+            : 'Session OAuth invalide ou réinitialisée. Veuillez réessayer.';
+      respondError(stateCheck.mode, 400, reasonMsg);
+      return;
+    }
+
+    const flowMode = stateCheck.mode;
+    const sessionCookieOptions = {
+      ...BASE_COOKIE_OPTIONS,
+      secure: isHttps,
+      sameSite: (flowMode === 'redirect' ? 'lax' : isHttps ? 'none' : 'lax') as 'none' | 'lax',
+    };
 
     const clientId = process.env['TWITCH_CLIENT_ID']?.trim() || '';
     const clientSecret = process.env['TWITCH_CLIENT_SECRET']?.trim() || '';
     if (!clientId || !clientSecret) {
-      res
-        .status(500)
-        .type('html')
-        .send(renderOAuthCallbackHtml(false, 'Identifiants Twitch manquants côté serveur.'));
+      respondError(flowMode, 500, 'Identifiants Twitch manquants côté serveur.');
       return;
     }
 
@@ -1472,20 +1539,22 @@ async function startServer() {
       const sessionId = crypto.randomBytes(32).toString('hex');
       saveTwitchSession(sessionId, tokenData.access_token, twitchUser);
       res.cookie(SESSION_COOKIE_NAME, sessionId, {
-        ...BASE_COOKIE_OPTIONS,
+        ...sessionCookieOptions,
         maxAge: 7 * 24 * 60 * 60 * 1000,
       });
+      if (flowMode === 'redirect') {
+        res.redirect(302, '/?twitch=connected');
+        return;
+      }
       res.type('html').send(renderOAuthCallbackHtml(true));
     } catch (err) {
       console.error('Twitch OAuth callback error:', err);
-      res
-        .status(500)
-        .type('html')
-        .send(renderOAuthCallbackHtml(false, 'Erreur lors de la connexion à Twitch.'));
+      respondError(flowMode, 500, 'Erreur lors de la connexion à Twitch.');
     }
   });
 
   app.get('/api/auth/status', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
     const configured = Boolean(
       process.env['TWITCH_CLIENT_ID']?.trim() && process.env['TWITCH_CLIENT_SECRET']?.trim(),
     );
@@ -1505,7 +1574,13 @@ async function startServer() {
     }
     const sid = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
     deleteTwitchSession(sid);
-    res.clearCookie(SESSION_COOKIE_NAME, BASE_COOKIE_OPTIONS);
+    const appUrl = getAppUrl(req);
+    const isHttps = appUrl.startsWith('https://') || req.secure;
+    res.clearCookie(SESSION_COOKIE_NAME, {
+      ...BASE_COOKIE_OPTIONS,
+      secure: isHttps,
+      sameSite: (isHttps ? 'none' : 'lax') as 'none' | 'lax',
+    });
     res.json({ ok: true });
   });
 

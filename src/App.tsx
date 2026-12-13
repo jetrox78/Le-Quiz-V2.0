@@ -97,16 +97,21 @@ function QuizClientApp() {
   const playerIdRef = useRef<string | null>(null);
   playerIdRef.current = playerId;
 
-  const refreshTwitchAuth = useCallback(async () => {
+  const refreshTwitchAuth = useCallback(async (): Promise<TwitchAuthStatus | null> => {
     try {
-      const res = await fetch('/api/auth/status', { credentials: 'include' });
+      const res = await fetch('/api/auth/status', {
+        credentials: 'include',
+        cache: 'no-store',
+      });
       if (res.ok) {
         const data = (await res.json()) as TwitchAuthStatus;
         setTwitchAuth(data);
+        return data;
       }
     } catch {
       // ignore transient auth check errors
     }
+    return null;
   }, []);
 
   useEffect(() => {
