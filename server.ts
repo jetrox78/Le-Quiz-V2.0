@@ -55,6 +55,7 @@ import {
   validateAdminQuestionInput,
   verifyAdminPassword,
 } from './server/adminStore.ts';
+import { humographRouter } from './server/humograph/humographRouter.ts';
 import { PROTOTYPE_QUESTIONS } from './src/shared/prototypeQuestions.ts';
 import { ALL_CATEGORIES, ALL_DIFFICULTIES } from './src/shared/types.ts';
 import type {
@@ -778,6 +779,7 @@ async function startServer() {
 
   app.use(express.json({ limit: '5mb' }));
   app.use(cookieParser());
+  app.use('/api/humograph', humographRouter);
 
   app.get('/api/health', (_req, res) => {
     res.json({

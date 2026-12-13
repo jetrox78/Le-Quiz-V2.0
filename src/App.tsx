@@ -4,7 +4,7 @@
  */
 
 import { AnimatePresence, motion } from 'motion/react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { io, Socket } from 'socket.io-client';
 import { ArcadeBackdrop } from './components/ArcadeBackdrop.tsx';
 import type { BackdropFlash } from './components/ArcadeBackdrop.tsx';
@@ -37,6 +37,9 @@ function extractInviteCodeFromUrl(): string | null {
 
 const SESSION_KEY = 'lequiz_session';
 const ADMIN_PATH = '/atelier-jetrox-gestion-quiz';
+const HUMOGRAPH_PATH = '/humograph';
+
+const HumographPage = lazy(() => import('./humograph/HumographPage.tsx'));
 
 function isAdminRoute(): boolean {
   try {
@@ -46,7 +49,22 @@ function isAdminRoute(): boolean {
   }
 }
 
+function isHumographRoute(): boolean {
+  try {
+    return window.location.pathname.replace(/\/+$/, '') === HUMOGRAPH_PATH;
+  } catch {
+    return false;
+  }
+}
+
 export default function App() {
+  if (isHumographRoute()) {
+    return (
+      <Suspense fallback={<div className="min-h-screen bg-[#0a0b10]" />}>
+        <HumographPage />
+      </Suspense>
+    );
+  }
   if (isAdminRoute()) {
     return <AdminDashboardView />;
   }
