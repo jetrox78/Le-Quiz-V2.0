@@ -341,7 +341,7 @@ export function GameView({
                   </>
                 ) : question.answerMode === 'order' ? (
                   <>
-                    Chat Twitch : envoyez les 5 chiffres dans l’ordre (ex :{' '}
+                    Chat Twitch : envoyez les {question.orderItems?.length ?? 5} numéros violets dans l’ordre (ex :{' '}
                     <strong className="font-mono font-bold text-[#C49BFF]">31524</strong>,{' '}
                     <strong className="font-mono font-bold text-[#C49BFF]">3 1 5 2 4</strong> ou{' '}
                     <strong className="font-mono font-bold text-[#C49BFF]">3, 1, 5, 2, 4</strong>)

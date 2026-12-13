@@ -4,13 +4,15 @@ import {
   Check,
   CheckCircle2,
   Disc3,
-  EyeOff,
   GripVertical,
   Lock,
+  MessageSquare,
   Pause,
   Play,
-  RotateCcw,
   Trophy,
+  Volume1,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
 import { motion, Reorder, useReducedMotion } from 'motion/react';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -31,6 +33,30 @@ interface OrderMusicStageProps {
   onSubmitOrder: (orderedIds: string[]) => void;
 }
 
+const VOLUME_STORAGE_KEY = 'lequiz-audio-volume';
+const MUTED_STORAGE_KEY = 'lequiz-audio-muted';
+
+function getInitialVolume(): number {
+  try {
+    const raw = localStorage.getItem(VOLUME_STORAGE_KEY);
+    if (raw !== null) {
+      const parsed = Number(raw);
+      if (Number.isFinite(parsed) && parsed >= 0 && parsed <= 1) return parsed;
+    }
+  } catch {
+    // ignore storage failures
+  }
+  return 0.85;
+}
+
+function getInitialMuted(): boolean {
+  try {
+    return localStorage.getItem(MUTED_STORAGE_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
+
 function formatSec(sec: number): string {
   const s = Math.max(0, Math.floor(sec));
   const m = Math.floor(s / 60);
@@ -43,6 +69,21 @@ function formatRankScore(rank: number): string {
   if (rank >= 1_000_000) return `${(rank / 1_000_000).toFixed(2)}M`;
   if (rank >= 1000) return `${Math.round(rank / 1000)}k`;
   return String(Math.round(rank));
+}
+
+function buildExampleSequence(count: number): { compact: string; spaced: string } {
+  const sample =
+    count === 5
+      ? [3, 1, 5, 2, 4]
+      : count === 4
+        ? [3, 1, 4, 2]
+        : count === 3
+          ? [2, 3, 1]
+          : Array.from({ length: count }, (_, i) => count - i);
+  return {
+    compact: sample.join(''),
+    spaced: sample.join(' '),
+  };
 }
 
 function getSlotBadgeClass(slotIndex: number): string {
@@ -218,29 +259,6 @@ function TrackMiniPlayer({
   );
 }
 
-function parseHostOrderText(
-  raw: string,
-  items: Omit<OrderMusicItem, 'rank'>[],
-): string[] | null {
-  const count = items.length;
-  if (count < 2) return null;
-  const cleaned = raw.trim().replace(/^[!#\s]+/, '').replace(/[!?.\s]+$/, '');
-  if (!cleaned) return null;
-  const allowed = new RegExp(`^[1-${count}\\s,;:\\-_/|>→.#]+$`);
-  if (!allowed.test(cleaned)) return null;
-  const digits = cleaned.match(/\d/g);
-  if (!digits || digits.length !== count) return null;
-  const seen = new Set<number>();
-  const orderedIds: string[] = [];
-  for (const d of digits) {
-    const n = Number(d);
-    if (!Number.isInteger(n) || n < 1 || n > count || seen.has(n)) return null;
-    seen.add(n);
-    orderedIds.push(items[n - 1].id);
-  }
-  return orderedIds;
-}
-
 export function OrderMusicStage({
   questionId,
   genreLabel,
@@ -248,7 +266,6 @@ export function OrderMusicStage({
   phase,
   hasAnswered,
   streamerMode = false,
-  hideChoiceLive = false,
   revealOrderResults,
   mySubmittedOrderIds,
   onUpdateDraft,
@@ -257,19 +274,21 @@ export function OrderMusicStage({
   const prefersReducedMotion = Boolean(useReducedMotion());
   const [orderedIds, setOrderedIds] = useState<string[]>(() => items.map((item) => item.id));
   const [hasInteracted, setHasInteracted] = useState(false);
-  const [streamerInput, setStreamerInput] = useState('');
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const draftTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [playingId, setPlayingId] = useState<string | null>(null);
   const [progressRatio, setProgressRatio] = useState(0);
   const [elapsedSec, setElapsedSec] = useState(0);
+  const [volume, setVolume] = useState<number>(getInitialVolume);
+  const [muted, setMuted] = useState<boolean>(getInitialMuted);
 
   const itemById = useMemo(
     () => new Map(items.map((item) => [item.id, item])),
     [items],
   );
 
+  // Fixed 1..N number per track based on initial server order (never moves on drag)
   const originalNumberById = useMemo(() => {
     const map = new Map<string, number>();
     items.forEach((item, idx) => map.set(item.id, idx + 1));
@@ -281,11 +300,15 @@ export function OrderMusicStage({
     return BLINDTEST_V2_GENRES.find((g) => g.label === genreLabel)?.emoji;
   }, [genreLabel]);
 
+  const exampleSeq = useMemo(() => buildExampleSequence(items.length), [items.length]);
+
+  const effectiveVolume = muted ? 0 : volume;
+  const volumePct = Math.round(effectiveVolume * 100);
+
   // Reset state cleanly when a new question starts
   useEffect(() => {
     setOrderedIds(items.map((item) => item.id));
     setHasInteracted(false);
-    setStreamerInput('');
     setPlayingId(null);
     setProgressRatio(0);
     setElapsedSec(0);
@@ -312,6 +335,8 @@ export function OrderMusicStage({
   useEffect(() => {
     const audio = new Audio();
     audio.preload = 'none';
+    audio.volume = muted ? 0 : volume;
+    audio.muted = muted;
     audioRef.current = audio;
 
     const onTimeUpdate = () => {
@@ -340,6 +365,45 @@ export function OrderMusicStage({
     };
   }, []);
 
+  // Sync global volume & mute to active audio element
+  useEffect(() => {
+    const audio = audioRef.current;
+    if (!audio) return;
+    audio.volume = muted ? 0 : volume;
+    audio.muted = muted;
+  }, [volume, muted]);
+
+  const handleVolumeChange = (nextVal: number) => {
+    const clamped = Math.max(0, Math.min(1, nextVal));
+    setVolume(clamped);
+    const shouldMute = clamped === 0;
+    setMuted(shouldMute);
+    try {
+      localStorage.setItem(VOLUME_STORAGE_KEY, String(clamped));
+      localStorage.setItem(MUTED_STORAGE_KEY, String(shouldMute));
+    } catch {
+      // ignore storage failures
+    }
+  };
+
+  const toggleMute = () => {
+    const nextMuted = !muted;
+    setMuted(nextMuted);
+    if (!nextMuted && volume === 0) {
+      setVolume(0.6);
+      try {
+        localStorage.setItem(VOLUME_STORAGE_KEY, '0.6');
+      } catch {
+        // ignore storage failures
+      }
+    }
+    try {
+      localStorage.setItem(MUTED_STORAGE_KEY, String(nextMuted));
+    } catch {
+      // ignore storage failures
+    }
+  };
+
   const togglePlayTrack = (trackId: string, previewUrl: string) => {
     const audio = audioRef.current;
     if (!audio) return;
@@ -352,6 +416,8 @@ export function OrderMusicStage({
 
     audio.pause();
     audio.src = previewUrl;
+    audio.volume = muted ? 0 : volume;
+    audio.muted = muted;
     audio.currentTime = 0;
     setPlayingId(trackId);
     setProgressRatio(0);
@@ -407,44 +473,10 @@ export function OrderMusicStage({
     onSubmitOrder(orderedIds);
   };
 
-  const parsedStreamerOrderIds = useMemo(
-    () => parseHostOrderText(streamerInput, items),
-    [streamerInput, items],
-  );
-
-  const handleStreamerInputChange = (val: string) => {
-    setStreamerInput(val);
-    const parsed = parseHostOrderText(val, items);
-    if (parsed) {
-      setOrderedIds(parsed);
-      setHasInteracted(true);
-      queueDraftSync(parsed, true);
-    }
-  };
-
-  const handleToggleStreamerChip = (trackNum: number) => {
-    if (phase !== 'QUESTION' || hasAnswered) return;
-    const existingDigits: string[] = streamerInput.match(/\d/g) ?? [];
-    const strNum = String(trackNum);
-    const nextDigits = existingDigits.includes(strNum)
-      ? existingDigits.filter((d) => d !== strNum)
-      : [...existingDigits, strNum].slice(0, items.length);
-    handleStreamerInputChange(nextDigits.join(' '));
-  };
-
-  const handleSubmitStreamerOrder = (e?: React.FormEvent) => {
-    e?.preventDefault();
-    if (phase !== 'QUESTION' || hasAnswered || !parsedStreamerOrderIds) return;
-    if (draftTimerRef.current) {
-      clearTimeout(draftTimerRef.current);
-      draftTimerRef.current = null;
-    }
-    onSubmitOrder(parsedStreamerOrderIds);
-  };
-
-  const categoryPlaque = genreLabel ? (
+  // Top Header Bar: Category Plaque + Global Volume Control for all audio extracts
+  const topHeaderBar = (
     <div
-      className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3 py-2 ${
+      className={`flex flex-wrap items-center justify-between gap-2.5 rounded-xl border px-3 py-2 ${
         streamerMode
           ? 'border-[#9146FF]/35 bg-[#151125]'
           : 'border-[#D6BE86]/35 bg-[#151A25]'
@@ -456,17 +488,77 @@ export function OrderMusicStage({
             streamerMode ? 'text-[#C49BFF]' : 'text-[#EAD08C]'
           }`}
         />
-        <span className="text-slate-400">Catégorie musicale :</span>
-        <strong className="inline-flex items-center gap-1.5 truncate font-display font-bold text-white">
-          {genreEmoji && <span aria-hidden="true">{genreEmoji}</span>}
-          <span>{genreLabel}</span>
-        </strong>
+        {genreLabel ? (
+          <>
+            <span className="text-slate-400">Catégorie :</span>
+            <strong className="inline-flex items-center gap-1.5 truncate font-display font-bold text-white">
+              {genreEmoji && <span aria-hidden="true">{genreEmoji}</span>}
+              <span>{genreLabel}</span>
+            </strong>
+          </>
+        ) : (
+          <span className="font-mono text-xs font-semibold text-slate-300">
+            Top All-Time Deezer
+          </span>
+        )}
       </div>
-      <span className="font-mono text-[11px] font-semibold text-slate-400">
-        Top All-Time Deezer · 1 min
-      </span>
+
+      {/* Global audio control for all visible extracts */}
+      <div
+        className={`flex items-center gap-2 rounded-lg border px-2 py-1 ${
+          streamerMode
+            ? 'border-[#9146FF]/30 bg-[#0D0A18]'
+            : 'border-white/12 bg-[#090C14]/85'
+        }`}
+      >
+        <button
+          type="button"
+          onClick={toggleMute}
+          aria-label={
+            muted || effectiveVolume === 0
+              ? 'Réactiver le son des extraits'
+              : 'Couper le son des extraits'
+          }
+          title={
+            muted || effectiveVolume === 0
+              ? 'Réactiver le son de tous les extraits'
+              : 'Couper le son de tous les extraits'
+          }
+          className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-slate-300 transition-colors hover:bg-white/10 hover:text-white cursor-pointer"
+        >
+          {muted || effectiveVolume === 0 ? (
+            <VolumeX className="h-4 w-4 text-rose-400" />
+          ) : effectiveVolume < 0.5 ? (
+            <Volume1 className="h-4 w-4" />
+          ) : (
+            <Volume2 className="h-4 w-4" />
+          )}
+        </button>
+
+        <input
+          type="range"
+          min={0}
+          max={1}
+          step={0.02}
+          value={effectiveVolume}
+          onChange={(e) => handleVolumeChange(Number(e.target.value))}
+          aria-label="Volume global des extraits audio"
+          style={{
+            background: `linear-gradient(to right, ${
+              streamerMode ? '#A970FF' : '#ECCB76'
+            } 0%, ${streamerMode ? '#A970FF' : '#ECCB76'} ${volumePct}%, rgba(255,255,255,0.14) ${volumePct}%, rgba(255,255,255,0.14) 100%)`,
+          }}
+          className={`h-1.5 w-20 cursor-pointer appearance-none rounded-full sm:w-24 ${
+            streamerMode ? 'accent-[#C084FC]' : 'accent-[#ECCB76]'
+          }`}
+        />
+
+        <span className="w-8 text-right font-mono text-[11px] font-bold tabular-nums text-slate-300">
+          {volumePct}%
+        </span>
+      </div>
     </div>
-  ) : null;
+  );
 
   // REVEAL VIEW: Official #1 -> #5 Deezer All-Time Ranking with popularity bars & personal diff
   if (phase === 'REVEAL' && revealOrderResults && revealOrderResults.length > 0) {
@@ -475,7 +567,7 @@ export function OrderMusicStage({
 
     return (
       <div className="mt-5 space-y-3">
-        {categoryPlaque}
+        {topHeaderBar}
 
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
           <span className="inline-flex items-center gap-1.5 font-mono font-bold uppercase tracking-wider text-[#EAD08C]">
@@ -519,8 +611,8 @@ export function OrderMusicStage({
 
                     {streamerMode && originalNum && (
                       <span
-                        title={`Numéro affiché pendant la manche : ${originalNum}`}
-                        className="flex h-7 shrink-0 items-center justify-center rounded-md border border-[#9146FF]/40 bg-[#9146FF]/15 px-1.5 font-mono text-[11px] font-bold text-[#D4B8FF]"
+                        title={`Numéro fixe du chat Twitch : ${originalNum}`}
+                        className="flex h-7 shrink-0 items-center justify-center rounded-md border border-[#A970FF]/50 bg-[#9146FF]/20 px-2 font-mono text-xs font-extrabold tabular-nums text-[#E5D4FF]"
                       >
                         N°{originalNum}
                       </span>
@@ -593,180 +685,50 @@ export function OrderMusicStage({
     );
   }
 
-  // STREAMER MODE ACTIVE QUESTION VIEW: Fixed 1 -> 5 numbered tracks so Twitch viewers always see 1..5
-  if (streamerMode) {
-    const selectedDigits: string[] = streamerInput.match(/\d/g) ?? [];
-
-    return (
-      <div className="mt-5 space-y-3">
-        {categoryPlaque}
-
-        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-          <span className="font-semibold text-[#D4B8FF]">
-            Classez les numéros de la plus écoutée à la moins écoutée all-time
-          </span>
-          <span className="font-mono text-[11px] text-[#ADADB8]">
-            Chat : <strong className="text-white">31524</strong> ·{' '}
-            <strong className="text-white">3 1 5 2 4</strong> ·{' '}
-            <strong className="text-white">3, 1, 5, 2, 4</strong>
-          </span>
-        </div>
-
-        <div className="space-y-2.5">
-          {items.map((item, idx) => {
-            const trackNumber = idx + 1;
-            const isPlaying = playingId === item.id;
-
-            return (
-              <div
-                key={item.id}
-                className={`flex items-center justify-between gap-3 rounded-xl border px-3 py-2.5 transition-colors sm:px-3.5 ${
-                  isPlaying
-                    ? 'border-[#A970FF]/70 bg-[#1B1630]'
-                    : 'border-[#9146FF]/28 bg-[#100E1B]'
-                }`}
-              >
-                <div className="flex min-w-0 flex-1 items-center gap-2.5 sm:gap-3">
-                  <span
-                    className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border font-mono text-base font-black tabular-nums ${
-                      isPlaying
-                        ? 'border-[#C49BFF] bg-[#9146FF] text-white shadow-[0_0_14px_rgba(145,70,255,0.45)]'
-                        : 'border-[#9146FF]/45 bg-[#1B1530] text-[#D8C7FF]'
-                    }`}
-                  >
-                    {trackNumber}
-                  </span>
-
-                  <TrackMiniPlayer
-                    trackId={item.id}
-                    title={item.title}
-                    coverUrl={item.coverUrl}
-                    isPlaying={isPlaying}
-                    progressRatio={isPlaying ? progressRatio : 0}
-                    elapsedSec={isPlaying ? elapsedSec : 0}
-                    reducedMotion={prefersReducedMotion}
-                    onToggle={() => togglePlayTrack(item.id, item.previewUrl)}
-                  />
-
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate text-sm font-bold text-white sm:text-[15px]">
-                      {item.title}
-                    </p>
-                    <p className="truncate text-xs text-[#ADADB8]">{item.artist}</p>
-                  </div>
-                </div>
-              </div>
-            );
-          })}
-        </div>
-
-        {/* Streamer Host Optional Answer Bar */}
-        {phase === 'QUESTION' && !hasAnswered && (
-          <form
-            onSubmit={handleSubmitStreamerOrder}
-            className="rounded-xl border border-[#9146FF]/25 bg-[#0D0B16]/90 p-3 space-y-2.5"
-          >
-            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-              <span className="font-semibold text-[#EFEFF1]">
-                Votre réponse {hideChoiceLive ? '(masquée à l’écran)' : '(optionnelle)'}
-              </span>
-              {!hideChoiceLive && (
-                <div className="flex items-center gap-1.5">
-                  {items.map((it, idx) => {
-                    const num = idx + 1;
-                    const chosenIdx = selectedDigits.indexOf(String(num));
-                    const picked = chosenIdx !== -1;
-                    return (
-                      <button
-                        key={it.id}
-                        type="button"
-                        onClick={() => handleToggleStreamerChip(num)}
-                        className={`flex h-7 min-w-[28px] items-center justify-center gap-1 rounded-lg border px-2 font-mono text-xs font-bold transition-colors cursor-pointer ${
-                          picked
-                            ? 'border-[#C49BFF] bg-[#9146FF] text-white'
-                            : 'border-white/15 bg-white/[0.04] text-slate-300 hover:border-[#9146FF]/60 hover:text-white'
-                        }`}
-                      >
-                        <span>{num}</span>
-                        {picked && (
-                          <span className="text-[9px] opacity-80">#{chosenIdx + 1}</span>
-                        )}
-                      </button>
-                    );
-                  })}
-                  {streamerInput && (
-                    <button
-                      type="button"
-                      onClick={() => handleStreamerInputChange('')}
-                      title="Effacer"
-                      className="flex h-7 w-7 items-center justify-center rounded-lg border border-white/10 bg-white/[0.04] text-slate-400 hover:text-white cursor-pointer"
-                    >
-                      <RotateCcw className="h-3.5 w-3.5" />
-                    </button>
-                  )}
-                </div>
-              )}
-            </div>
-
-            <div className="flex flex-col gap-2 sm:flex-row">
-              <input
-                type={hideChoiceLive ? 'password' : 'text'}
-                maxLength={24}
-                value={streamerInput}
-                onChange={(e) => handleStreamerInputChange(e.target.value)}
-                placeholder="Ex : 31524 ou 3 1 5 2 4 ou 3, 1, 5, 2, 4"
-                className="min-h-[42px] min-w-0 flex-1 rounded-xl border border-[#9146FF]/30 bg-[#141023] px-3.5 py-2 font-mono text-sm text-white placeholder:font-sans placeholder:text-xs placeholder:text-slate-500 focus:border-[#A970FF] focus:outline-none"
-              />
-              <button
-                type="submit"
-                disabled={!parsedStreamerOrderIds}
-                className="arcade-btn-twitch inline-flex min-h-[42px] shrink-0 items-center justify-center gap-2 rounded-xl px-4 py-2 text-xs font-extrabold disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer"
-              >
-                <CheckCircle2 className="h-4 w-4" />
-                <span>Valider</span>
-              </button>
-            </div>
-          </form>
-        )}
-
-        {phase === 'QUESTION' && hasAnswered && (
-          hideChoiceLive ? (
-            <div className="flex items-center gap-2.5 rounded-xl border border-[#9146FF]/30 bg-[#100E1B] px-4 py-3 text-xs sm:text-sm text-[#D4D2E4]">
-              <EyeOff className="h-4 w-4 shrink-0 text-[#A970FF]" />
-              <span>
-                Classement verrouillé et masqué pour le chat · Le chat continue de répondre
-              </span>
-            </div>
-          ) : (
-            <div className="flex items-center gap-2 rounded-xl border border-[#9146FF]/35 bg-[#1B1630] px-4 py-3 text-xs font-bold text-[#D8C7FF]">
-              <Lock className="h-3.5 w-3.5 shrink-0" />
-              <span>Classement verrouillé · Le chat continue de répondre</span>
-            </div>
-          )
-        )}
-      </div>
-    );
-  }
-
-  // NORMAL MODE ACTIVE QUESTION VIEW: Drag-and-drop & Mini Players
+  // ACTIVE QUESTION VIEW (Normal & Streamer modes): Mouse drag-and-drop + Mini Players
+  // In Streamer mode, each track keeps a fixed purple viewer number (N°1..N°5) that never moves.
   const canDrag = phase === 'QUESTION' && !hasAnswered;
 
   return (
     <div className="mt-5 space-y-3">
-      {categoryPlaque}
+      {topHeaderBar}
+
+      {/* Streamer Mode Viewer Explanation Callout */}
+      {streamerMode && phase === 'QUESTION' && (
+        <div className="flex items-start gap-2.5 rounded-xl border border-[#9146FF]/40 bg-[#17112B]/90 px-3.5 py-2.5 text-xs leading-relaxed text-[#E4DDF5]">
+          <MessageSquare className="mt-0.5 h-4 w-4 shrink-0 text-[#C49BFF]" />
+          <p>
+            <strong className="font-bold text-white">Viewers, comment jouer :</strong>{' '}
+            repérez le numéro violet fixe (
+            <span className="font-mono font-bold text-[#D8BFFF]">N°1</span> à{' '}
+            <span className="font-mono font-bold text-[#D8BFFF]">N°{items.length}</span>) de
+            chaque musique, puis envoyez les {items.length} chiffres dans le chat{' '}
+            <strong className="text-white">de la plus écoutée à la moins écoutée</strong> (ex :{' '}
+            <span className="font-mono font-bold text-[#D8BFFF]">{exampleSeq.compact}</span> ou{' '}
+            <span className="font-mono font-bold text-[#D8BFFF]">{exampleSeq.spaced}</span>).{' '}
+            <span className="text-[#B8AFCF]">
+              Les numéros violets ne changent pas même quand les titres sont déplacés.
+            </span>
+          </p>
+        </div>
+      )}
 
       {/* Top guidance strip */}
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-        <span className="inline-flex items-center gap-1.5 font-mono font-bold uppercase tracking-wider text-[#EAD08C]">
+        <span
+          className={`inline-flex items-center gap-1.5 font-mono font-bold uppercase tracking-wider ${
+            streamerMode ? 'text-[#C49BFF]' : 'text-[#EAD08C]'
+          }`}
+        >
           <ArrowUp className="h-3.5 w-3.5" />
           1. Plus écoutée all-time
         </span>
         <span className="text-slate-400">
-          Glissez les titres · <strong className="text-slate-200">2 pts</strong> / musique bien placée
+          Glissez les titres à la souris · <strong className="text-slate-200">2 pts</strong> / musique bien placée
         </span>
       </div>
 
-      {/* Draggable Brushed-Metal Track Rack */}
+      {/* Draggable Track Rack */}
       <Reorder.Group
         axis="y"
         values={orderedIds}
@@ -777,6 +739,7 @@ export function OrderMusicStage({
           const item = itemById.get(id);
           if (!item) return null;
           const isPlaying = playingId === id;
+          const fixedNumber = originalNumberById.get(id);
 
           return (
             <Reorder.Item
@@ -794,15 +757,21 @@ export function OrderMusicStage({
               }
               transition={{ type: 'spring', stiffness: 440, damping: 32 }}
               className={`group relative flex items-center justify-between gap-2.5 rounded-xl border px-2.5 py-2.5 select-none transition-colors sm:gap-3 sm:px-3.5 ${
-                hasAnswered
-                  ? 'border-[#D6BE86]/35 bg-[#151A25]/90'
-                  : isPlaying
-                    ? 'metallic-pad-active border-[#E6C56F]/50'
-                    : 'metallic-pad-active'
+                streamerMode
+                  ? hasAnswered
+                    ? 'border-[#9146FF]/35 bg-[#151126]/90'
+                    : isPlaying
+                      ? 'border-[#A970FF]/70 bg-[#1B1630]'
+                      : 'border-[#9146FF]/30 bg-[#100E1B] hover:border-[#A970FF]/55'
+                  : hasAnswered
+                    ? 'border-[#D6BE86]/35 bg-[#151A25]/90'
+                    : isPlaying
+                      ? 'metallic-pad-active border-[#E6C56F]/50'
+                      : 'metallic-pad-active'
               } ${canDrag ? 'cursor-grab active:cursor-grabbing' : 'cursor-default'}`}
             >
               <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-3">
-                {/* Drag Grip + Dynamic Slot Badge (#1 - #5) */}
+                {/* Drag Grip + Dynamic Ranking Slot Badge (#1 - #5) */}
                 <div className="flex shrink-0 items-center gap-1.5">
                   {canDrag && (
                     <GripVertical
@@ -820,6 +789,20 @@ export function OrderMusicStage({
                     #{idx + 1}
                   </motion.span>
                 </div>
+
+                {/* Fixed Viewer Number Badge — Streamer Mode ONLY (stays bound to track even when reordered) */}
+                {streamerMode && fixedNumber !== undefined && (
+                  <span
+                    title={`Numéro fixe pour le chat Twitch : ${fixedNumber}`}
+                    className={`flex h-9 min-w-[44px] shrink-0 items-center justify-center rounded-xl border px-2 font-mono text-sm font-black tabular-nums transition-colors ${
+                      isPlaying
+                        ? 'border-[#C49BFF] bg-[#9146FF] text-white shadow-[0_0_14px_rgba(145,70,255,0.45)]'
+                        : 'border-[#A970FF]/60 bg-[#9146FF]/22 text-[#EFE7FF]'
+                    }`}
+                  >
+                    N°{fixedNumber}
+                  </span>
+                )}
 
                 {/* Animated Mini Audio Player */}
                 <TrackMiniPlayer
@@ -895,18 +878,31 @@ export function OrderMusicStage({
             type="button"
             whileTap={prefersReducedMotion ? undefined : { scale: 0.97 }}
             onClick={handleValidate}
-            className="metallic-steel-btn-primary inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl px-5 py-2.5 text-sm font-extrabold cursor-pointer sm:w-auto"
+            className={`${
+              streamerMode ? 'arcade-btn-twitch' : 'metallic-steel-btn-primary'
+            } inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl px-5 py-2.5 text-sm font-extrabold cursor-pointer sm:w-auto`}
           >
             <CheckCircle2 className="h-4 w-4" />
             <span>Valider mon classement</span>
           </motion.button>
         ) : phase === 'QUESTION' && hasAnswered ? (
-          <span className="inline-flex items-center justify-center gap-2 rounded-xl border border-[#D6BE86]/35 bg-[#191E2A] px-4 py-2.5 text-xs font-bold text-[#EAD08C]">
+          <span
+            className={`inline-flex items-center justify-center gap-2 rounded-xl border px-4 py-2.5 text-xs font-bold ${
+              streamerMode
+                ? 'border-[#9146FF]/35 bg-[#1B1630] text-[#D8C7FF]'
+                : 'border-[#D6BE86]/35 bg-[#191E2A] text-[#EAD08C]'
+            }`}
+          >
             <Lock className="h-3.5 w-3.5" />
-            <span>Classement verrouillé · En attente des joueurs</span>
+            <span>
+              {streamerMode
+                ? 'Classement verrouillé · Le chat continue de répondre'
+                : 'Classement verrouillé · En attente des joueurs'}
+            </span>
           </span>
         ) : null}
       </div>
     </div>
   );
 }
+
