@@ -43,25 +43,67 @@ const socketTickets = (globalStore.__oauthSocketTickets ??= new Map());
 export const STATE_COOKIE_NAME = 'oauth_state_nonce';
 export const SESSION_COOKIE_NAME = 'oauth_session';
 
-export function getAppUrl(): string {
-  const raw =
-    process.env['APP_URL'] ||
-    process.env['CLIENT_ORIGIN'] ||
-    process.env['RENDER_EXTERNAL_URL'] ||
-    'http://localhost:3000';
-  return raw.replace(/\/+$/, '');
+function parseOrigin(raw: string | undefined): string | null {
+  const trimmed = raw?.trim();
+  if (!trimmed) return null;
+  try {
+    return new URL(trimmed).origin;
+  } catch {
+    return null;
+  }
+}
+
+export function getConfiguredOrigins(): string[] {
+  const candidates = [
+    process.env['APP_URL'],
+    process.env['CLIENT_ORIGIN'],
+    process.env['RENDER_EXTERNAL_URL'],
+  ];
+  const origins: string[] = [];
+  for (const candidate of candidates) {
+    const origin = parseOrigin(candidate);
+    if (origin && !origins.includes(origin)) {
+      origins.push(origin);
+    }
+  }
+  if (origins.length === 0) {
+    origins.push('http://localhost:3000');
+  }
+  return origins;
+}
+
+export function getAppUrl(req?: { headers?: Record<string, string | string[] | undefined>; protocol?: string }): string {
+  const origins = getConfiguredOrigins();
+  if (req?.headers) {
+    const rawHost = req.headers['x-forwarded-host'] ?? req.headers['host'];
+    const host = Array.isArray(rawHost) ? rawHost[0] : rawHost;
+    const rawProto = req.headers['x-forwarded-proto'];
+    const proto = (Array.isArray(rawProto) ? rawProto[0] : rawProto)?.split(',')[0]?.trim() || req.protocol || 'https';
+    if (host) {
+      const requestOrigin = parseOrigin(`${proto}://${host.split(',')[0].trim()}`);
+      if (requestOrigin && origins.includes(requestOrigin)) {
+        return requestOrigin;
+      }
+    }
+  }
+  return origins[0];
 }
 
 export function getExpectedOrigin(): string {
-  return new URL(getAppUrl()).origin;
+  return getConfiguredOrigins()[0];
 }
 
 export function isAllowedRequestOrigin(originHeader: string | undefined): boolean {
-  return Boolean(originHeader && originHeader === getExpectedOrigin());
+  if (!originHeader) return false;
+  const origin = parseOrigin(originHeader);
+  return Boolean(origin && getConfiguredOrigins().includes(origin));
 }
 
-export function getRedirectUri(callbackPath = '/auth/callback'): string {
-  return `${getAppUrl()}${callbackPath}`;
+export function getRedirectUri(
+  callbackPath = '/auth/callback',
+  req?: { headers?: Record<string, string | string[] | undefined>; protocol?: string },
+): string {
+  return `${getAppUrl(req)}${callbackPath}`;
 }
 
 function sha256Hex(value: string): string {

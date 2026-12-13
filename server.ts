@@ -1085,7 +1085,7 @@ async function startServer() {
   });
 
   // Twitch OAuth 2.0 Routes
-  app.get('/api/auth/url', (_req, res) => {
+  app.get('/api/auth/url', (req, res) => {
     const clientId = process.env['TWITCH_CLIENT_ID']?.trim();
     const clientSecret = process.env['TWITCH_CLIENT_SECRET']?.trim();
     if (!clientId || !clientSecret) {
@@ -1104,7 +1104,7 @@ async function startServer() {
 
     const params = new URLSearchParams({
       client_id: clientId,
-      redirect_uri: getRedirectUri('/auth/callback'),
+      redirect_uri: getRedirectUri('/auth/callback', req),
       response_type: 'code',
       scope: 'chat:read',
       state,
@@ -1150,7 +1150,7 @@ async function startServer() {
           client_secret: clientSecret,
           code,
           grant_type: 'authorization_code',
-          redirect_uri: getRedirectUri('/auth/callback'),
+          redirect_uri: getRedirectUri('/auth/callback', req),
         }),
       });
 
@@ -3024,7 +3024,15 @@ async function startServer() {
   if (process.env.NODE_ENV === 'production') {
     const distPath = path.resolve(__dirname, 'dist');
     app.use(express.static(distPath));
-    app.get('/{*splat}', (_req, res) => {
+    app.use((req, res, next) => {
+      if (req.method !== 'GET' && req.method !== 'HEAD') {
+        next();
+        return;
+      }
+      if (req.path.startsWith('/api/') || req.path.startsWith('/socket.io/')) {
+        next();
+        return;
+      }
       res.sendFile(path.join(distPath, 'index.html'));
     });
   } else {
