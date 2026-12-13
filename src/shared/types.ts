@@ -1,4 +1,4 @@
-export type AnswerMode = 'qcm' | 'free';
+export type AnswerMode = 'qcm' | 'free' | 'order';
 export type MediaType = 'none' | 'image' | 'audio' | 'video';
 export type AdvanceMode = 'auto' | 'manual';
 export type FreeTextTolerance = 'strict' | 'normal' | 'permissive';
@@ -27,6 +27,10 @@ export interface ThemeGroup {
   categories: string[];
 }
 
+export const ORDER_MUSIC_CATEGORY = "Range dans l'ordre (Musique) (Bêta)";
+
+export const STREAMER_DISABLED_CATEGORIES = new Set<string>();
+
 export const THEME_GROUPS: ThemeGroup[] = [
   {
     id: 'Culture',
@@ -36,7 +40,15 @@ export const THEME_GROUPS: ThemeGroup[] = [
   {
     id: 'Divertissement',
     label: 'Divertissement',
-    categories: ['Cinéma', 'Séries', 'Jeux-Vidéos', 'Musique', 'Blindtest'],
+    categories: [
+      'Cinéma',
+      'Séries',
+      'Jeux-Vidéos',
+      'Musique',
+      'Blindtest',
+      'Blindtest V2 (Bêta)',
+      ORDER_MUSIC_CATEGORY,
+    ],
   },
   {
     id: 'Sport',
@@ -70,6 +82,8 @@ export const CATEGORY_EMOJIS: Record<string, string> = {
   'Jeux-Vidéos': '🎮',
   Musique: '🎵',
   Blindtest: '🎧',
+  'Blindtest V2 (Bêta)': '💿',
+  [ORDER_MUSIC_CATEGORY]: '🎚️',
   Sport: '🏅',
   Football: '⚽',
   Cuisine: '🍽️',
@@ -81,7 +95,243 @@ export const CATEGORY_EMOJIS: Record<string, string> = {
   Énigmes: '🧩',
 };
 
+export const BETA_CATEGORIES = new Set<string>([
+  'Blindtest V2 (Bêta)',
+  ORDER_MUSIC_CATEGORY,
+]);
+
+export function isBetaCategory(category: string): boolean {
+  return BETA_CATEGORIES.has(category);
+}
+
 export const ALL_CATEGORIES: string[] = THEME_GROUPS.flatMap((g) => g.categories);
+
+export interface DeezerTrackDto {
+  id: number;
+  title: string;
+  titleShort: string;
+  artist: string;
+  album: string;
+  coverSmall: string;
+  coverMedium: string;
+  coverBig: string;
+  durationSec: number;
+  previewUrl: string;
+  deezerLink: string;
+}
+
+export type BlindtestV2AnswerMode = 'mixed' | 'qcm' | 'free';
+export type BlindtestV2GuessTarget = 'mixed' | 'title' | 'artist';
+
+export interface BlindtestV2GenreMeta {
+  id: string;
+  groupId: 'international' | 'francais' | 'ecrans';
+  label: string;
+  emoji: string;
+  description: string;
+}
+
+export interface BlindtestV2GenreGroup {
+  id: 'international' | 'francais' | 'ecrans';
+  label: string;
+  emoji: string;
+  description: string;
+  genres: BlindtestV2GenreMeta[];
+}
+
+export const BLINDTEST_V2_GENRE_GROUPS: BlindtestV2GenreGroup[] = [
+  {
+    id: 'international',
+    label: 'International',
+    emoji: '🌍',
+    description: 'Hits mondiaux par décennie et par style',
+    genres: [
+      {
+        id: 'intl_70s',
+        groupId: 'international',
+        label: 'Années 70',
+        emoji: '🕺',
+        description: 'Disco, funk & légendes',
+      },
+      {
+        id: 'intl_80s',
+        groupId: 'international',
+        label: 'Années 80',
+        emoji: '📼',
+        description: 'Synth-pop, rock & hits 80s',
+      },
+      {
+        id: 'intl_90s',
+        groupId: 'international',
+        label: 'Années 90',
+        emoji: '📻',
+        description: 'Pop, dance & rock 90s',
+      },
+      {
+        id: 'intl_2000s',
+        groupId: 'international',
+        label: 'Années 2000',
+        emoji: '💿',
+        description: 'Tubes mondiaux 2000s',
+      },
+      {
+        id: 'intl_2010s',
+        groupId: 'international',
+        label: 'Années 2010',
+        emoji: '🎧',
+        description: 'Hits internationaux 2010s',
+      },
+      {
+        id: 'intl_pop',
+        groupId: 'international',
+        label: 'Pop / Hits',
+        emoji: '🌟',
+        description: 'Incontournables pop',
+      },
+      {
+        id: 'intl_rap_us',
+        groupId: 'international',
+        label: 'Rap US',
+        emoji: '🔥',
+        description: 'Classiques & bangers US',
+      },
+      {
+        id: 'intl_rock',
+        groupId: 'international',
+        label: 'Rock',
+        emoji: '🎸',
+        description: 'Grands classiques rock',
+      },
+      {
+        id: 'intl_electro',
+        groupId: 'international',
+        label: 'Électro / Dance',
+        emoji: '🎛️',
+        description: 'Hits club & DJ cultes',
+      },
+    ],
+  },
+  {
+    id: 'francais',
+    label: 'Français',
+    emoji: '🇫🇷',
+    description: '100% titres francophones par décennie et par style',
+    genres: [
+      {
+        id: 'fr_70s',
+        groupId: 'francais',
+        label: 'Années 70 FR',
+        emoji: '🎙️',
+        description: 'Chanson & disco français',
+      },
+      {
+        id: 'fr_80s',
+        groupId: 'francais',
+        label: 'Années 80 FR',
+        emoji: '📼',
+        description: 'Tubes français des années 80',
+      },
+      {
+        id: 'fr_90s',
+        groupId: 'francais',
+        label: 'Années 90 FR',
+        emoji: '📻',
+        description: 'Hits français des années 90',
+      },
+      {
+        id: 'fr_2000s',
+        groupId: 'francais',
+        label: 'Années 2000 FR',
+        emoji: '💿',
+        description: 'Classiques FR 2000s',
+      },
+      {
+        id: 'fr_2010s',
+        groupId: 'francais',
+        label: 'Années 2010 FR',
+        emoji: '🎧',
+        description: 'Grands succès FR 2010s',
+      },
+      {
+        id: 'fr_variete',
+        groupId: 'francais',
+        label: 'Variété Française',
+        emoji: '🥐',
+        description: 'Monuments de la chanson FR',
+      },
+      {
+        id: 'fr_rap',
+        groupId: 'francais',
+        label: 'Rap Français',
+        emoji: '🎤',
+        description: 'Classiques & hits rap FR',
+      },
+      {
+        id: 'fr_pop_rock',
+        groupId: 'francais',
+        label: 'Pop & Rock FR',
+        emoji: '⚡',
+        description: 'Scène pop-rock française',
+      },
+    ],
+  },
+  {
+    id: 'ecrans',
+    label: 'Écrans & Cultures',
+    emoji: '🎬',
+    description: 'Bandes originales de films, animés et jeux vidéo',
+    genres: [
+      {
+        id: 'screen_cinema',
+        groupId: 'ecrans',
+        label: 'Cinéma & Séries',
+        emoji: '🎬',
+        description: 'BO de films & séries cultes',
+      },
+      {
+        id: 'screen_anime',
+        groupId: 'ecrans',
+        label: 'Animés & Dessins animés',
+        emoji: '⛩️',
+        description: 'Génériques manga & jeunesse',
+      },
+      {
+        id: 'screen_games',
+        groupId: 'ecrans',
+        label: 'Jeux Vidéo',
+        emoji: '🎮',
+        description: 'Thèmes & musiques de jeux',
+      },
+    ],
+  },
+];
+
+export const BLINDTEST_V2_GENRES: BlindtestV2GenreMeta[] = BLINDTEST_V2_GENRE_GROUPS.flatMap(
+  (g) => g.genres,
+);
+
+export const ALL_BLINDTEST_V2_GENRE_IDS: string[] = BLINDTEST_V2_GENRES.map((g) => g.id);
+
+export interface OrderMusicItem {
+  id: string;
+  title: string;
+  artist: string;
+  coverUrl?: string;
+  previewUrl: string;
+  genreLabel: string;
+  rank?: number;
+}
+
+export interface OrderRevealResult {
+  id: string;
+  title: string;
+  artist: string;
+  coverUrl?: string;
+  previewUrl: string;
+  genreLabel: string;
+  rank: number;
+  correctPosition: number;
+}
 
 export interface QuizQuestion {
   id: string;
@@ -96,6 +346,9 @@ export interface QuizQuestion {
   correctIndex?: number;
   acceptedAnswers?: string[];
   correctAnswerDisplay?: string;
+  orderItems?: OrderMusicItem[];
+  correctOrderIds?: string[];
+  orderGenreLabel?: string;
   disableTypoTolerance?: boolean;
   explanation?: string;
   explanationMediaType?: MediaType;
@@ -113,6 +366,9 @@ export interface RoomSettings {
   freeTextTolerance: FreeTextTolerance;
   selectedCategories: string[];
   selectedDifficulties?: QuestionDifficulty[];
+  blindtestV2Genres?: string[];
+  blindtestV2AnswerMode?: BlindtestV2AnswerMode;
+  blindtestV2GuessTarget?: BlindtestV2GuessTarget;
   hideStreamerChoice?: boolean;
   ravusMode?: boolean;
 }
@@ -155,6 +411,8 @@ export interface SanitizedQuestion {
   mediaType: MediaType;
   mediaUrl?: string;
   options?: string[];
+  orderItems?: Omit<OrderMusicItem, 'rank'>[];
+  orderGenreLabel?: string;
   author?: string;
 }
 
@@ -170,6 +428,9 @@ export interface PlayerRoundResult {
   totalScore: number;
   streak: number;
   responseTimeMs?: number;
+  orderCorrectCount?: number;
+  orderTotalCount?: number;
+  submittedOrderIds?: string[];
 }
 
 export interface FastestResponderInfo {
@@ -193,6 +454,7 @@ export interface RevealPayload {
   explanationMediaType?: MediaType;
   explanationMediaUrl?: string;
   optionCounts?: number[];
+  orderResults?: OrderRevealResult[];
   playerResults: PlayerRoundResult[];
   fastestResponder?: FastestResponderInfo | null;
   autoAdvanceAt?: number | null;
@@ -220,6 +482,7 @@ export interface RoomStatePayload {
   availableQuestionsCount: number;
   ravusQuestionsCount?: number;
   categoryCounts: Record<string, number>;
+  blindtestV2GenreCounts?: Record<string, number>;
   difficultyCounts?: Record<QuestionDifficulty, number>;
   currentQuestionIndex: number;
   totalQuestions: number;

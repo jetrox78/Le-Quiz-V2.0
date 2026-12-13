@@ -1,18 +1,20 @@
 import { ArrowRight, Check, CheckCircle2, Crown, Eye, EyeOff, Flame, Lock, Radio, Send, SkipForward, Timer, X, XCircle, Zap } from 'lucide-react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { CATEGORY_EMOJIS } from '../shared/types.ts';
+import { CATEGORY_EMOJIS, isBetaCategory, ORDER_MUSIC_CATEGORY } from '../shared/types.ts';
 import type { RoomStatePayload } from '../shared/types.ts';
 import { soundFx } from '../utils/soundFx.ts';
 import { LeaderboardPanel } from './LeaderboardPanel.tsx';
+import { OrderMusicStage } from './OrderMusicStage.tsx';
 import { QuestionMedia } from './QuestionMedia.tsx';
 
 interface GameViewProps {
   room: RoomStatePayload;
   currentPlayerId: string;
   isHost: boolean;
-  onSubmitAnswer: (payload: { optionIndex?: number; freeText?: string }) => void;
+  onSubmitAnswer: (payload: { optionIndex?: number; freeText?: string; orderedIds?: string[] }) => void;
   onUpdateDraft: (questionId: string, text: string) => void;
+  onUpdateOrderDraft: (questionId: string, orderedIds: string[]) => void;
   onNextQuestion: () => void;
   onCloseQuestion: () => void;
   onSkipQuestion: () => void;
@@ -42,6 +44,7 @@ export function GameView({
   isHost,
   onSubmitAnswer,
   onUpdateDraft,
+  onUpdateOrderDraft,
   onNextQuestion,
   onCloseQuestion,
   onSkipQuestion,
@@ -55,6 +58,7 @@ export function GameView({
   const [selectedOption, setSelectedOption] = useState<number | null>(null);
   const [freeDraft, setFreeDraft] = useState('');
   const [submittedFreeText, setSubmittedFreeText] = useState<string | null>(null);
+  const [submittedOrderIds, setSubmittedOrderIds] = useState<string[] | null>(null);
   const [skipping, setSkipping] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const clockOffsetRef = useRef(0);
@@ -70,6 +74,7 @@ export function GameView({
     setSelectedOption(null);
     setFreeDraft('');
     setSubmittedFreeText(null);
+    setSubmittedOrderIds(null);
     setSkipping(false);
     lastSecondTickRef.current = null;
     if (room.phase === 'QUESTION') {
@@ -153,7 +158,11 @@ export function GameView({
 
   const isStreamerMode = room.mode === 'streamer';
   const hideChoiceLive = isStreamerMode && room.settings.hideStreamerChoice !== false;
-  const hasAnswered = Boolean(me?.hasAnsweredCurrent) || selectedOption !== null || submittedFreeText !== null;
+  const hasAnswered =
+    Boolean(me?.hasAnsweredCurrent) ||
+    selectedOption !== null ||
+    submittedFreeText !== null ||
+    submittedOrderIds !== null;
   const connectedCount = room.connectedPlayersCount ?? room.players.filter((p) => p.connected).length;
   const answeredCount = room.answeredPlayersCount ?? room.players.filter((p) => p.hasAnsweredCurrent).length;
   const totalQcmVotes =
@@ -190,6 +199,12 @@ export function GameView({
     if (!trimmed) return;
     setSubmittedFreeText(trimmed);
     onSubmitAnswer({ freeText: trimmed });
+  };
+
+  const handleSubmitOrder = (orderedIds: string[]) => {
+    if (room.phase !== 'QUESTION' || hasAnswered) return;
+    setSubmittedOrderIds(orderedIds);
+    onSubmitAnswer({ orderedIds });
   };
 
   const handleCloseRound = () => {
@@ -324,6 +339,13 @@ export function GameView({
                     Chat Twitch : répondez avec{' '}
                     <strong className="font-mono font-bold text-[#C49BFF]">A, B, C ou D</strong>
                   </>
+                ) : question.answerMode === 'order' ? (
+                  <>
+                    Chat Twitch : envoyez les 5 chiffres dans l’ordre (ex :{' '}
+                    <strong className="font-mono font-bold text-[#C49BFF]">31524</strong>,{' '}
+                    <strong className="font-mono font-bold text-[#C49BFF]">3 1 5 2 4</strong> ou{' '}
+                    <strong className="font-mono font-bold text-[#C49BFF]">3, 1, 5, 2, 4</strong>)
+                  </>
                 ) : (
                   'Chat Twitch : écrivez votre réponse directement dans le chat'
                 )}
@@ -408,11 +430,24 @@ export function GameView({
                     {categoryEmoji}
                   </span>
                 )}
-                <span className="truncate">{question.category}</span>
+                <span className="truncate">
+                  {question.category === 'Blindtest V2 (Bêta)'
+                    ? 'Blindtest V2'
+                    : question.category === ORDER_MUSIC_CATEGORY
+                      ? "Range dans l'ordre (Musique)"
+                      : question.category}
+                </span>
+                {isBetaCategory(question.category) && (
+                  <span className="shrink-0 rounded-md border border-sky-400/40 bg-sky-400/15 px-1.5 py-0.5 font-mono text-[10px] font-bold uppercase tracking-wider text-sky-300">
+                    Bêta
+                  </span>
+                )}
               </span>
 
               <span aria-hidden="true" className="hidden text-white/20 sm:inline">·</span>
-              <span className="hidden truncate text-slate-400 sm:inline">{question.theme}</span>
+              <span className="hidden truncate text-slate-400 sm:inline">
+                {question.orderGenreLabel || question.theme}
+              </span>
 
               {question.difficulty && (
                 <>
@@ -425,7 +460,11 @@ export function GameView({
 
               <span aria-hidden="true" className="hidden text-white/20 md:inline">·</span>
               <span className="hidden shrink-0 text-slate-400 md:inline">
-                {question.answerMode === 'qcm' ? 'QCM' : 'Réponse libre'}
+                {question.answerMode === 'qcm'
+                  ? 'QCM'
+                  : question.answerMode === 'order'
+                    ? 'Classement'
+                    : 'Réponse libre'}
               </span>
             </motion.div>
           </div>
@@ -783,6 +822,25 @@ export function GameView({
               </div>
             )}
 
+            {/* Range dans l'ordre (Musique) */}
+            {question.answerMode === 'order' && question.orderItems && (
+              <OrderMusicStage
+                questionId={question.id}
+                genreLabel={question.orderGenreLabel}
+                items={question.orderItems}
+                phase={room.phase}
+                hasAnswered={hasAnswered}
+                streamerMode={isStreamerMode}
+                hideChoiceLive={hideChoiceLive}
+                revealOrderResults={reveal?.orderResults}
+                mySubmittedOrderIds={
+                  myRevealResult?.submittedOrderIds ?? submittedOrderIds ?? undefined
+                }
+                onUpdateDraft={onUpdateOrderDraft}
+                onSubmitOrder={handleSubmitOrder}
+              />
+            )}
+
             {room.phase === 'QUESTION' && question.answerMode === 'qcm' && hasAnswered && (
               <p className={`mt-4 flex items-center justify-center gap-1.5 text-center text-xs ${hideChoiceLive ? 'text-[#ADADB8]' : 'text-slate-400'}`}>
                 {hideChoiceLive && <EyeOff className="h-3.5 w-3.5 shrink-0 text-[#A970FF]" />}
@@ -808,7 +866,30 @@ export function GameView({
               <div className="flex flex-col gap-3 border-b border-white/10 pb-4 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-4">
                 <div>
                   <div className="flex flex-wrap items-center gap-2">
-                    {myRevealResult?.isCorrect ? (
+                    {question.answerMode === 'order' ? (
+                      myRevealResult && (myRevealResult.orderCorrectCount ?? 0) > 0 ? (
+                        <>
+                          <span className="inline-flex items-center gap-1.5 font-display text-base font-bold text-emerald-400 sm:text-lg">
+                            <CheckCircle2 className="h-5 w-5 shrink-0" />
+                            {(myRevealResult.orderCorrectCount ?? 0) >=
+                            (myRevealResult.orderTotalCount ?? 5)
+                              ? `Parfait ! ${myRevealResult.orderCorrectCount}/${myRevealResult.orderTotalCount ?? 5} bien placées (+${myRevealResult.pointsEarned} pts)`
+                              : `${myRevealResult.orderCorrectCount}/${myRevealResult.orderTotalCount ?? 5} bien placées (+${myRevealResult.pointsEarned} pts)`}
+                          </span>
+                          {myRevealResult.streak >= 2 && (
+                            <span className="inline-flex items-center gap-1 rounded-lg border border-amber-400/35 bg-amber-400/15 px-2 py-0.5 font-mono text-xs font-bold text-amber-300">
+                              <Flame className="h-3.5 w-3.5" />
+                              Série ×{myRevealResult.streak}
+                            </span>
+                          )}
+                        </>
+                      ) : (
+                        <span className="inline-flex items-center gap-1.5 font-display text-base font-bold text-rose-400 sm:text-lg">
+                          <XCircle className="h-5 w-5 shrink-0" />
+                          0 / {myRevealResult?.orderTotalCount ?? 5} bien placée cette manche
+                        </span>
+                      )
+                    ) : myRevealResult?.isCorrect ? (
                       <>
                         <span className="inline-flex items-center gap-1.5 font-display text-base font-bold text-emerald-400 sm:text-lg">
                           <CheckCircle2 className="h-5 w-5 shrink-0" />
@@ -881,96 +962,105 @@ export function GameView({
                 )}
 
               {/* Fastest Responder Glory Spotlight */}
-              {fastest && (
-                <motion.div
-                  key={`fastest-${reveal.questionId}-${fastest.playerId}`}
-                  initial={{ opacity: 0, scale: 0.96, y: 8 }}
-                  animate={{ opacity: 1, scale: 1, y: 0 }}
-                  transition={{ duration: 0.3, ease: [0.16, 1, 0.3, 1] }}
-                  className={`relative overflow-hidden rounded-2xl border p-4 sm:p-5 ${
-                    isStreamerMode
-                      ? 'border-[#9146FF]/42 bg-gradient-to-r from-[#1E1833] via-[#171326] to-[#1D1829]'
-                      : 'border-purple-400/50 bg-gradient-to-r from-[#9146FF]/22 via-[#151029]/95 to-amber-500/15 shadow-[0_0_28px_rgba(145,70,255,0.18)]'
-                  }`}
-                >
-                  <div className="flex flex-wrap items-center gap-2 text-xs font-bold tracking-wide text-amber-300">
-                    <Zap className="h-3.5 w-3.5 shrink-0 fill-amber-300 text-amber-300" />
-                    <span>
-                      <strong className="text-white">{fastest.nickname}</strong> a répondu le plus vite cette manche
-                    </span>
-                  </div>
+              {fastest && (() => {
+                const fastestInitials =
+                  fastest.nickname
+                    .trim()
+                    .replace(/[^a-zA-Z0-9À-ÿ]/g, '')
+                    .slice(0, 2)
+                    .toUpperCase() || '?';
+                const fastestHasRealAvatar = Boolean(fastest.avatarUrl);
 
-                  <div className="mt-3 flex flex-col gap-3.5 sm:flex-row sm:items-center sm:justify-between">
-                    <div className="flex min-w-0 items-center gap-3.5 sm:gap-4">
-                      <div className="relative shrink-0">
-                        <img
-                          src={fastest.avatarUrl || getFallbackAvatarSrc(fastest.twitchLogin || fastest.nickname)}
-                          alt={fastest.nickname}
-                          referrerPolicy="no-referrer"
-                          onError={(e) => {
-                            if (e.currentTarget.dataset.fallback) return;
-                            e.currentTarget.dataset.fallback = '1';
-                            e.currentTarget.src = getFallbackAvatarSrc(fastest.twitchLogin || fastest.nickname);
-                          }}
-                          className={`h-14 w-14 rounded-2xl border-2 object-cover shadow-lg sm:h-16 sm:w-16 ${
-                            isStreamerMode ? 'border-[#9146FF]/55' : 'border-purple-400/75'
-                          }`}
-                        />
-                        <span
-                          aria-hidden="true"
-                          className={`absolute -bottom-1.5 -right-1.5 flex h-6 w-6 items-center justify-center rounded-lg border bg-amber-400 text-slate-950 shadow ${
-                            isStreamerMode ? 'border-[#171326]' : 'border-[#070A10]'
-                          }`}
-                        >
-                          <Crown className="h-3.5 w-3.5 fill-current" />
+                return (
+                  <motion.div
+                    key={`fastest-${reveal.questionId}-${fastest.playerId}`}
+                    initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.98, y: 6 }}
+                    animate={{ opacity: 1, scale: 1, y: 0 }}
+                    transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
+                    className={`overflow-hidden rounded-2xl p-4 sm:p-5 ${
+                      isStreamerMode ? 'metallic-spotlight-streamer' : 'metallic-spotlight'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2 border-b border-white/[0.07] pb-2.5">
+                      <div className="flex min-w-0 items-center gap-2 text-xs font-semibold tracking-wide text-slate-300">
+                        <Zap className="h-3.5 w-3.5 shrink-0 fill-[#E2C275] text-[#E2C275]" />
+                        <span className="truncate">
+                          <strong className="font-bold text-white">{fastest.nickname}</strong> a répondu le plus vite cette manche
                         </span>
                       </div>
+                    </div>
 
-                      <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                          <span className="truncate font-display text-lg font-extrabold text-white sm:text-xl">
-                            {fastest.nickname}
+                    <div className="mt-3.5 flex flex-col gap-3.5 sm:flex-row sm:items-center sm:justify-between">
+                      <div className="flex min-w-0 items-center gap-3.5 sm:gap-4">
+                        <div className="relative shrink-0">
+                          {fastestHasRealAvatar ? (
+                            <img
+                              src={fastest.avatarUrl}
+                              alt={fastest.nickname}
+                              referrerPolicy="no-referrer"
+                              onError={(e) => {
+                                if (e.currentTarget.dataset.fallback) return;
+                                e.currentTarget.dataset.fallback = '1';
+                                e.currentTarget.src = getFallbackAvatarSrc(fastest.twitchLogin || fastest.nickname);
+                              }}
+                              className="h-14 w-14 rounded-xl border border-slate-300/30 bg-[#0D111A] object-cover shadow-md sm:h-16 sm:w-16"
+                            />
+                          ) : (
+                            <div
+                              aria-hidden="true"
+                              className="metallic-monogram flex h-14 w-14 items-center justify-center rounded-xl font-display text-lg font-extrabold tracking-wider text-slate-100 [text-shadow:0_1px_2px_rgba(0,0,0,0.7)] sm:h-16 sm:w-16 sm:text-xl"
+                            >
+                              {fastestInitials}
+                            </div>
+                          )}
+                          <span
+                            aria-hidden="true"
+                            className="metallic-gold-crest absolute -bottom-1.5 -right-1.5 flex h-6 w-6 items-center justify-center rounded-md"
+                          >
+                            <Crown className="h-3.5 w-3.5 fill-current" />
                           </span>
-                          {fastest.twitchLogin && (
-                            <span className="font-mono text-xs font-semibold text-[#C49BFF]">
-                              @{fastest.twitchLogin}
-                            </span>
-                          )}
-                          {fastest.streak >= 2 && (
-                            <span className="inline-flex items-center gap-0.5 rounded-md bg-amber-400/15 px-1.5 py-0.5 font-mono text-[11px] font-bold text-amber-300">
-                              <Flame className="h-3 w-3" />
-                              {fastest.streak}
-                            </span>
-                          )}
                         </div>
 
-                        <p className="mt-1 truncate text-xs text-slate-200 sm:text-sm">
-                          Réponse :{' '}
-                          <strong className="font-semibold text-emerald-300">
-                            {fastest.answerText}
-                          </strong>
-                        </p>
-                      </div>
-                    </div>
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                            <span className="truncate font-display text-lg font-extrabold tracking-tight text-white sm:text-xl">
+                              {fastest.nickname}
+                            </span>
+                            {fastest.twitchLogin && (
+                              <span className="font-mono text-xs font-medium text-slate-400">
+                                @{fastest.twitchLogin}
+                              </span>
+                            )}
+                            {fastest.streak >= 2 && (
+                              <span className="inline-flex items-center gap-0.5 font-mono text-xs font-bold text-[#E2C275]">
+                                <Flame className="h-3.5 w-3.5" />
+                                ×{fastest.streak}
+                              </span>
+                            )}
+                          </div>
 
-                    <div
-                      className={`flex shrink-0 items-center justify-between gap-4 rounded-xl border px-4 py-2.5 sm:flex-col sm:items-end sm:justify-center sm:gap-0.5 ${
-                        isStreamerMode
-                          ? 'border-[#9146FF]/28 bg-[#0F0D18]'
-                          : 'border-white/10 bg-[#070A10]/70'
-                      }`}
-                    >
-                      <div className="flex items-center gap-1.5 font-mono text-xl font-black tabular-nums text-amber-300 sm:text-2xl">
-                        <Timer className="h-4 w-4 text-amber-400 sm:h-5 sm:w-5" />
-                        <span>{formatChrono(fastest.responseTimeMs)}</span>
+                          <p className="mt-1 truncate text-xs text-slate-400 sm:text-sm">
+                            Réponse :{' '}
+                            <strong className="font-semibold text-emerald-300">
+                              {fastest.answerText}
+                            </strong>
+                          </p>
+                        </div>
                       </div>
-                      <span className="font-mono text-xs font-bold tabular-nums text-emerald-400">
-                        +{fastest.pointsEarned} pts
-                      </span>
+
+                      <div className="metallic-chrono-insert flex shrink-0 items-center justify-between gap-4 rounded-xl px-4 py-2.5 sm:flex-col sm:items-end sm:justify-center sm:gap-0.5">
+                        <div className="flex items-center gap-1.5 font-mono text-xl font-bold tabular-nums text-[#ECCE82] sm:text-2xl">
+                          <Timer className="h-4 w-4 text-[#CFA753] sm:h-5 sm:w-5" />
+                          <span>{formatChrono(fastest.responseTimeMs)}</span>
+                        </div>
+                        <span className="font-mono text-xs font-bold tabular-nums text-emerald-400">
+                          +{fastest.pointsEarned} pts
+                        </span>
+                      </div>
                     </div>
-                  </div>
-                </motion.div>
-              )}
+                  </motion.div>
+                );
+              })()}
 
               <div>
                 <div className="flex items-center justify-between gap-2">

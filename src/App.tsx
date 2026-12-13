@@ -15,7 +15,12 @@ import { HeaderBar } from './components/HeaderBar.tsx';
 import { LandingView } from './components/LandingView.tsx';
 import { LobbyView } from './components/LobbyView.tsx';
 import { PodiumView } from './components/PodiumView.tsx';
-import type { ChatMessage, RoomSettings, RoomStatePayload, TwitchAuthStatus } from './shared/types.ts';
+import type {
+  ChatMessage,
+  RoomSettings,
+  RoomStatePayload,
+  TwitchAuthStatus,
+} from './shared/types.ts';
 import { soundFx } from './utils/soundFx.ts';
 
 function extractInviteCodeFromUrl(): string | null {
@@ -459,7 +464,7 @@ function QuizClientApp() {
   };
 
   const handleSubmitAnswer = useCallback(
-    (payload: { optionIndex?: number; freeText?: string }) => {
+    (payload: { optionIndex?: number; freeText?: string; orderedIds?: string[] }) => {
       socketRef.current?.emit('game:submitAnswer', payload);
     },
     [],
@@ -467,6 +472,10 @@ function QuizClientApp() {
 
   const handleUpdateDraft = useCallback((questionId: string, text: string) => {
     socketRef.current?.emit('game:updateDraft', { questionId, text });
+  }, []);
+
+  const handleUpdateOrderDraft = useCallback((questionId: string, orderedIds: string[]) => {
+    socketRef.current?.emit('game:updateOrderDraft', { questionId, orderedIds });
   }, []);
 
   const handleNextQuestion = () => {
@@ -582,6 +591,7 @@ function QuizClientApp() {
               isHost={isHost}
               onSubmitAnswer={handleSubmitAnswer}
               onUpdateDraft={handleUpdateDraft}
+              onUpdateOrderDraft={handleUpdateOrderDraft}
               onNextQuestion={handleNextQuestion}
               onCloseQuestion={handleCloseQuestion}
               onSkipQuestion={handleSkipQuestion}

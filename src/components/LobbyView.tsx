@@ -19,7 +19,12 @@ import {
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { useEffect, useRef, useState } from 'react';
-import { ALL_CATEGORIES, ALL_DIFFICULTIES, THEME_GROUPS } from '../shared/types.ts';
+import {
+  ALL_CATEGORIES,
+  ALL_DIFFICULTIES,
+  STREAMER_DISABLED_CATEGORIES,
+  THEME_GROUPS,
+} from '../shared/types.ts';
 import type {
   QuestionDifficulty,
   RoomSettings,
@@ -203,7 +208,7 @@ export function LobbyView({
   };
 
   const viewerChatMessage =
-    'Le Quiz va commencer ! Pour jouer, répondez directement dans le chat Twitch : envoyez A, B, C ou D pour les QCM, et votre réponse directement dans le chat pour les questions libres. Votre participation est enregistrée dès votre première réponse !';
+    'Le Quiz va commencer ! Pour jouer, répondez directement dans le chat Twitch : envoyez A, B, C ou D pour les QCM, votre réponse directe pour les questions libres, et les 5 chiffres dans l’ordre (ex : 31524 ou 3 1 5 2 4) pour Range dans l’ordre !';
 
   const handleCopyViewerGuide = async () => {
     try {
@@ -238,15 +243,21 @@ export function LobbyView({
         ? 'Aucune difficulté'
         : selectedDiffs.map((d) => difficultyLabels[d]).join(' · ');
 
+  const isStreamerMode = room.mode === 'streamer';
   const knownCatSet = new Set(ALL_CATEGORIES);
   const extraCustomCats = Object.keys(room.categoryCounts).filter((c) => !knownCatSet.has(c));
   const totalKnownCategories =
-    THEME_GROUPS.reduce((acc, g) => acc + g.categories.length, 0) + extraCustomCats.length;
+    THEME_GROUPS.reduce(
+      (acc, g) =>
+        acc +
+        g.categories.filter((c) => !(isStreamerMode && STREAMER_DISABLED_CATEGORIES.has(c))).length,
+      0,
+    ) +
+    extraCustomCats.filter((c) => !(isStreamerMode && STREAMER_DISABLED_CATEGORIES.has(c))).length;
 
   const liveAvailableCount = room.availableQuestionsCount;
   const loadedQuestionCount = Math.min(localSettings.questionCount, liveAvailableCount);
 
-  const isStreamerMode = room.mode === 'streamer';
   const hostPlayer = room.players.find((p) => p.isHost);
   const connectedCount =
     room.connectedPlayersCount ?? room.players.filter((p) => p.connected).length;
@@ -616,14 +627,17 @@ export function LobbyView({
                     <div className="px-4 py-4 sm:px-6">
                       <div className="flex items-baseline justify-between gap-2">
                         <span className="font-display text-sm font-bold text-[#EFEFF1]">
-                          03. Réponse libre
+                          03. Libre & Classement
                         </span>
                         <span className="font-mono text-[11px] font-medium text-[#B98CFF]">
                           Chat direct
                         </span>
                       </div>
                       <p className="mt-1.5 text-xs leading-relaxed text-[#ADADB8]">
-                        Écrivez directement votre réponse dans le chat Twitch pendant le chrono.
+                        Écrivez votre réponse libre ou les 5 numéros dans l’ordre (ex :{' '}
+                        <strong className="font-mono text-[#EFEFF1]">31524</strong>,{' '}
+                        <strong className="font-mono text-[#EFEFF1]">3 1 5 2 4</strong>,{' '}
+                        <strong className="font-mono text-[#EFEFF1]">3, 1, 5, 2, 4</strong>).
                       </p>
                     </div>
                   </div>

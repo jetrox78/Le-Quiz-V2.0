@@ -261,3 +261,43 @@ export function parseTwitchFreeAnswer(text: string): string | null {
 
   return trimmed.slice(0, 140);
 }
+
+export function parseTwitchOrderChoice(text: string, itemCount: number): number[] | null {
+  if (itemCount < 2 || itemCount > 9) return null;
+
+  let cleaned = stripLeadingTwitchMentions(stripTwitchInvisibleChars(text));
+  if (!cleaned) return null;
+
+  const cmdMatch = cleaned.match(/^!(?:r|rep|reponse|réponse|ordre|order)\s+(.+)$/i);
+  if (cmdMatch?.[1]) {
+    cleaned = cmdMatch[1].trim();
+  }
+
+  // Strip leading !/# and trailing punctuation like ! or ?
+  cleaned = cleaned.replace(/^[!#\s]+/, '').replace(/[!?.\s]+$/, '').trim();
+  if (!cleaned) return null;
+
+  // Reject messages containing letters/words so normal chat messages never accidentally match
+  const allowedCharsRegex = new RegExp(`^[1-${itemCount}\\s,;:\\-_/|>→.#]+$`);
+  if (!allowedCharsRegex.test(cleaned)) {
+    return null;
+  }
+
+  const digits = cleaned.match(/\d/g);
+  if (!digits || digits.length !== itemCount) {
+    return null;
+  }
+
+  const seen = new Set<number>();
+  const zeroBasedIndices: number[] = [];
+  for (const d of digits) {
+    const num = Number(d);
+    if (!Number.isInteger(num) || num < 1 || num > itemCount || seen.has(num)) {
+      return null;
+    }
+    seen.add(num);
+    zeroBasedIndices.push(num - 1);
+  }
+
+  return zeroBasedIndices;
+}

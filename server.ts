@@ -26,6 +26,7 @@ import type { TwitchUserProfile } from './server/oauthHelpers.ts';
 import {
   createTwitchIrcClient,
   parseTwitchFreeAnswer,
+  parseTwitchOrderChoice,
   parseTwitchQcmChoice,
 } from './server/twitchIrc.ts';
 import type { TwitchChatIncoming, TwitchIrcClient } from './server/twitchIrc.ts';
@@ -58,13 +59,30 @@ import {
   verifyAdminPassword,
 } from './server/adminStore.ts';
 import { humographRouter } from './server/humograph/humographRouter.ts';
+import {
+  buildBlindtestV2QuestionsForGame,
+  buildOrderMusicQuestionsForGame,
+  getBlindtestV2StatsSummary,
+  getDeezerChartTracks,
+  getOrderMusicAvailableStats,
+  proxyDeezerPreviewAudio,
+  searchDeezerTracks,
+  warmBlindtestV2Cache,
+} from './server/deezerService.ts';
 import { PROTOTYPE_QUESTIONS } from './src/shared/prototypeQuestions.ts';
-import { ALL_CATEGORIES, ALL_DIFFICULTIES } from './src/shared/types.ts';
+import {
+  ALL_BLINDTEST_V2_GENRE_IDS,
+  ALL_CATEGORIES,
+  ALL_DIFFICULTIES,
+  ORDER_MUSIC_CATEGORY,
+  STREAMER_DISABLED_CATEGORIES,
+} from './src/shared/types.ts';
 import type {
   ChatMessage,
   FastestResponderInfo,
   FreeTextTolerance,
   GameHistoryPlayerEntry,
+  OrderRevealResult,
   PlayerInfo,
   PlayerRoundResult,
   QuestionDifficulty,
@@ -185,21 +203,17 @@ function buildTwitchAvatarSvg(rawSeed: string): string {
     hash ^= seed.charCodeAt(i);
     hash = Math.imul(hash, 16777619) >>> 0;
   }
-  const palettes: Array<[string, string, string]> = [
-    ['#9146FF', '#5B21B6', '#FDE68A'],
-    ['#7C3AED', '#0EA5E9', '#FFFFFF'],
-    ['#EC4899', '#7C3AED', '#FFF1F2'],
-    ['#10B981', '#0284C7', '#FFFFFF'],
-    ['#F59E0B', '#EA580C', '#0F172A'],
-    ['#6366F1', '#A855F7', '#F8FAFC'],
-    ['#06B6D4', '#3B82F6', '#FFFFFF'],
-    ['#F43F5E', '#9333EA', '#FFFFFF'],
+  const palettes: Array<[string, string, string, string]> = [
+    ['#2E3546', '#151A24', '#E2E8F0', '#94A3B8'],
+    ['#363046', '#1A1726', '#EDE9FE', '#A78BFA'],
+    ['#3A3224', '#1A1610', '#F5E1AE', '#D4AF5A'],
+    ['#253740', '#121C22', '#E0F2FE', '#6495B0'],
+    ['#263A34', '#121D1A', '#D1FAE5', '#5A9E86'],
+    ['#3B2D36', '#1B1419', '#F1E4EA', '#A87D93'],
   ];
-  const [c1, c2, fg] = palettes[hash % palettes.length];
+  const [c1, c2, fg, rim] = palettes[hash % palettes.length];
   const cleanLabel = seed.replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
   const initials = escapeXml((cleanLabel.slice(0, 2) || 'TW'));
-  const accentX = 18 + (hash % 44);
-  const accentY = 16 + ((hash >>> 6) % 24);
 
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" role="img" aria-label="${escapeXml(seed)}">
   <defs>
@@ -207,17 +221,25 @@ function buildTwitchAvatarSvg(rawSeed: string): string {
       <stop offset="0%" stop-color="${c1}"/>
       <stop offset="100%" stop-color="${c2}"/>
     </linearGradient>
+    <linearGradient id="sheen" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0"/>
+      <stop offset="50%" stop-color="#FFFFFF" stop-opacity="0.14"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
   </defs>
-  <rect width="96" height="96" rx="22" fill="url(#bg)"/>
-  <circle cx="${accentX}" cy="${accentY}" r="28" fill="#FFFFFF" fill-opacity="0.14"/>
-  <circle cx="48" cy="48" r="38" fill="none" stroke="#FFFFFF" stroke-opacity="0.18" stroke-width="2"/>
-  <text x="48" y="57" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-size="30" font-weight="800" letter-spacing="1" fill="${fg}">${initials}</text>
+  <rect width="96" height="96" rx="20" fill="url(#bg)"/>
+  <rect x="2" y="2" width="92" height="92" rx="18" fill="none" stroke="${rim}" stroke-opacity="0.36" stroke-width="1.5"/>
+  <rect x="10" y="3" width="76" height="2" rx="1" fill="url(#sheen)"/>
+  <text x="48" y="57" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-size="30" font-weight="800" letter-spacing="1.5" fill="${fg}">${initials}</text>
 </svg>`;
 }
 
 interface PlayerSubmission {
   optionIndex?: number;
   freeText?: string;
+  orderedIds?: string[];
+  orderCorrectCount?: number;
+  orderTotalCount?: number;
   submittedAt: number;
   isCorrect: boolean;
   pointsEarned: number;
@@ -229,6 +251,7 @@ interface InternalPlayer extends PlayerInfo {
   isBot?: boolean;
   isTwitchViewer?: boolean;
   pendingFreeDraft?: { questionId: string; text: string };
+  pendingOrderDraft?: { questionId: string; orderedIds: string[] };
   disconnectTimer?: ReturnType<typeof setTimeout>;
 }
 
@@ -250,6 +273,7 @@ interface InternalRoom {
   players: Map<string, InternalPlayer>;
   chat: ChatMessage[];
   customQuestions: QuizQuestion[];
+  sessionBlindtestQuestions?: QuizQuestion[];
   useCustomBankOnly: boolean;
   deck: QuizQuestion[];
   usedQuestionIds: Set<string>;
@@ -260,6 +284,7 @@ interface InternalRoom {
   submissions: Map<string, PlayerSubmission>;
   reveal: RevealPayload | null;
   isTestRoom?: boolean;
+  isStarting?: boolean;
   isTwitchTestSim?: boolean;
   gameRunId?: string;
   gameStartedAt?: number;
@@ -283,6 +308,7 @@ interface InternalRoom {
     matchingCount: number;
     matchingQuestionIds: string[];
     categoryCounts: Record<string, number>;
+    blindtestV2GenreCounts: Record<string, number>;
     difficultyCounts: Record<QuestionDifficulty, number>;
   };
   cachedAmbiguousKey?: string;
@@ -317,6 +343,7 @@ let postgresQuestions: QuizQuestion[] = [];
 let runtimeFallbackQuestions: QuizQuestion[] = [...PROTOTYPE_QUESTIONS];
 let globalAmbiguousAnswerWords = buildAmbiguousAnswerWords(PROTOTYPE_QUESTIONS);
 let questionBankVersion = 1;
+let deezerCacheVersion = 1;
 let postgresStatus: PostgresLoadStatus = {
   configured: false,
   connected: false,
@@ -326,7 +353,19 @@ let postgresStatus: PostgresLoadStatus = {
 };
 
 function getGlobalQuestionBank(): QuizQuestion[] {
-  return postgresQuestions.length > 0 ? postgresQuestions : runtimeFallbackQuestions;
+  if (postgresQuestions.length === 0) {
+    return runtimeFallbackQuestions;
+  }
+  const hasBlindtestV2 = postgresQuestions.some(
+    (q) => q.category === 'Blindtest V2 (Bêta)',
+  );
+  if (hasBlindtestV2) {
+    return postgresQuestions;
+  }
+  const betaDefaults = PROTOTYPE_QUESTIONS.filter(
+    (q) => q.category === 'Blindtest V2 (Bêta)',
+  );
+  return [...betaDefaults, ...postgresQuestions];
 }
 
 function getRoomQuestionPool(room: InternalRoom): QuizQuestion[] {
@@ -334,14 +373,20 @@ function getRoomQuestionPool(room: InternalRoom): QuizQuestion[] {
     return room.customQuestions;
   }
   const baseBank = getGlobalQuestionBank();
+  const sessionBt = room.sessionBlindtestQuestions ?? [];
+  if (sessionBt.length > 0) {
+    const baseWithoutProtoBeta = baseBank.filter((q) => !q.id.startsWith('proto-btv2-'));
+    return [...room.customQuestions, ...sessionBt, ...baseWithoutProtoBeta];
+  }
   return [...room.customQuestions, ...baseBank];
 }
 
 function getRoomAmbiguousWords(room: InternalRoom): Set<string> {
-  if (room.customQuestions.length === 0 && !room.useCustomBankOnly) {
+  const sessionBtCount = room.sessionBlindtestQuestions?.length ?? 0;
+  if (room.customQuestions.length === 0 && !room.useCustomBankOnly && sessionBtCount === 0) {
     return globalAmbiguousAnswerWords;
   }
-  const cacheKey = `${questionBankVersion}:${room.useCustomBankOnly ? 1 : 0}:${room.customQuestions.length}`;
+  const cacheKey = `${questionBankVersion}:${room.useCustomBankOnly ? 1 : 0}:${room.customQuestions.length}:${sessionBtCount}`;
   if (room.cachedAmbiguousKey === cacheKey && room.cachedAmbiguousWords) {
     return room.cachedAmbiguousWords;
   }
@@ -407,6 +452,11 @@ function sanitizeQuestion(q: QuizQuestion): SanitizedQuestion {
     mediaType: q.mediaType ?? 'none',
     mediaUrl: q.mediaUrl,
     options: q.answerMode === 'qcm' ? q.options : undefined,
+    orderItems:
+      q.answerMode === 'order' && q.orderItems
+        ? q.orderItems.map(({ rank: _rank, ...rest }) => rest)
+        : undefined,
+    orderGenreLabel: q.answerMode === 'order' ? q.orderGenreLabel : undefined,
     author: q.author,
   };
 }
@@ -591,24 +641,68 @@ function addPlayerToRoom(room: InternalRoom, player: InternalPlayer) {
 
 function getCachedQuestionStats(room: InternalRoom) {
   const diffs = room.settings.selectedDifficulties ?? ALL_DIFFICULTIES;
-  const statsKey = `${questionBankVersion}:${room.useCustomBankOnly ? 1 : 0}:${room.customQuestions.length}:${room.settings.ravusMode ? 1 : 0}:${room.settings.selectedCategories.join('\u0001')}:${diffs.join(',')}`;
+  const btGenres = room.settings.blindtestV2Genres ?? ALL_BLINDTEST_V2_GENRE_IDS;
+  const statsKey = `${questionBankVersion}:${deezerCacheVersion}:${room.useCustomBankOnly ? 1 : 0}:${room.customQuestions.length}:${room.settings.ravusMode ? 1 : 0}:${room.settings.selectedCategories.join('\u0001')}:${diffs.join(',')}:${btGenres.join(',')}`;
   if (room.cachedQuestionStatsKey === statsKey && room.cachedQuestionStats) {
     return room.cachedQuestionStats;
   }
 
-  const pool = getRoomQuestionPool(room);
+  const rawPool = getRoomQuestionPool(room);
+  const useAutoDeezer = !(room.useCustomBankOnly && room.customQuestions.length > 0);
+  const pool = useAutoDeezer
+    ? rawPool.filter((q) => !q.id.startsWith('proto-btv2-'))
+    : rawPool;
   const effectivePool = room.settings.ravusMode
     ? pool.filter((q) => !q.isRavus)
     : pool;
   const ravusQuestionsCount = pool.filter((q) => q.isRavus).length;
-  const selectedSet = new Set(room.settings.selectedCategories);
-  const matchingQuestions = filterQuestionsBySettings(pool, room.settings);
+  const selectedSet = new Set(
+    room.mode === 'streamer'
+      ? room.settings.selectedCategories.filter((c) => !STREAMER_DISABLED_CATEGORIES.has(c))
+      : room.settings.selectedCategories,
+  );
+  const effectiveSettings =
+    room.mode === 'streamer'
+      ? { ...room.settings, selectedCategories: Array.from(selectedSet) }
+      : room.settings;
+  const matchingQuestions = filterQuestionsBySettings(pool, effectiveSettings);
+  const categoryCounts = getCategoryCounts(effectivePool);
+  const difficultyCounts = getDifficultyCounts(effectivePool, selectedSet);
+
+  let matchingCount = matchingQuestions.length;
+  let blindtestV2GenreCounts: Record<string, number> = {};
+
+  if (useAutoDeezer) {
+    const btSummary = getBlindtestV2StatsSummary(btGenres, diffs);
+    blindtestV2GenreCounts = btSummary.genreCounts;
+    const staticBtAllCount = categoryCounts['Blindtest V2 (Bêta)'] ?? 0;
+    const dynamicAllDiffs = getBlindtestV2StatsSummary(btGenres, ALL_DIFFICULTIES).totalSelectedCount;
+    categoryCounts['Blindtest V2 (Bêta)'] = staticBtAllCount + dynamicAllDiffs;
+
+    if (selectedSet.has('Blindtest V2 (Bêta)')) {
+      matchingCount += btSummary.totalSelectedCount;
+      difficultyCounts.facile += btSummary.difficultyCounts.facile;
+      difficultyCounts.moyen += btSummary.difficultyCounts.moyen;
+      difficultyCounts.difficile += btSummary.difficultyCounts.difficile;
+    }
+
+    const orderStats = getOrderMusicAvailableStats(diffs);
+    categoryCounts[ORDER_MUSIC_CATEGORY] = orderStats.totalRounds;
+    if (selectedSet.has(ORDER_MUSIC_CATEGORY)) {
+      matchingCount += orderStats.matchingRounds;
+      difficultyCounts.facile += orderStats.difficultyCounts.facile;
+      difficultyCounts.moyen += orderStats.difficultyCounts.moyen;
+      difficultyCounts.difficile += orderStats.difficultyCounts.difficile;
+    }
+  }
+
   const stats = {
     ravusQuestionsCount,
-    matchingCount: matchingQuestions.length,
+    matchingCount,
     matchingQuestionIds: matchingQuestions.map((q) => q.id),
-    categoryCounts: getCategoryCounts(effectivePool),
-    difficultyCounts: getDifficultyCounts(effectivePool, selectedSet),
+    categoryCounts,
+    blindtestV2GenreCounts,
+    difficultyCounts,
   };
   room.cachedQuestionStatsKey = statsKey;
   room.cachedQuestionStats = stats;
@@ -695,6 +789,7 @@ function buildRoomState(room: InternalRoom): RoomStatePayload {
     availableQuestionsCount: stats.matchingCount,
     ravusQuestionsCount: isLobby ? stats.ravusQuestionsCount : undefined,
     categoryCounts: isLobby ? stats.categoryCounts : undefined as unknown as Record<string, number>,
+    blindtestV2GenreCounts: isLobby ? stats.blindtestV2GenreCounts : undefined,
     difficultyCounts: isLobby ? stats.difficultyCounts : undefined,
     currentQuestionIndex: room.currentQuestionIndex,
     totalQuestions: room.deck.length,
@@ -1428,6 +1523,27 @@ async function startServer() {
     res.json({ ticket: createSocketAuthTicket(sid) });
   });
 
+  app.get('/api/deezer/search', async (req, res) => {
+    try {
+      const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+      const genre = typeof req.query.genre === 'string' ? req.query.genre.trim() : '';
+      const rawLimit = Number(req.query.limit ?? 20);
+      const limit = Number.isFinite(rawLimit) ? Math.min(40, Math.max(1, Math.trunc(rawLimit))) : 20;
+      const tracks =
+        !q && genre
+          ? await getDeezerChartTracks(genre, limit)
+          : await searchDeezerTracks(q, limit);
+      res.json({ tracks });
+    } catch (err) {
+      console.error('[deezer] search error:', err);
+      res.status(502).json({ error: 'Impossible de contacter l’API Deezer pour le moment.' });
+    }
+  });
+
+  app.get('/api/deezer/preview/:trackId', async (req, res) => {
+    await proxyDeezerPreviewAudio(req.params.trackId || '', req, res);
+  });
+
   app.get('/api/media/audio/:track', (req, res) => {
     const key = req.params.track.replace(/\.wav$/i, '').toLowerCase();
     const synth = AUDIO_TRACKS[key];
@@ -1601,6 +1717,62 @@ async function startServer() {
     return Math.min(3, Math.floor(streak / 2));
   }
 
+  function evaluateOrderSubmission(
+    question: QuizQuestion,
+    rawOrderedIds: unknown,
+    speedBonusEnabled: boolean,
+    speedRatio: number,
+  ): {
+    isCorrect: boolean;
+    pointsEarned: number;
+    correctCount: number;
+    totalCount: number;
+    answerText: string;
+    normalizedOrderedIds: string[];
+  } | null {
+    const correctOrderIds = question.correctOrderIds ?? [];
+    if (correctOrderIds.length === 0 || !Array.isArray(rawOrderedIds)) return null;
+
+    const cleanIds = rawOrderedIds
+      .filter((id): id is string => typeof id === 'string')
+      .map((id) => id.trim());
+    if (cleanIds.length !== correctOrderIds.length) return null;
+
+    const expectedSet = new Set(correctOrderIds);
+    const seen = new Set<string>();
+    for (const id of cleanIds) {
+      if (!expectedSet.has(id) || seen.has(id)) return null;
+      seen.add(id);
+    }
+
+    let correctCount = 0;
+    for (let i = 0; i < correctOrderIds.length; i++) {
+      if (cleanIds[i] === correctOrderIds[i]) {
+        correctCount += 1;
+      }
+    }
+
+    const totalCount = correctOrderIds.length;
+    const basePts = correctCount * 2;
+    const clampedRatio = Math.max(0, Math.min(1, speedRatio));
+    const speedPts =
+      correctCount === totalCount && speedBonusEnabled
+        ? Math.round(MAX_SPEED_BONUS_POINTS * clampedRatio)
+        : 0;
+    const pointsEarned = basePts + speedPts;
+    const isCorrect = correctCount >= Math.ceil(totalCount * 0.6);
+    const answerText = `${correctCount}/${totalCount} bien placée${correctCount > 1 ? 's' : ''}`;
+
+    return {
+      isCorrect,
+      pointsEarned,
+      correctCount,
+      totalCount,
+      answerText,
+      normalizedOrderedIds: cleanIds,
+    };
+  }
+
   function submitBotAnswersBatch(
     room: InternalRoom,
     bots: InternalPlayer[],
@@ -1619,6 +1791,30 @@ async function startServer() {
       const botIndex = idxMatch ? Number(idxMatch[1]) : 1;
       const accuracy = Math.max(0.22, Math.min(0.92, 0.44 + (botIndex % 7) * 0.055 + diffDelta));
       const isCorrect = Math.random() < accuracy;
+
+      if (question.answerMode === 'order' && question.correctOrderIds && question.correctOrderIds.length > 0) {
+        const ordered = isCorrect
+          ? [...question.correctOrderIds]
+          : shuffle([...question.correctOrderIds]);
+        const evaluated = evaluateOrderSubmission(
+          question,
+          ordered,
+          room.settings.speedBonus,
+          speedRatio,
+        );
+        if (evaluated) {
+          room.submissions.set(bot.id, {
+            orderedIds: evaluated.normalizedOrderedIds,
+            orderCorrectCount: evaluated.correctCount,
+            orderTotalCount: evaluated.totalCount,
+            submittedAt: now,
+            isCorrect: evaluated.isCorrect,
+            pointsEarned: evaluated.pointsEarned,
+            answerText: evaluated.answerText,
+          });
+        }
+        continue;
+      }
 
       let answerText = '';
       let optionIndex: number | undefined;
@@ -2060,9 +2256,13 @@ async function startServer() {
     const speedRatio = remainingMs / totalMs;
 
     let isCorrect = false;
+    let pointsEarned = 0;
     let answerText = '';
     let optionIndex: number | undefined;
     let freeText: string | undefined;
+    let orderedIds: string[] | undefined;
+    let orderCorrectCount: number | undefined;
+    let orderTotalCount: number | undefined;
 
     if (question.answerMode === 'qcm' && question.options && question.options.length > 0) {
       const parsedIdx = parseTwitchQcmChoice(twMsg.text, question.options.length);
@@ -2070,6 +2270,12 @@ async function startServer() {
       optionIndex = parsedIdx;
       answerText = question.options[parsedIdx] ?? `Option ${parsedIdx + 1}`;
       isCorrect = parsedIdx === question.correctIndex;
+      pointsEarned = computeAnswerPoints(
+        isCorrect,
+        room.settings.speedBonus,
+        speedRatio,
+        question.difficulty,
+      );
     } else if (question.answerMode === 'free') {
       const parsedFree = parseTwitchFreeAnswer(twMsg.text);
       if (!parsedFree) return;
@@ -2084,6 +2290,36 @@ async function startServer() {
           disableTypoTolerance: question.disableTypoTolerance,
         },
       );
+      pointsEarned = computeAnswerPoints(
+        isCorrect,
+        room.settings.speedBonus,
+        speedRatio,
+        question.difficulty,
+      );
+    } else if (
+      question.answerMode === 'order' &&
+      question.orderItems &&
+      question.orderItems.length > 0
+    ) {
+      const parsedIndices = parseTwitchOrderChoice(twMsg.text, question.orderItems.length);
+      if (!parsedIndices) return;
+
+      const rawOrderedIds = parsedIndices.map((idx) => question.orderItems![idx].id);
+      const evaluated = evaluateOrderSubmission(
+        question,
+        rawOrderedIds,
+        room.settings.speedBonus,
+        speedRatio,
+      );
+      if (!evaluated) return;
+
+      orderedIds = evaluated.normalizedOrderedIds;
+      orderCorrectCount = evaluated.correctCount;
+      orderTotalCount = evaluated.totalCount;
+      isCorrect = evaluated.isCorrect;
+      pointsEarned = evaluated.pointsEarned;
+      const seqLabel = parsedIndices.map((idx) => idx + 1).join(' ');
+      answerText = `${seqLabel} (${evaluated.correctCount}/${evaluated.totalCount})`;
     } else {
       return;
     }
@@ -2115,16 +2351,12 @@ async function startServer() {
       existingViewer.connected = true;
     }
 
-    const pointsEarned = computeAnswerPoints(
-      isCorrect,
-      room.settings.speedBonus,
-      speedRatio,
-      question.difficulty,
-    );
-
     room.submissions.set(viewerId, {
       optionIndex,
       freeText,
+      orderedIds,
+      orderCorrectCount,
+      orderTotalCount,
       submittedAt: now,
       isCorrect,
       pointsEarned,
@@ -2207,6 +2439,25 @@ async function startServer() {
           }
           const letter = letters[chosenIdx] ?? 'A';
           chatText = Math.random() < 0.25 ? letter.toLowerCase() : letter;
+        } else if (
+          question.answerMode === 'order' &&
+          question.orderItems &&
+          question.correctOrderIds &&
+          question.correctOrderIds.length > 0
+        ) {
+          const correctSeq = question.correctOrderIds.map(
+            (id) => question.orderItems!.findIndex((item) => item.id === id) + 1,
+          );
+          const chosenSeq = willAnswerCorrectly ? correctSeq : shuffle(correctSeq);
+          const stylePick = Math.random();
+          chatText =
+            stylePick < 0.35
+              ? chosenSeq.join('')
+              : stylePick < 0.7
+                ? chosenSeq.join(' ')
+                : stylePick < 0.9
+                  ? chosenSeq.join(', ')
+                  : chosenSeq.join('-');
         } else {
           if (willAnswerCorrectly) {
             chatText =
@@ -2333,11 +2584,17 @@ async function startServer() {
       player.lastDelta = 0;
       player.lastAnswerCorrect = null;
       player.pendingFreeDraft = undefined;
+      player.pendingOrderDraft = undefined;
     }
 
     const activeQ = room.deck[index];
     const isMediaQ = activeQ.mediaType === 'audio' || activeQ.mediaType === 'video';
-    const effectiveSec = isMediaQ ? room.settings.mediaTimeSec : room.settings.timePerQuestion;
+    const effectiveSec =
+      activeQ.answerMode === 'order'
+        ? 60
+        : isMediaQ
+          ? room.settings.mediaTimeSec
+          : room.settings.timePerQuestion;
 
     const now = Date.now();
     const durationMs = effectiveSec * 1000;
@@ -2375,6 +2632,7 @@ async function startServer() {
         if (room.submissions.has(player.id)) continue;
         const draft = player.pendingFreeDraft;
         player.pendingFreeDraft = undefined;
+        player.pendingOrderDraft = undefined;
         if (!draft || draft.questionId !== question.id) continue;
         const answerText = draft.text.trim().slice(0, 140);
         if (!answerText) continue;
@@ -2402,9 +2660,36 @@ async function startServer() {
           answerText,
         });
       }
+    } else if (question.answerMode === 'order') {
+      for (const player of room.players.values()) {
+        if (room.submissions.has(player.id)) continue;
+        const orderDraft = player.pendingOrderDraft;
+        player.pendingFreeDraft = undefined;
+        player.pendingOrderDraft = undefined;
+        if (!orderDraft || orderDraft.questionId !== question.id) continue;
+
+        const evaluated = evaluateOrderSubmission(
+          question,
+          orderDraft.orderedIds,
+          room.settings.speedBonus,
+          speedRatio,
+        );
+        if (!evaluated) continue;
+
+        room.submissions.set(player.id, {
+          orderedIds: evaluated.normalizedOrderedIds,
+          orderCorrectCount: evaluated.correctCount,
+          orderTotalCount: evaluated.totalCount,
+          submittedAt: autoSubmittedAt,
+          isCorrect: evaluated.isCorrect,
+          pointsEarned: evaluated.pointsEarned,
+          answerText: evaluated.answerText,
+        });
+      }
     } else {
       for (const player of room.players.values()) {
         player.pendingFreeDraft = undefined;
+        player.pendingOrderDraft = undefined;
       }
     }
 
@@ -2429,6 +2714,12 @@ async function startServer() {
           player.score += totalEarned;
           player.lastDelta = totalEarned;
           player.lastAnswerCorrect = true;
+        } else if (sub.pointsEarned > 0) {
+          // Partial credit (e.g. 1 or 2 well-placed tracks in order mode)
+          player.streak = 0;
+          player.score += sub.pointsEarned;
+          player.lastDelta = sub.pointsEarned;
+          player.lastAnswerCorrect = false;
         } else {
           player.streak = 0;
           player.lastDelta = 0;
@@ -2449,6 +2740,9 @@ async function startServer() {
             totalScore: player.score,
             streak: player.streak,
             responseTimeMs,
+            orderCorrectCount: sub.orderCorrectCount,
+            orderTotalCount: sub.orderTotalCount,
+            submittedOrderIds: sub.orderedIds,
           },
         });
       } else {
@@ -2488,6 +2782,27 @@ async function startServer() {
         ? question.options[question.correctIndex]
         : question.acceptedAnswers?.[0] ?? '');
 
+    let orderResults: OrderRevealResult[] | undefined;
+    if (question.answerMode === 'order' && question.orderItems && question.correctOrderIds) {
+      const itemMap = new Map(question.orderItems.map((item) => [item.id, item]));
+      const built: OrderRevealResult[] = [];
+      question.correctOrderIds.forEach((id, idx) => {
+        const item = itemMap.get(id);
+        if (!item) return;
+        built.push({
+          id: item.id,
+          title: item.title,
+          artist: item.artist,
+          ...(item.coverUrl ? { coverUrl: item.coverUrl } : {}),
+          previewUrl: item.previewUrl,
+          genreLabel: item.genreLabel,
+          rank: item.rank ?? 0,
+          correctPosition: idx + 1,
+        });
+      });
+      orderResults = built;
+    }
+
     room.reveal = {
       questionId: question.id,
       correctIndex: question.correctIndex,
@@ -2497,6 +2812,7 @@ async function startServer() {
       explanationMediaType: question.explanationMediaType ?? 'none',
       explanationMediaUrl: question.explanationMediaUrl,
       optionCounts,
+      orderResults,
       playerResults,
       fastestResponder,
       autoAdvanceAt,
@@ -2566,6 +2882,9 @@ async function startServer() {
         freeTextTolerance: 'permissive',
         selectedCategories: [...ALL_CATEGORIES],
         selectedDifficulties: [...ALL_DIFFICULTIES],
+        blindtestV2Genres: [...ALL_BLINDTEST_V2_GENRE_IDS],
+        blindtestV2AnswerMode: 'mixed',
+        blindtestV2GuessTarget: 'mixed',
         ravusMode: false,
       },
       players,
@@ -2581,6 +2900,7 @@ async function startServer() {
         },
       ],
       customQuestions: [],
+      sessionBlindtestQuestions: undefined,
       useCustomBankOnly: false,
       deck: [],
       usedQuestionIds: new Set(),
@@ -2599,25 +2919,87 @@ async function startServer() {
     return testRoom;
   }
 
-  function launchTestRoomGame(room: InternalRoom) {
-    if (!room.isTestRoom || room.phase !== 'LOBBY') return;
-    clearRoomTimers(room);
+  async function prepareSessionBlindtestForRoom(room: InternalRoom): Promise<void> {
+    room.sessionBlindtestQuestions = undefined;
+    room.cachedAmbiguousKey = undefined;
+    if (room.useCustomBankOnly && room.customQuestions.length > 0) return;
 
-    const pool = getRoomQuestionPool(room);
-    const filtered = filterQuestionsBySettings(pool, room.settings);
-    if (filtered.length === 0) return;
+    const wantBlindtestV2 = room.settings.selectedCategories.includes('Blindtest V2 (Bêta)');
+    const wantOrderMusic = room.settings.selectedCategories.includes(ORDER_MUSIC_CATEGORY);
 
-    room.deck = buildBalancedDeck(filtered, room.settings.questionCount);
-    room.usedQuestionIds = new Set(room.deck.map((q) => q.id));
+    if (!wantBlindtestV2 && !wantOrderMusic) return;
 
-    for (const p of room.players.values()) {
-      p.score = 0;
-      p.streak = 0;
-      p.lastDelta = 0;
-      p.lastAnswerCorrect = null;
+    const combined: QuizQuestion[] = [];
+    const diffs = room.settings.selectedDifficulties ?? ALL_DIFFICULTIES;
+
+    if (wantBlindtestV2) {
+      const genres = room.settings.blindtestV2Genres ?? ALL_BLINDTEST_V2_GENRE_IDS;
+      if (genres.length > 0) {
+        const onlyBlindtestV2 =
+          room.settings.selectedCategories.length === 1 &&
+          room.settings.selectedCategories[0] === 'Blindtest V2 (Bêta)';
+        const targetCount = onlyBlindtestV2
+          ? Math.min(80, room.settings.questionCount + 8)
+          : Math.min(60, Math.max(room.settings.questionCount + 6, 24));
+
+        const generated = await buildBlindtestV2QuestionsForGame({
+          genreIds: genres,
+          count: targetCount,
+          answerMode: room.settings.blindtestV2AnswerMode ?? 'mixed',
+          guessTarget: room.settings.blindtestV2GuessTarget ?? 'mixed',
+          difficulties: diffs,
+        });
+        combined.push(...generated);
+      }
     }
 
-    startCountdown(room);
+    if (wantOrderMusic) {
+      const onlyOrderMusic =
+        room.settings.selectedCategories.length === 1 &&
+        room.settings.selectedCategories[0] === ORDER_MUSIC_CATEGORY;
+      const orderTargetCount = onlyOrderMusic
+        ? Math.min(40, room.settings.questionCount + 6)
+        : Math.min(24, Math.max(Math.ceil(room.settings.questionCount * 0.6), 10));
+
+      const generatedOrder = await buildOrderMusicQuestionsForGame({
+        count: orderTargetCount,
+        difficulties: diffs,
+      });
+      combined.push(...generatedOrder);
+    }
+
+    if (combined.length > 0) {
+      room.sessionBlindtestQuestions = combined;
+      room.cachedAmbiguousKey = undefined;
+    }
+  }
+
+  async function launchTestRoomGame(room: InternalRoom) {
+    if (!room.isTestRoom || room.phase !== 'LOBBY' || room.isStarting) return;
+    room.isStarting = true;
+    try {
+      clearRoomTimers(room);
+      await prepareSessionBlindtestForRoom(room);
+      if (room.phase !== 'LOBBY') return;
+
+      const pool = getRoomQuestionPool(room);
+      const filtered = filterQuestionsBySettings(pool, room.settings);
+      if (filtered.length === 0) return;
+
+      room.deck = buildBalancedDeck(filtered, room.settings.questionCount);
+      room.usedQuestionIds = new Set(room.deck.map((q) => q.id));
+
+      for (const p of room.players.values()) {
+        p.score = 0;
+        p.streak = 0;
+        p.lastDelta = 0;
+        p.lastAnswerCorrect = null;
+      }
+
+      startCountdown(room);
+    } finally {
+      room.isStarting = false;
+    }
   }
 
   function scheduleTestAutoStart(room: InternalRoom) {
@@ -2634,7 +3016,7 @@ async function startServer() {
     room.testAutoStartTimer = setTimeout(() => {
       room.testAutoStartTimer = undefined;
       room.testAutoNoticeTimer = undefined;
-      launchTestRoomGame(room);
+      void launchTestRoomGame(room);
     }, TEST_AUTO_START_MS);
   }
 
@@ -2758,6 +3140,9 @@ async function startServer() {
             freeTextTolerance: 'permissive',
             selectedCategories: [...ALL_CATEGORIES],
             selectedDifficulties: [...ALL_DIFFICULTIES],
+            blindtestV2Genres: [...ALL_BLINDTEST_V2_GENRE_IDS],
+            blindtestV2AnswerMode: 'mixed',
+            blindtestV2GuessTarget: 'mixed',
             ravusMode: false,
           },
           players: new Map(),
@@ -2853,8 +3238,11 @@ async function startServer() {
             speedBonus: true,
             advanceMode: 'manual',
             freeTextTolerance: 'permissive',
-            selectedCategories: [...ALL_CATEGORIES],
+            selectedCategories: ALL_CATEGORIES.filter((c) => !STREAMER_DISABLED_CATEGORIES.has(c)),
             selectedDifficulties: [...ALL_DIFFICULTIES],
+            blindtestV2Genres: [...ALL_BLINDTEST_V2_GENRE_IDS],
+            blindtestV2AnswerMode: 'mixed',
+            blindtestV2GuessTarget: 'mixed',
             hideStreamerChoice: true,
             ravusMode: false,
           },
@@ -3094,9 +3482,13 @@ async function startServer() {
         room.settings.freeTextTolerance = partial.freeTextTolerance;
       }
       if (Array.isArray(partial.selectedCategories)) {
-        room.settings.selectedCategories = partial.selectedCategories.filter(
+        const filteredCats = partial.selectedCategories.filter(
           (c) => typeof c === 'string' && c.trim().length > 0,
         );
+        room.settings.selectedCategories =
+          room.mode === 'streamer'
+            ? filteredCats.filter((c) => !STREAMER_DISABLED_CATEGORIES.has(c))
+            : filteredCats;
       }
       if (Array.isArray(partial.selectedDifficulties)) {
         const validSet = new Set<QuestionDifficulty>(ALL_DIFFICULTIES);
@@ -3107,6 +3499,30 @@ async function startServer() {
             ),
           ),
         );
+      }
+      if (Array.isArray(partial.blindtestV2Genres)) {
+        const validGenreSet = new Set(ALL_BLINDTEST_V2_GENRE_IDS);
+        room.settings.blindtestV2Genres = Array.from(
+          new Set(
+            partial.blindtestV2Genres.filter(
+              (g): g is string => typeof g === 'string' && validGenreSet.has(g),
+            ),
+          ),
+        );
+      }
+      if (
+        partial.blindtestV2AnswerMode === 'mixed' ||
+        partial.blindtestV2AnswerMode === 'qcm' ||
+        partial.blindtestV2AnswerMode === 'free'
+      ) {
+        room.settings.blindtestV2AnswerMode = partial.blindtestV2AnswerMode;
+      }
+      if (
+        partial.blindtestV2GuessTarget === 'mixed' ||
+        partial.blindtestV2GuessTarget === 'title' ||
+        partial.blindtestV2GuessTarget === 'artist'
+      ) {
+        room.settings.blindtestV2GuessTarget = partial.blindtestV2GuessTarget;
       }
       if (typeof partial.hideStreamerChoice === 'boolean') {
         room.settings.hideStreamerChoice = partial.hideStreamerChoice;
@@ -3192,6 +3608,126 @@ async function startServer() {
       },
     );
 
+    socket.on(
+      'room:addDeezerQuestions',
+      (
+        { questions }: { questions: QuizQuestion[] },
+        cb?: (res: { ok: boolean; addedCount?: number; error?: string }) => void,
+      ) => {
+        if (!currentRoomCode || !currentPlayerId) return;
+        const room = rooms.get(currentRoomCode);
+        if (!room || room.phase !== 'LOBBY') {
+          cb?.({ ok: false, error: 'Ajout disponible uniquement dans le salon d’attente.' });
+          return;
+        }
+        const player = room.players.get(currentPlayerId);
+        if (!player?.isHost) {
+          cb?.({ ok: false, error: 'Seul l’hôte peut ajouter des extraits Deezer.' });
+          return;
+        }
+        if (!Array.isArray(questions) || questions.length === 0) {
+          cb?.({ ok: false, error: 'Aucun extrait valide à ajouter.' });
+          return;
+        }
+
+        const existingMediaUrls = new Set(
+          room.customQuestions
+            .map((q) => q.mediaUrl?.trim())
+            .filter((u): u is string => Boolean(u)),
+        );
+
+        const sanitized: QuizQuestion[] = [];
+        for (const raw of questions.slice(0, 30)) {
+          if (!raw || typeof raw !== 'object') continue;
+          const prompt = typeof raw.prompt === 'string' ? raw.prompt.trim().slice(0, 500) : '';
+          const mediaUrl = typeof raw.mediaUrl === 'string' ? raw.mediaUrl.trim() : '';
+          if (!prompt || !mediaUrl.startsWith('/api/deezer/preview/')) continue;
+          if (existingMediaUrls.has(mediaUrl)) continue;
+
+          const answerMode = raw.answerMode === 'qcm' ? 'qcm' : 'free';
+          const difficulty =
+            raw.difficulty === 'facile' || raw.difficulty === 'difficile' ? raw.difficulty : 'moyen';
+
+          if (answerMode === 'qcm') {
+            const options = Array.isArray(raw.options)
+              ? raw.options.map((o) => String(o || '').trim()).filter(Boolean).slice(0, 4)
+              : [];
+            if (options.length < 2) continue;
+            const correctIndex = Math.max(
+              0,
+              Math.min(options.length - 1, Math.trunc(Number(raw.correctIndex ?? 0))),
+            );
+            sanitized.push({
+              id: generateId('dz'),
+              theme: 'Divertissement',
+              category: 'Blindtest V2 (Bêta)',
+              difficulty,
+              prompt,
+              answerMode: 'qcm',
+              mediaType: 'audio',
+              mediaUrl,
+              options,
+              correctIndex,
+              correctAnswerDisplay: options[correctIndex],
+              explanation: typeof raw.explanation === 'string' ? raw.explanation.trim().slice(0, 600) : undefined,
+              explanationMediaType: raw.explanationMediaUrl ? 'image' : 'none',
+              explanationMediaUrl:
+                typeof raw.explanationMediaUrl === 'string' ? raw.explanationMediaUrl.trim() : undefined,
+              author: player.nickname,
+            });
+          } else {
+            const accepted = Array.isArray(raw.acceptedAnswers)
+              ? raw.acceptedAnswers.map((a) => String(a || '').trim()).filter(Boolean)
+              : [];
+            const display =
+              typeof raw.correctAnswerDisplay === 'string' && raw.correctAnswerDisplay.trim()
+                ? raw.correctAnswerDisplay.trim()
+                : accepted[0] || '';
+            if (!display) continue;
+            if (!accepted.includes(display)) accepted.unshift(display);
+            sanitized.push({
+              id: generateId('dz'),
+              theme: 'Divertissement',
+              category: 'Blindtest V2 (Bêta)',
+              difficulty,
+              prompt,
+              answerMode: 'free',
+              mediaType: 'audio',
+              mediaUrl,
+              acceptedAnswers: accepted,
+              correctAnswerDisplay: display,
+              explanation: typeof raw.explanation === 'string' ? raw.explanation.trim().slice(0, 600) : undefined,
+              explanationMediaType: raw.explanationMediaUrl ? 'image' : 'none',
+              explanationMediaUrl:
+                typeof raw.explanationMediaUrl === 'string' ? raw.explanationMediaUrl.trim() : undefined,
+              author: player.nickname,
+            });
+          }
+          existingMediaUrls.add(mediaUrl);
+        }
+
+        if (sanitized.length === 0) {
+          cb?.({ ok: false, error: 'Cet extrait est déjà dans votre partie ou est invalide.' });
+          return;
+        }
+
+        room.customQuestions = [...sanitized, ...room.customQuestions];
+        const catSet = new Set(room.settings.selectedCategories);
+        catSet.add('Blindtest V2 (Bêta)');
+        room.settings.selectedCategories = Array.from(catSet);
+
+        room.cachedQuestionStatsKey = undefined;
+        room.cachedAmbiguousKey = undefined;
+
+        appendSystemChat(
+          room,
+          `${player.nickname} a ajouté ${sanitized.length} extrait${sanitized.length > 1 ? 's' : ''} Deezer dans Blindtest V2 (Bêta).`,
+        );
+        cb?.({ ok: true, addedCount: sanitized.length });
+        broadcastState(room);
+      },
+    );
+
     socket.on('room:resetQuestions', () => {
       if (!currentRoomCode || !currentPlayerId) return;
       const room = rooms.get(currentRoomCode);
@@ -3230,35 +3766,69 @@ async function startServer() {
       io.to(room.code).emit('chat:message', msg);
     });
 
-    socket.on('game:start', (cb?: (res: { ok: boolean; error?: string }) => void) => {
+    socket.on('game:start', async (cb?: (res: { ok: boolean; error?: string }) => void) => {
       if (!currentRoomCode || !currentPlayerId) return;
       const room = rooms.get(currentRoomCode);
-      if (!room || room.phase !== 'LOBBY') return;
+      if (!room || room.phase !== 'LOBBY') {
+        cb?.({ ok: false, error: 'La partie a déjà démarré.' });
+        return;
+      }
+      if (room.isStarting) {
+        cb?.({ ok: false, error: 'Lancement de la partie déjà en cours...' });
+        return;
+      }
       const player = room.players.get(currentPlayerId);
-      if (!player?.isHost) return;
-
-      const pool = getRoomQuestionPool(room);
-      const filtered = filterQuestionsBySettings(pool, room.settings);
-
-      if (filtered.length === 0) {
-        cb?.({ ok: false, error: 'Sélectionnez au moins une catégorie et une difficulté contenant des questions.' });
+      if (!player?.isHost) {
+        cb?.({ ok: false, error: 'Seul l’hôte peut lancer la partie.' });
         return;
       }
 
-      const deck = buildBalancedDeck(filtered, room.settings.questionCount);
-      room.deck = deck;
-      room.usedQuestionIds = new Set(deck.map((q) => q.id));
+      room.isStarting = true;
+      try {
+        await prepareSessionBlindtestForRoom(room);
+        if (room.phase !== 'LOBBY') {
+          cb?.({ ok: false, error: 'La partie a déjà démarré.' });
+          return;
+        }
 
-      for (const p of room.players.values()) {
-        p.score = 0;
-        p.streak = 0;
-        p.lastDelta = 0;
-        p.lastAnswerCorrect = null;
+        const pool = getRoomQuestionPool(room);
+        const filtered = filterQuestionsBySettings(pool, room.settings);
+
+        if (filtered.length === 0) {
+          const onlyBt =
+            room.settings.selectedCategories.length === 1 &&
+            room.settings.selectedCategories[0] === 'Blindtest V2 (Bêta)';
+          const noGenres = (room.settings.blindtestV2Genres ?? ALL_BLINDTEST_V2_GENRE_IDS).length === 0;
+          cb?.({
+            ok: false,
+            error:
+              onlyBt && noGenres
+                ? 'Sélectionnez au moins un genre musical dans Blindtest V2 (Bêta).'
+                : 'Sélectionnez au moins une catégorie et une difficulté contenant des questions.',
+          });
+          return;
+        }
+
+        const deck = buildBalancedDeck(filtered, room.settings.questionCount);
+        room.deck = deck;
+        room.usedQuestionIds = new Set(deck.map((q) => q.id));
+
+        for (const p of room.players.values()) {
+          p.score = 0;
+          p.streak = 0;
+          p.lastDelta = 0;
+          p.lastAnswerCorrect = null;
+        }
+        room.leaderboardDirty = true;
+
+        cb?.({ ok: true });
+        startCountdown(room);
+      } catch (err) {
+        console.error('[game:start] error:', err);
+        cb?.({ ok: false, error: 'Impossible de préparer les extraits musicaux Deezer.' });
+      } finally {
+        room.isStarting = false;
       }
-      room.leaderboardDirty = true;
-
-      cb?.({ ok: true });
-      startCountdown(room);
     });
 
     socket.on(
@@ -3282,8 +3852,41 @@ async function startServer() {
     );
 
     socket.on(
+      'game:updateOrderDraft',
+      ({ questionId, orderedIds }: { questionId?: string; orderedIds?: string[] }) => {
+        if (!currentRoomCode || !currentPlayerId) return;
+        const room = rooms.get(currentRoomCode);
+        if (!room || room.phase !== 'QUESTION') return;
+        const player = room.players.get(currentPlayerId);
+        if (!player || room.submissions.has(player.id)) return;
+        const question = room.deck[room.currentQuestionIndex];
+        if (!question || question.answerMode !== 'order' || question.id !== questionId) return;
+        if (!Array.isArray(orderedIds) || orderedIds.length !== (question.correctOrderIds?.length ?? 0)) {
+          return;
+        }
+
+        const expectedSet = new Set(question.correctOrderIds ?? []);
+        const cleanIds = orderedIds.filter((id): id is string => typeof id === 'string');
+        if (cleanIds.length !== expectedSet.size || new Set(cleanIds).size !== expectedSet.size) {
+          return;
+        }
+        if (!cleanIds.every((id) => expectedSet.has(id))) return;
+
+        player.pendingOrderDraft = { questionId: question.id, orderedIds: cleanIds };
+      },
+    );
+
+    socket.on(
       'game:submitAnswer',
-      ({ optionIndex, freeText }: { optionIndex?: number; freeText?: string }) => {
+      ({
+        optionIndex,
+        freeText,
+        orderedIds,
+      }: {
+        optionIndex?: number;
+        freeText?: string;
+        orderedIds?: string[];
+      }) => {
         if (!currentRoomCode || !currentPlayerId) return;
         const room = rooms.get(currentRoomCode);
         if (!room || room.phase !== 'QUESTION') return;
@@ -3298,43 +3901,66 @@ async function startServer() {
         const remainingMs = Math.max(0, (room.questionEndsAt ?? now) - now);
         const speedRatio = remainingMs / totalMs;
 
-        let isCorrect = false;
-        let answerText = '';
-
-        if (question.answerMode === 'qcm' && typeof optionIndex === 'number') {
-          answerText = question.options?.[optionIndex] ?? `Option ${optionIndex + 1}`;
-          isCorrect = optionIndex === question.correctIndex;
-        } else if (question.answerMode === 'free' && typeof freeText === 'string') {
-          answerText = freeText.trim().slice(0, 140) || '—';
-          isCorrect = isFreeAnswerMatch(
-            answerText,
-            question.acceptedAnswers ?? [],
-            {
-              tolerance: room.settings.freeTextTolerance,
-              ambiguousWords: getRoomAmbiguousWords(room),
-              disableTypoTolerance: question.disableTypoTolerance,
-            },
+        if (question.answerMode === 'order') {
+          const evaluated = evaluateOrderSubmission(
+            question,
+            orderedIds,
+            room.settings.speedBonus,
+            speedRatio,
           );
+          if (!evaluated) return;
+
+          player.pendingFreeDraft = undefined;
+          player.pendingOrderDraft = undefined;
+          room.submissions.set(player.id, {
+            orderedIds: evaluated.normalizedOrderedIds,
+            orderCorrectCount: evaluated.correctCount,
+            orderTotalCount: evaluated.totalCount,
+            submittedAt: now,
+            isCorrect: evaluated.isCorrect,
+            pointsEarned: evaluated.pointsEarned,
+            answerText: evaluated.answerText,
+          });
         } else {
-          return;
+          let isCorrect = false;
+          let answerText = '';
+
+          if (question.answerMode === 'qcm' && typeof optionIndex === 'number') {
+            answerText = question.options?.[optionIndex] ?? `Option ${optionIndex + 1}`;
+            isCorrect = optionIndex === question.correctIndex;
+          } else if (question.answerMode === 'free' && typeof freeText === 'string') {
+            answerText = freeText.trim().slice(0, 140) || '—';
+            isCorrect = isFreeAnswerMatch(
+              answerText,
+              question.acceptedAnswers ?? [],
+              {
+                tolerance: room.settings.freeTextTolerance,
+                ambiguousWords: getRoomAmbiguousWords(room),
+                disableTypoTolerance: question.disableTypoTolerance,
+              },
+            );
+          } else {
+            return;
+          }
+
+          player.pendingFreeDraft = undefined;
+          player.pendingOrderDraft = undefined;
+          const pointsEarned = computeAnswerPoints(
+            isCorrect,
+            room.settings.speedBonus,
+            speedRatio,
+            question.difficulty,
+          );
+
+          room.submissions.set(player.id, {
+            optionIndex,
+            freeText,
+            submittedAt: now,
+            isCorrect,
+            pointsEarned,
+            answerText,
+          });
         }
-
-        player.pendingFreeDraft = undefined;
-        const pointsEarned = computeAnswerPoints(
-          isCorrect,
-          room.settings.speedBonus,
-          speedRatio,
-          question.difficulty,
-        );
-
-        room.submissions.set(player.id, {
-          optionIndex,
-          freeText,
-          submittedAt: now,
-          isCorrect,
-          pointsEarned,
-          answerText,
-        });
 
         broadcastState(room);
 
@@ -3495,7 +4121,9 @@ async function startServer() {
       clearRoomTimers(room);
       room.phase = 'LOBBY';
       room.deck = [];
+      room.sessionBlindtestQuestions = undefined;
       room.usedQuestionIds.clear();
+      room.cachedAmbiguousKey = undefined;
       room.currentQuestionIndex = 0;
       room.countdownEndsAt = null;
       room.questionStartedAt = null;
@@ -3606,6 +4234,16 @@ async function startServer() {
 
   httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`Le Quiz server listening on http://localhost:${PORT}`);
+  });
+
+  void warmBlindtestV2Cache(() => {
+    deezerCacheVersion += 1;
+    for (const room of rooms.values()) {
+      room.cachedQuestionStatsKey = undefined;
+      if (room.phase === 'LOBBY') {
+        io.to(room.code).emit('room:state', buildRoomState(room));
+      }
+    }
   });
 }
 

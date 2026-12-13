@@ -1,14 +1,16 @@
 import {
+  Disc3,
   Film,
-  Headphones,
   ImageOff,
   Pause,
   Play,
   RotateCcw,
+  RotateCw,
   Volume1,
   Volume2,
   VolumeX,
 } from 'lucide-react';
+import { motion, useReducedMotion } from 'motion/react';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type { MediaType } from '../shared/types.ts';
 
@@ -23,6 +25,7 @@ interface QuestionMediaProps {
 
 const VOLUME_STORAGE_KEY = 'lequiz-audio-volume';
 const MUTED_STORAGE_KEY = 'lequiz-audio-muted';
+const BAR_COUNT = 52;
 
 function getInitialVolume(): number {
   try {
@@ -86,21 +89,30 @@ export function QuestionMedia({
   paused = false,
   variant = 'question',
 }: QuestionMediaProps) {
+  const prefersReducedMotion = Boolean(useReducedMotion());
   const audioRef = useRef<HTMLAudioElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const ambientGlowRef = useRef<HTMLDivElement>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
   const analyserRef = useRef<AnalyserNode | null>(null);
   const sourceElRef = useRef<HTMLAudioElement | null>(null);
-  const smoothedBarsRef = useRef<Float32Array>(new Float32Array(48));
+  const smoothedBarsRef = useRef<Float32Array>(new Float32Array(BAR_COUNT));
+  const peakBarsRef = useRef<Float32Array>(new Float32Array(BAR_COUNT));
+  const hoverRatioRef = useRef<number | null>(null);
+  const draggingCanvasRef = useRef(false);
 
   const [imgError, setImgError] = useState(false);
   const [videoError, setVideoError] = useState(false);
+  const [audioError, setAudioError] = useState(false);
+  const [audioLoading, setAudioLoading] = useState(false);
   const [playing, setPlaying] = useState(false);
   const [audioBlocked, setAudioBlocked] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [seekingTime, setSeekingTime] = useState<number | null>(null);
+  const [hoverInfo, setHoverInfo] = useState<{ pct: number; timeSec: number } | null>(null);
+  const [replaySpinTick, setReplaySpinTick] = useState(0);
   const [volume, setVolume] = useState<number>(getInitialVolume);
   const [muted, setMuted] = useState<boolean>(getInitialMuted);
 
@@ -128,7 +140,7 @@ export function QuestionMedia({
         const source = ctx.createMediaElementSource(el);
         const analyser = ctx.createAnalyser();
         analyser.fftSize = 128;
-        analyser.smoothingTimeConstant = 0.76;
+        analyser.smoothingTimeConstant = 0.78;
         source.connect(analyser);
         analyser.connect(ctx.destination);
         sourceElRef.current = el;
@@ -159,12 +171,17 @@ export function QuestionMedia({
   useEffect(() => {
     setImgError(false);
     setVideoError(false);
+    setAudioError(false);
+    setAudioLoading(mediaType === 'audio');
     setPlaying(false);
     setAudioBlocked(false);
     setCurrentTime(0);
     setDuration(0);
     setSeekingTime(null);
-    smoothedBarsRef.current.fill(0.06);
+    setHoverInfo(null);
+    hoverRatioRef.current = null;
+    smoothedBarsRef.current.fill(0.08);
+    peakBarsRef.current.fill(0.1);
 
     if (mediaType === 'audio' && audioRef.current && !paused) {
       const el = audioRef.current;
@@ -178,10 +195,12 @@ export function QuestionMedia({
           .then(() => {
             setPlaying(true);
             setAudioBlocked(false);
+            setAudioLoading(false);
           })
           .catch(() => {
             setPlaying(false);
             setAudioBlocked(true);
+            setAudioLoading(false);
           });
       }
     }
@@ -195,7 +214,7 @@ export function QuestionMedia({
     };
   }, []);
 
-  // Real-time high-DPI canvas visualizer
+  // Real-time 60fps high-DPI mirrored spectrum + peak caps + reactive ambient glow
   useEffect(() => {
     if (mediaType !== 'audio') return;
     const canvas = canvasRef.current;
@@ -204,14 +223,13 @@ export function QuestionMedia({
     if (!ctx2d) return;
 
     let rafId = 0;
-    const barCount = 48;
     const freqData = new Uint8Array(64);
 
     const drawFrame = (ts: number) => {
       const rect = canvas.getBoundingClientRect();
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      const targetW = Math.max(200, Math.round(rect.width * dpr));
-      const targetH = Math.max(60, Math.round(rect.height * dpr));
+      const targetW = Math.max(220, Math.round(rect.width * dpr));
+      const targetH = Math.max(76, Math.round(rect.height * dpr));
       if (canvas.width !== targetW || canvas.height !== targetH) {
         canvas.width = targetW;
         canvas.height = targetH;
@@ -225,7 +243,7 @@ export function QuestionMedia({
       let hasRealData = false;
       if (analyser && canUseAnalyser && playing) {
         analyser.getByteFrequencyData(freqData);
-        for (let i = 0; i < 32; i++) {
+        for (let i = 0; i < 36; i++) {
           if (freqData[i] > 2) {
             hasRealData = true;
             break;
@@ -238,81 +256,157 @@ export function QuestionMedia({
       const progress = Math.max(0, Math.min(1, shownTime / effectiveDuration));
 
       const bars = smoothedBarsRef.current;
+      const peaks = peakBarsRef.current;
       const tSec = ts / 1000;
       const volScale = muted ? 0.25 : 0.35 + volume * 0.65;
+      let energyAccum = 0;
 
-      for (let i = 0; i < barCount; i++) {
+      for (let i = 0; i < BAR_COUNT; i++) {
         let targetVal = 0.08;
-        if (playing) {
+        if (audioLoading && !playing) {
+          const sweep = Math.sin(tSec * 4.5 - i * 0.26) * 0.5 + 0.5;
+          targetVal = 0.1 + sweep * 0.32;
+        } else if (playing) {
           if (hasRealData) {
-            // Focus on audible bins 0..38 for rich musical response
-            const binIdx = Math.min(40, Math.floor((i / barCount) * 34));
+            const binIdx = Math.min(42, Math.floor((i / BAR_COUNT) * 34));
             const raw = freqData[binIdx] / 255;
-            const neighbor = freqData[Math.min(40, binIdx + 1)] / 255;
-            targetVal = Math.max(0.08, ((raw * 0.7 + neighbor * 0.3) * 1.08));
+            const neighbor = freqData[Math.min(42, binIdx + 1)] / 255;
+            targetVal = Math.max(0.08, (raw * 0.72 + neighbor * 0.28) * 1.12);
           } else {
-            // Smooth fallback spectral motion when AudioContext is suspended or cross-origin
-            const waveA = Math.sin(tSec * 5.2 + i * 0.42) * 0.5 + 0.5;
-            const waveB = Math.cos(tSec * 3.1 - i * 0.27) * 0.5 + 0.5;
-            const centerEnv = 1 - Math.abs(i / (barCount - 1) - 0.5) * 0.6;
-            targetVal = (0.16 + 0.72 * (waveA * 0.6 + waveB * 0.4) * centerEnv) * volScale;
+            const waveA = Math.sin(tSec * 5.6 + i * 0.42) * 0.5 + 0.5;
+            const waveB = Math.cos(tSec * 3.3 - i * 0.28) * 0.5 + 0.5;
+            const centerEnv = 1 - Math.abs(i / (BAR_COUNT - 1) - 0.5) * 0.55;
+            targetVal = (0.16 + 0.76 * (waveA * 0.58 + waveB * 0.42) * centerEnv) * volScale;
           }
         } else {
-          // Subtle resting silhouette
-          const idleShape = 0.1 + 0.12 * Math.sin(i * 0.45 + 0.6) ** 2;
+          const idleShape = 0.09 + 0.13 * Math.sin(i * 0.42 + 0.7) ** 2;
           targetVal = idleShape;
         }
 
         const prev = bars[i] ?? 0.08;
-        const speed = targetVal > prev ? 0.36 : 0.16;
-        bars[i] = prev + (targetVal - prev) * speed;
+        const speed = targetVal > prev ? 0.38 : 0.15;
+        const nextVal = prev + (targetVal - prev) * speed;
+        bars[i] = nextVal;
+
+        const prevPeak = peaks[i] ?? nextVal;
+        if (nextVal >= prevPeak) {
+          peaks[i] = nextVal;
+        } else {
+          peaks[i] = Math.max(nextVal, prevPeak - 0.0095);
+        }
+
+        if (i < 16) energyAccum += nextVal;
       }
 
-      const gap = Math.max(2 * dpr, w / (barCount * 3.2));
-      const barWidth = Math.max(2 * dpr, (w - gap * (barCount - 1)) / barCount);
-      const centerY = h * 0.54;
-      const maxAmp = h * 0.42;
+      // Update GPU-accelerated ambient halo without React re-renders
+      if (ambientGlowRef.current) {
+        const avgBass = energyAccum / 16;
+        const glowOpacity = playing
+          ? Math.min(0.68, 0.2 + avgBass * 0.58)
+          : audioLoading
+            ? 0.24
+            : 0.12;
+        const glowScale = prefersReducedMotion || !playing ? 1 : 0.96 + avgBass * 0.16;
+        ambientGlowRef.current.style.opacity = glowOpacity.toFixed(3);
+        ambientGlowRef.current.style.transform = `scale(${glowScale.toFixed(3)})`;
+      }
 
-      // Subtle centerline
-      ctx2d.fillStyle = 'rgba(255, 255, 255, 0.08)';
-      ctx2d.fillRect(0, centerY - 0.5 * dpr, w, 1 * dpr);
+      const gap = Math.max(2 * dpr, w / (BAR_COUNT * 3.1));
+      const barWidth = Math.max(2 * dpr, (w - gap * (BAR_COUNT - 1)) / BAR_COUNT);
+      const baselineY = h * 0.68;
+      const maxUpAmp = h * 0.54;
+      const maxMirrorAmp = h * 0.22;
 
-      const playedPrimary = streamerMode ? '#C084FC' : '#FBBF24';
-      const playedSecondary = streamerMode ? '#9146FF' : '#38BDF8';
-      const unplayedColor = streamerMode ? 'rgba(168, 85, 247, 0.26)' : 'rgba(148, 163, 184, 0.24)';
+      // Subtle horizon line
+      ctx2d.fillStyle = streamerMode
+        ? 'rgba(192, 132, 252, 0.16)'
+        : 'rgba(251, 191, 36, 0.14)';
+      ctx2d.fillRect(0, baselineY - 0.5 * dpr, w, 1 * dpr);
 
-      for (let i = 0; i < barCount; i++) {
+      const playedTop = streamerMode ? '#E879F9' : '#FCD34D';
+      const playedBottom = streamerMode ? '#8B5CF6' : '#38BDF8';
+      const unplayedColor = streamerMode
+        ? 'rgba(168, 85, 247, 0.24)'
+        : 'rgba(148, 163, 184, 0.22)';
+      const mirrorPlayedColor = streamerMode
+        ? 'rgba(192, 132, 252, 0.24)'
+        : 'rgba(56, 189, 248, 0.20)';
+      const mirrorUnplayedColor = 'rgba(148, 163, 184, 0.09)';
+
+      const hoverRatio = hoverRatioRef.current;
+
+      for (let i = 0; i < BAR_COUNT; i++) {
         const x = i * (barWidth + gap);
-        const normX = (i + 0.5) / barCount;
+        const normX = (i + 0.5) / BAR_COUNT;
         const isPlayed = normX <= progress;
-        const amp = Math.max(3 * dpr, bars[i] * maxAmp);
-        const barTop = centerY - amp;
-        const barHeight = amp * 1.72;
+        const isHovered = hoverRatio !== null && normX <= hoverRatio && normX > progress;
+        const amp = Math.max(3 * dpr, bars[i] * maxUpAmp);
+        const mirrorAmp = Math.max(2 * dpr, bars[i] * maxMirrorAmp);
         const radius = Math.min(barWidth / 2, 4 * dpr);
 
+        // Upper primary bar
+        const topY = baselineY - amp;
         if (isPlayed) {
-          const grad = ctx2d.createLinearGradient(0, barTop, 0, barTop + barHeight);
-          grad.addColorStop(0, playedPrimary);
-          grad.addColorStop(1, playedSecondary);
+          const grad = ctx2d.createLinearGradient(0, topY, 0, baselineY);
+          grad.addColorStop(0, playedTop);
+          grad.addColorStop(1, playedBottom);
           ctx2d.fillStyle = grad;
+        } else if (isHovered) {
+          ctx2d.fillStyle = streamerMode
+            ? 'rgba(192, 132, 252, 0.45)'
+            : 'rgba(251, 191, 36, 0.42)';
         } else {
           ctx2d.fillStyle = unplayedColor;
         }
 
         ctx2d.beginPath();
         if (typeof ctx2d.roundRect === 'function') {
-          ctx2d.roundRect(x, barTop, barWidth, barHeight, radius);
+          ctx2d.roundRect(x, topY, barWidth, amp, [radius, radius, 1 * dpr, 1 * dpr]);
         } else {
-          ctx2d.rect(x, barTop, barWidth, barHeight);
+          ctx2d.rect(x, topY, barWidth, amp);
         }
         ctx2d.fill();
+
+        // Subtle mirrored reflection below horizon
+        ctx2d.fillStyle = isPlayed ? mirrorPlayedColor : mirrorUnplayedColor;
+        ctx2d.beginPath();
+        if (typeof ctx2d.roundRect === 'function') {
+          ctx2d.roundRect(x, baselineY + 1.5 * dpr, barWidth, mirrorAmp, [
+            1 * dpr,
+            1 * dpr,
+            radius,
+            radius,
+          ]);
+        } else {
+          ctx2d.rect(x, baselineY + 1.5 * dpr, barWidth, mirrorAmp);
+        }
+        ctx2d.fill();
+
+        // Floating peak cap when playing
+        if (playing && !prefersReducedMotion) {
+          const peakAmp = Math.max(4 * dpr, peaks[i] * maxUpAmp);
+          const capY = Math.max(2 * dpr, baselineY - peakAmp - 3.5 * dpr);
+          ctx2d.fillStyle = isPlayed
+            ? '#FFFFFF'
+            : streamerMode
+              ? 'rgba(216, 180, 254, 0.55)'
+              : 'rgba(253, 224, 71, 0.55)';
+          ctx2d.fillRect(x, capY, barWidth, 1.8 * dpr);
+        }
       }
 
-      // Playhead marker line when duration known
+      // Hover preview vertical guide
+      if (hoverRatio !== null && duration > 0) {
+        const hoverX = Math.max(1 * dpr, Math.min(w - 1 * dpr, hoverRatio * w));
+        ctx2d.fillStyle = 'rgba(255, 255, 255, 0.45)';
+        ctx2d.fillRect(hoverX - 0.75 * dpr, 4 * dpr, 1.5 * dpr, h - 8 * dpr);
+      }
+
+      // Active playhead marker line
       if (duration > 0) {
-        const headX = Math.max(1 * dpr, Math.min(w - 1 * dpr, progress * w));
+        const headX = Math.max(1.5 * dpr, Math.min(w - 1.5 * dpr, progress * w));
         ctx2d.fillStyle = '#FFFFFF';
-        ctx2d.fillRect(headX - 1 * dpr, 4 * dpr, 2 * dpr, h - 8 * dpr);
+        ctx2d.fillRect(headX - 1 * dpr, 3 * dpr, 2 * dpr, h - 6 * dpr);
       }
 
       rafId = requestAnimationFrame(drawFrame);
@@ -320,7 +414,19 @@ export function QuestionMedia({
 
     rafId = requestAnimationFrame(drawFrame);
     return () => cancelAnimationFrame(rafId);
-  }, [mediaType, canUseAnalyser, playing, currentTime, seekingTime, duration, volume, muted, streamerMode]);
+  }, [
+    mediaType,
+    canUseAnalyser,
+    playing,
+    audioLoading,
+    currentTime,
+    seekingTime,
+    duration,
+    volume,
+    muted,
+    streamerMode,
+    prefersReducedMotion,
+  ]);
 
   if (mediaType === 'none' || !mediaUrl) return null;
 
@@ -347,19 +453,23 @@ export function QuestionMedia({
 
   if (mediaType === 'audio') {
     const activeTime = seekingTime !== null ? seekingTime : currentTime;
-    const progressPct = duration > 0 ? Math.min(100, Math.max(0, (activeTime / duration) * 100)) : 0;
+    const progressPct =
+      duration > 0 ? Math.min(100, Math.max(0, (activeTime / duration) * 100)) : 0;
     const effectiveVolume = muted ? 0 : volume;
     const volumePct = Math.round(effectiveVolume * 100);
+    const isCompact = variant === 'reveal';
 
     const togglePlay = () => {
       const el = audioRef.current;
       if (!el) return;
+      setAudioError(false);
       ensureAudioGraph();
       if (el.paused) {
         el.play()
           .then(() => {
             setPlaying(true);
             setAudioBlocked(false);
+            setAudioLoading(false);
           })
           .catch(() => {});
       } else {
@@ -371,6 +481,8 @@ export function QuestionMedia({
     const replay = () => {
       const el = audioRef.current;
       if (!el) return;
+      setReplaySpinTick((n) => n + 1);
+      setAudioError(false);
       ensureAudioGraph();
       el.currentTime = 0;
       setCurrentTime(0);
@@ -378,8 +490,27 @@ export function QuestionMedia({
         .then(() => {
           setPlaying(true);
           setAudioBlocked(false);
+          setAudioLoading(false);
         })
         .catch(() => {});
+    };
+
+    const retryLoad = () => {
+      const el = audioRef.current;
+      if (!el) return;
+      setAudioError(false);
+      setAudioLoading(true);
+      ensureAudioGraph();
+      el.load();
+      el.play()
+        .then(() => {
+          setPlaying(true);
+          setAudioBlocked(false);
+          setAudioLoading(false);
+        })
+        .catch(() => {
+          setAudioLoading(false);
+        });
     };
 
     const seekTo = (nextTime: number) => {
@@ -390,12 +521,62 @@ export function QuestionMedia({
       setCurrentTime(clamped);
     };
 
-    const handleCanvasClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    const seekRelative = (deltaSec: number) => {
+      const base = seekingTime !== null ? seekingTime : currentTime;
+      seekTo(base + deltaSec);
+    };
+
+    const computeCanvasRatio = (clientX: number, target: HTMLCanvasElement) => {
+      const rect = target.getBoundingClientRect();
+      if (rect.width <= 0) return null;
+      return Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+    };
+
+    const handleCanvasPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
       if (duration <= 0) return;
-      const rect = e.currentTarget.getBoundingClientRect();
-      if (rect.width <= 0) return;
-      const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-      seekTo(ratio * duration);
+      draggingCanvasRef.current = true;
+      e.currentTarget.setPointerCapture(e.pointerId);
+      const ratio = computeCanvasRatio(e.clientX, e.currentTarget);
+      if (ratio !== null) {
+        const nextSec = ratio * duration;
+        setSeekingTime(nextSec);
+        seekTo(nextSec);
+      }
+    };
+
+    const handleCanvasPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+      const ratio = computeCanvasRatio(e.clientX, e.currentTarget);
+      if (ratio === null) return;
+      hoverRatioRef.current = ratio;
+      if (duration > 0) {
+        setHoverInfo({ pct: ratio * 100, timeSec: ratio * duration });
+        if (draggingCanvasRef.current) {
+          const nextSec = ratio * duration;
+          setSeekingTime(nextSec);
+          seekTo(nextSec);
+        }
+      }
+    };
+
+    const handleCanvasPointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
+      if (draggingCanvasRef.current) {
+        draggingCanvasRef.current = false;
+        setSeekingTime(null);
+        try {
+          e.currentTarget.releasePointerCapture(e.pointerId);
+        } catch {
+          // ignore
+        }
+      }
+    };
+
+    const handleCanvasPointerLeave = () => {
+      hoverRatioRef.current = null;
+      setHoverInfo(null);
+      if (draggingCanvasRef.current) {
+        draggingCanvasRef.current = false;
+        setSeekingTime(null);
+      }
     };
 
     const handleVolumeChange = (nextVol: number) => {
@@ -429,23 +610,64 @@ export function QuestionMedia({
       }
     };
 
+    const statusLabel = audioError
+      ? 'Extrait indisponible'
+      : audioBlocked
+        ? 'Cliquez pour lancer la lecture'
+        : audioLoading && !playing
+          ? 'Chargement de l’extrait...'
+          : playing
+            ? 'Lecture en cours'
+            : variant === 'reveal'
+              ? 'Extrait audio explicatif'
+              : 'Extrait audio prêt';
+
     return (
-      <div
-        className={`relative overflow-hidden rounded-2xl border p-4 sm:p-5 ${
+      <motion.div
+        initial={prefersReducedMotion ? false : { opacity: 0, y: 8, scale: 0.99 }}
+        animate={{ opacity: 1, y: 0, scale: 1 }}
+        transition={{ duration: 0.28, ease: [0.16, 1, 0.3, 1] }}
+        className={`relative overflow-hidden rounded-2xl border p-4 transition-colors duration-300 sm:p-5 ${
           streamerMode
-            ? 'border-[#9146FF]/32 bg-gradient-to-b from-[#171327] to-[#100E1B]'
-            : 'border-amber-400/25 bg-gradient-to-br from-[#121826]/95 via-[#090C14] to-[#0E1320]'
+            ? 'border-[#9146FF]/35 bg-gradient-to-br from-[#19132B] via-[#120E20] to-[#0D0B16] shadow-[0_20px_50px_-20px_rgba(145,70,255,0.42)]'
+            : 'border-amber-400/28 bg-gradient-to-br from-[#141C2E]/95 via-[#0B101B] to-[#0E1626] shadow-[0_20px_50px_-20px_rgba(251,191,36,0.22)]'
         }`}
       >
+        {/* Ambient GPU-only audio-reactive radial halo */}
+        <div
+          ref={ambientGlowRef}
+          aria-hidden="true"
+          className="pointer-events-none absolute -top-24 left-1/2 h-56 w-[440px] -translate-x-1/2 rounded-full blur-3xl transition-opacity duration-200 will-change-transform"
+          style={{
+            opacity: 0.14,
+            background: streamerMode
+              ? 'radial-gradient(circle, rgba(192,132,252,0.45) 0%, rgba(145,70,255,0.18) 52%, transparent 72%)'
+              : 'radial-gradient(circle, rgba(251,191,36,0.38) 0%, rgba(56,189,248,0.2) 52%, transparent 72%)',
+          }}
+        />
+
         <audio
           ref={audioRef}
           src={mediaUrl}
+          preload="auto"
+          onLoadStart={() => setAudioLoading(true)}
+          onCanPlay={() => setAudioLoading(false)}
+          onWaiting={() => setAudioLoading(true)}
+          onPlaying={() => {
+            setPlaying(true);
+            setAudioBlocked(false);
+            setAudioLoading(false);
+            setAudioError(false);
+          }}
           onTimeUpdate={(e) => {
             if (seekingTime === null) {
               setCurrentTime(e.currentTarget.currentTime);
             }
           }}
-          onLoadedMetadata={(e) => setDuration(e.currentTarget.duration)}
+          onLoadedMetadata={(e) => {
+            setDuration(e.currentTarget.duration);
+            setAudioLoading(false);
+          }}
           onDurationChange={(e) => {
             if (Number.isFinite(e.currentTarget.duration)) {
               setDuration(e.currentTarget.duration);
@@ -454,60 +676,165 @@ export function QuestionMedia({
           onPlay={() => {
             setPlaying(true);
             setAudioBlocked(false);
+            setAudioLoading(false);
           }}
           onPause={() => setPlaying(false)}
           onEnded={() => setPlaying(false)}
+          onError={() => {
+            setPlaying(false);
+            setAudioLoading(false);
+            setAudioError(true);
+          }}
         />
 
-        {/* Top Control Header */}
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex min-w-0 items-center gap-3">
-            <button
-              type="button"
-              onClick={togglePlay}
-              aria-label={playing ? 'Mettre en pause' : 'Lire l’extrait audio'}
-              className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl transition-all active:scale-95 cursor-pointer sm:h-12 sm:w-12 ${
-                streamerMode
-                  ? 'bg-gradient-to-br from-[#9D5BFF] to-[#772CE8] text-white ring-1 ring-white/15 hover:brightness-110'
-                  : 'bg-amber-400 text-slate-950 shadow-[0_0_20px_rgba(251,191,36,0.3)] hover:bg-amber-300'
-              }`}
-            >
-              {playing ? (
-                <Pause className="h-5 w-5 fill-current" />
-              ) : (
-                <Play className="ml-0.5 h-5 w-5 fill-current" />
-              )}
-            </button>
+        {/* Top Control Deck: Vinyl Turntable + Track State + Actions */}
+        <div className="relative z-10 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex min-w-0 items-center gap-3.5">
+            {/* Interactive Vinyl Disc + Pivoting Tonearm */}
+            <div className="relative shrink-0">
+              <motion.button
+                type="button"
+                onClick={audioError ? retryLoad : togglePlay}
+                whileTap={prefersReducedMotion ? undefined : { scale: 0.93 }}
+                whileHover={prefersReducedMotion ? undefined : { scale: 1.04 }}
+                aria-label={
+                  audioError
+                    ? 'Réessayer le chargement audio'
+                    : playing
+                      ? 'Mettre en pause'
+                      : 'Lire l’extrait audio'
+                }
+                className={`group relative flex items-center justify-center rounded-full p-1 transition-shadow cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 ${
+                  isCompact ? 'h-13 w-13' : 'h-14 w-14 sm:h-16 sm:w-16'
+                } ${
+                  streamerMode
+                    ? 'shadow-[0_0_26px_rgba(145,70,255,0.35)] focus-visible:outline-[#A970FF]'
+                    : 'shadow-[0_0_26px_rgba(251,191,36,0.25)] focus-visible:outline-amber-400'
+                }`}
+              >
+                {/* Rotating Vinyl Record */}
+                <span
+                  className="lequiz-vinyl-spin absolute inset-0 rounded-full border border-white/15"
+                  style={{
+                    animationPlayState: playing ? 'running' : 'paused',
+                    background:
+                      'radial-gradient(circle at center, rgba(255,255,255,0.12) 0%, rgba(15,23,42,0.96) 24%, rgba(10,13,22,1) 46%, rgba(30,41,59,0.85) 48%, rgba(8,11,19,1) 66%, rgba(30,41,59,0.75) 68%, rgba(8,11,19,1) 100%)',
+                  }}
+                >
+                  {/* Specular sheen arc */}
+                  <span
+                    aria-hidden="true"
+                    className="absolute inset-0 rounded-full opacity-35"
+                    style={{
+                      background:
+                        'conic-gradient(from 25deg, transparent 0deg, rgba(255,255,255,0.4) 36deg, transparent 82deg, transparent 180deg, rgba(255,255,255,0.22) 216deg, transparent 260deg)',
+                    }}
+                  />
+                </span>
+
+                {/* Center Play/Pause Hub */}
+                <span
+                  className={`relative z-10 flex h-8 w-8 items-center justify-center rounded-full shadow-inner transition-colors sm:h-9 sm:w-9 ${
+                    streamerMode
+                      ? 'bg-gradient-to-br from-[#B98CFF] to-[#772CE8] text-white'
+                      : 'bg-gradient-to-br from-amber-300 to-amber-500 text-slate-950'
+                  }`}
+                >
+                  {audioError ? (
+                    <RotateCcw className="h-4 w-4" />
+                  ) : playing ? (
+                    <Pause className="h-4 w-4 fill-current" />
+                  ) : (
+                    <Play className="ml-0.5 h-4 w-4 fill-current" />
+                  )}
+                </span>
+              </motion.button>
+
+              {/* Animated Tonearm Needle */}
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute -right-1 -top-0.5 z-20 origin-[85%_15%] transition-transform duration-300 ease-[cubic-bezier(0.16,1,0.3,1)]"
+                style={{
+                  transform: playing && !prefersReducedMotion ? 'rotate(16deg)' : 'rotate(-16deg)',
+                }}
+              >
+                <svg width="20" height="24" viewBox="0 0 20 24" fill="none">
+                  <circle cx="16" cy="4" r="3" fill="#CBD5E1" fillOpacity="0.9" />
+                  <path
+                    d="M16 4L9 16L6 19"
+                    stroke={streamerMode ? '#C084FC' : '#FBBF24'}
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                  <circle cx="6" cy="19" r="1.5" fill="#F8FAFC" />
+                </svg>
+              </span>
+            </div>
 
             <div className="min-w-0">
-              <div className="flex items-center gap-2 text-xs font-semibold text-white sm:text-sm">
-                <Headphones
+              <div className="flex items-center gap-2 text-xs font-bold text-white sm:text-sm">
+                <Disc3
                   className={`h-4 w-4 shrink-0 ${
-                    streamerMode ? 'text-[#A970FF]' : 'text-amber-400'
+                    streamerMode ? 'text-[#C084FC]' : 'text-amber-400'
                   }`}
                 />
-                <span className="truncate">
-                  {audioBlocked
-                    ? 'Appuyez sur Lecture pour écouter'
-                    : playing
-                      ? 'Lecture en cours'
-                      : variant === 'reveal'
-                        ? 'Extrait audio explicatif'
-                        : 'Extrait audio'}
-                </span>
+                <span className="truncate">{statusLabel}</span>
               </div>
-              <p className="mt-0.5 font-mono text-xs tabular-nums text-slate-400">
-                {formatTime(activeTime)} / {formatTime(duration)}
-              </p>
+
+              <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-400">
+                <span className="font-mono font-semibold tabular-nums text-slate-300">
+                  {formatTime(activeTime)} / {formatTime(duration)}
+                </span>
+                {audioBlocked && (
+                  <>
+                    <span aria-hidden="true" className="text-slate-600">·</span>
+                    <span className={streamerMode ? 'text-[#C49BFF]' : 'text-amber-300'}>
+                      Autoplay bloqué par le navigateur
+                    </span>
+                  </>
+                )}
+              </div>
             </div>
           </div>
 
-          {/* Right Controls: Volume + Replay */}
-          <div className="flex flex-wrap items-center gap-2 sm:gap-3">
+          {/* Right Controls: Seek -5/+5 + Volume + Replay */}
+          <div className="flex flex-wrap items-center gap-2">
+            {/* -5s / +5s tactile skip */}
+            <div
+              className={`hidden items-center rounded-xl border p-0.5 sm:flex ${
+                streamerMode
+                  ? 'border-[#9146FF]/25 bg-[#120E1E]'
+                  : 'border-white/10 bg-[#070A10]/75'
+              }`}
+            >
+              <button
+                type="button"
+                disabled={duration <= 0}
+                onClick={() => seekRelative(-5)}
+                title="Reculer de 5 secondes"
+                className="inline-flex h-8 items-center gap-1 rounded-lg px-2 font-mono text-[11px] font-bold text-slate-300 transition-colors hover:bg-white/10 hover:text-white disabled:opacity-35 cursor-pointer"
+              >
+                <RotateCcw className="h-3 w-3" />
+                <span>5s</span>
+              </button>
+              <button
+                type="button"
+                disabled={duration <= 0}
+                onClick={() => seekRelative(5)}
+                title="Avancer de 5 secondes"
+                className="inline-flex h-8 items-center gap-1 rounded-lg px-2 font-mono text-[11px] font-bold text-slate-300 transition-colors hover:bg-white/10 hover:text-white disabled:opacity-35 cursor-pointer"
+              >
+                <span>5s</span>
+                <RotateCw className="h-3 w-3" />
+              </button>
+            </div>
+
+            {/* Volume slider */}
             <div
               className={`flex items-center gap-2 rounded-xl border px-2.5 py-1.5 ${
                 streamerMode
-                  ? 'border-[#9146FF]/25 bg-[#151223]'
+                  ? 'border-[#9146FF]/25 bg-[#120E1E]'
                   : 'border-white/10 bg-[#070A10]/75'
               }`}
             >
@@ -515,7 +842,7 @@ export function QuestionMedia({
                 type="button"
                 onClick={toggleMute}
                 aria-label={muted || effectiveVolume === 0 ? 'Réactiver le son' : 'Couper le son'}
-                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-slate-300 hover:bg-white/10 hover:text-white cursor-pointer"
+                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-slate-300 transition-colors hover:bg-white/10 hover:text-white cursor-pointer"
               >
                 {muted || effectiveVolume === 0 ? (
                   <VolumeX className="h-4 w-4 text-rose-400" />
@@ -534,8 +861,13 @@ export function QuestionMedia({
                 value={effectiveVolume}
                 onChange={(e) => handleVolumeChange(Number(e.target.value))}
                 aria-label="Volume audio"
-                className={`h-1.5 w-20 cursor-pointer appearance-none rounded-full bg-white/15 sm:w-24 ${
-                  streamerMode ? 'accent-[#A970FF]' : 'accent-amber-400'
+                style={{
+                  background: `linear-gradient(to right, ${
+                    streamerMode ? '#A970FF' : '#FBBF24'
+                  } 0%, ${streamerMode ? '#A970FF' : '#FBBF24'} ${volumePct}%, rgba(255,255,255,0.14) ${volumePct}%, rgba(255,255,255,0.14) 100%)`,
+                }}
+                className={`h-1.5 w-18 cursor-pointer appearance-none rounded-full sm:w-22 ${
+                  streamerMode ? 'accent-[#C084FC]' : 'accent-amber-400'
                 }`}
               />
 
@@ -544,55 +876,81 @@ export function QuestionMedia({
               </span>
             </div>
 
-            <button
+            {/* Animated Replay Button */}
+            <motion.button
               type="button"
-              onClick={replay}
-              title="Rejouer depuis le début"
+              whileTap={prefersReducedMotion ? undefined : { scale: 0.95 }}
+              onClick={audioError ? retryLoad : replay}
+              title={audioError ? 'Réessayer' : 'Rejouer depuis le début'}
               className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
                 streamerMode
-                  ? 'border-[#9146FF]/30 bg-[#151223] text-[#EFEFF1] hover:border-[#9146FF]/60 hover:bg-[#1E1932]'
-                  : 'border-white/12 bg-[#070A10]/75 text-slate-200 hover:border-white/25 hover:text-white'
+                  ? 'border-[#9146FF]/35 bg-[#161227] text-[#EFEFF1] hover:border-[#9146FF]/65 hover:bg-[#1F1936]'
+                  : 'border-white/14 bg-[#070A10]/80 text-slate-200 hover:border-amber-400/45 hover:text-white'
               }`}
             >
-              <RotateCcw className="h-3.5 w-3.5" />
-              <span>Rejouer</span>
-            </button>
+              <motion.span
+                key={replaySpinTick}
+                initial={prefersReducedMotion || replaySpinTick === 0 ? false : { rotate: 0 }}
+                animate={{ rotate: -360 }}
+                transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
+                className="inline-flex"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+              </motion.span>
+              <span>{audioError ? 'Réessayer' : 'Rejouer'}</span>
+            </motion.button>
           </div>
         </div>
 
-        {/* Live Frequency Spectrum Canvas (click to seek) */}
+        {/* Live Mirrored Spectrum Canvas with Interactive Hover Scrub */}
         <div
-          className={`mt-4 rounded-xl border px-2.5 py-2 ${
+          className={`relative z-10 mt-4 rounded-xl border px-3 py-2.5 ${
             streamerMode
-              ? 'border-[#9146FF]/22 bg-[#0B0914]'
-              : 'border-white/8 bg-[#06080F]/85'
+              ? 'border-[#9146FF]/24 bg-[#0A0813]/90'
+              : 'border-white/10 bg-[#050810]/85'
           }`}
         >
+          {hoverInfo && duration > 0 && (
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute top-1.5 z-20 -translate-x-1/2 rounded-md border border-white/15 bg-slate-950/95 px-1.5 py-0.5 font-mono text-[10px] font-bold tabular-nums text-white shadow"
+              style={{ left: `${Math.min(94, Math.max(6, hoverInfo.pct))}%` }}
+            >
+              {formatTime(hoverInfo.timeSec)}
+            </div>
+          )}
+
           <canvas
             ref={canvasRef}
-            onClick={handleCanvasClick}
-            title="Cliquez sur le spectre pour avancer ou reculer dans l’extrait"
-            className="block h-20 w-full cursor-pointer sm:h-24"
+            onPointerDown={handleCanvasPointerDown}
+            onPointerMove={handleCanvasPointerMove}
+            onPointerUp={handleCanvasPointerUp}
+            onPointerLeave={handleCanvasPointerLeave}
+            title="Cliquez ou glissez sur le spectre pour naviguer dans l’extrait"
+            className={`block w-full touch-none cursor-pointer ${
+              isCompact ? 'h-20 sm:h-22' : 'h-24 sm:h-28'
+            }`}
           />
         </div>
 
-        {/* Interactive Scrub / Seek Bar */}
-        <div className="mt-3 flex items-center gap-3">
+        {/* Interactive Scrub Progress Track */}
+        <div className="relative z-10 mt-3 flex items-center gap-3">
           <span className="w-9 shrink-0 font-mono text-[11px] font-semibold tabular-nums text-slate-300">
             {formatTime(activeTime)}
           </span>
 
-          <div className="relative flex flex-1 items-center py-1">
+          <div className="group/scrub relative flex flex-1 items-center py-1.5">
             <div className="h-2 w-full overflow-hidden rounded-full bg-white/10">
               <div
                 className={`h-full rounded-full transition-[width] duration-75 ${
                   streamerMode
-                    ? 'bg-gradient-to-r from-[#772CE8] to-[#B78BFF]'
-                    : 'bg-gradient-to-r from-amber-400 to-sky-400'
+                    ? 'bg-gradient-to-r from-[#772CE8] via-[#A970FF] to-[#E879F9]'
+                    : 'bg-gradient-to-r from-amber-400 via-amber-300 to-sky-400'
                 }`}
                 style={{ width: `${progressPct}%` }}
               />
             </div>
+
             <input
               type="range"
               min={0}
@@ -609,13 +967,16 @@ export function QuestionMedia({
               onTouchEnd={() => setSeekingTime(null)}
               onBlur={() => setSeekingTime(null)}
               aria-label="Position dans l’extrait audio"
-              className={`absolute inset-0 h-full w-full cursor-pointer opacity-0 disabled:cursor-default`}
+              className="absolute inset-0 h-full w-full cursor-pointer opacity-0 disabled:cursor-default"
             />
+
             {duration > 0 && (
               <span
                 aria-hidden="true"
-                className={`pointer-events-none absolute top-1/2 h-3.5 w-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 shadow ${
-                  streamerMode ? 'border-[#100E1B] bg-[#C4B5FD]' : 'border-[#0E0E10] bg-amber-300'
+                className={`pointer-events-none absolute top-1/2 h-4 w-4 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 shadow-md transition-transform duration-150 group-hover/scrub:scale-125 ${
+                  streamerMode
+                    ? 'border-[#120E20] bg-[#E879F9] shadow-[0_0_12px_rgba(232,121,249,0.65)]'
+                    : 'border-[#0B101B] bg-amber-300 shadow-[0_0_12px_rgba(251,191,36,0.65)]'
                 }`}
                 style={{ left: `${progressPct}%` }}
               />
@@ -626,7 +987,7 @@ export function QuestionMedia({
             {formatTime(duration)}
           </span>
         </div>
-      </div>
+      </motion.div>
     );
   }
 

@@ -1,12 +1,22 @@
-import { ArrowLeft, Minus, Play, Plus, ShieldBan, Zap } from 'lucide-react';
-import { AnimatePresence, motion } from 'motion/react';
+import { ArrowLeft, ChevronDown, ChevronsUpDown, Disc3, Film, Globe2, ListOrdered, Minus, Play, Plus, ShieldBan, Zap } from 'lucide-react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
+import { useState } from 'react';
 import {
+  ALL_BLINDTEST_V2_GENRE_IDS,
   ALL_CATEGORIES,
   ALL_DIFFICULTIES,
+  BLINDTEST_V2_GENRE_GROUPS,
+  BLINDTEST_V2_GENRES,
   CATEGORY_EMOJIS,
+  isBetaCategory,
+  ORDER_MUSIC_CATEGORY,
+  STREAMER_DISABLED_CATEGORIES,
   THEME_GROUPS,
 } from '../shared/types.ts';
 import type {
+  BlindtestV2AnswerMode,
+  BlindtestV2GenreGroup,
+  BlindtestV2GuessTarget,
   FreeTextTolerance,
   QuestionDifficulty,
   RoomSettings,
@@ -190,6 +200,77 @@ function ToggleSwitch({
   );
 }
 
+const BLINDTEST_CODE_TAGS: Record<string, string> = {
+  intl_70s: '70s',
+  intl_80s: '80s',
+  intl_90s: '90s',
+  intl_2000s: '00s',
+  intl_2010s: '10s',
+  intl_pop: 'POP',
+  intl_rap_us: 'RAP',
+  intl_rock: 'ROCK',
+  intl_electro: 'EDM',
+  fr_70s: '70FR',
+  fr_80s: '80FR',
+  fr_90s: '90FR',
+  fr_2000s: '00FR',
+  fr_2010s: '10FR',
+  fr_variete: 'VAR',
+  fr_rap: 'RAP',
+  fr_pop_rock: 'P&R',
+  screen_cinema: 'CINÉ',
+  screen_anime: 'ANIM',
+  screen_games: 'JEU',
+};
+
+function MetallicSwitch({
+  checked,
+  disabled,
+  streamerMode,
+  onToggle,
+}: {
+  checked: boolean;
+  disabled: boolean;
+  streamerMode: boolean;
+  onToggle: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      disabled={disabled}
+      onClick={onToggle}
+      className={`metallic-groove relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors ${
+        disabled ? 'cursor-default opacity-75' : 'cursor-pointer'
+      }`}
+    >
+      <span
+        aria-hidden="true"
+        className={`absolute left-1.5 h-1.5 w-1.5 rounded-full transition-all duration-200 ${
+          checked
+            ? streamerMode
+              ? 'bg-[#B492FF] shadow-[0_0_6px_rgba(180,146,255,0.75)]'
+              : 'bg-[#E6C56F] shadow-[0_0_6px_rgba(230,197,111,0.7)]'
+            : 'bg-slate-700'
+        }`}
+      />
+      <motion.span
+        aria-hidden="true"
+        animate={{ x: checked ? 22 : 3 }}
+        transition={{ type: 'spring', stiffness: 520, damping: 32 }}
+        className={`inline-block h-4.5 w-4.5 rounded-full border shadow-md ${
+          checked
+            ? streamerMode
+              ? 'border-[#D8C7FF]/55 bg-gradient-to-b from-[#B99EFF] to-[#7F57D6]'
+              : 'border-[#F8E7B4]/60 bg-gradient-to-b from-[#F0D68D] to-[#C09840]'
+            : 'border-white/20 bg-gradient-to-b from-slate-500 to-slate-700'
+        }`}
+      />
+    </button>
+  );
+}
+
 export function LobbySettingsView({
   room,
   localSettings,
@@ -208,6 +289,20 @@ export function LobbySettingsView({
   const selectedDiffs = new Set<QuestionDifficulty>(
     localSettings.selectedDifficulties ?? ALL_DIFFICULTIES,
   );
+  const selectedGenres = new Set<string>(
+    localSettings.blindtestV2Genres ?? ALL_BLINDTEST_V2_GENRE_IDS,
+  );
+  const prefersReducedMotion = Boolean(useReducedMotion());
+  const btAnswerMode: BlindtestV2AnswerMode = localSettings.blindtestV2AnswerMode ?? 'mixed';
+  const btGuessTarget: BlindtestV2GuessTarget = localSettings.blindtestV2GuessTarget ?? 'mixed';
+  const [expandedBtGroups, setExpandedBtGroups] = useState<
+    Record<BlindtestV2GenreGroup['id'], boolean>
+  >({
+    international: true,
+    francais: true,
+    ecrans: true,
+  });
+
   const knownCatSet = new Set(ALL_CATEGORIES);
   const extraCustomCats = Object.keys(room.categoryCounts).filter((c) => !knownCatSet.has(c));
 
@@ -221,12 +316,34 @@ export function LobbySettingsView({
       : []),
   ];
 
+  const isCatDisabledInMode = (cat: string) =>
+    isStreamerMode && STREAMER_DISABLED_CATEGORIES.has(cat);
+
   const allGroups = [...leftGroups, ...rightGroups];
-  const totalKnownCategories = allGroups.reduce((acc, g) => acc + g.categories.length, 0);
+  const totalKnownCategories = allGroups.reduce(
+    (acc, g) => acc + g.categories.filter((c) => !isCatDisabledInMode(c)).length,
+    0,
+  );
 
   const serverCats = [...room.settings.selectedCategories].sort().join('|');
   const localCats = [...localSettings.selectedCategories].sort().join('|');
-  const categoriesMatchServer = serverCats === localCats;
+  const serverGenres = [...(room.settings.blindtestV2Genres ?? ALL_BLINDTEST_V2_GENRE_IDS)].sort().join('|');
+  const localGenres = [...selectedGenres].sort().join('|');
+  const filtersMatchServer = serverCats === localCats && serverGenres === localGenres;
+
+  const optimisticBlindtestCount = room.blindtestV2GenreCounts
+    ? Array.from(selectedGenres).reduce(
+        (sum, id) => sum + (room.blindtestV2GenreCounts?.[id] ?? 0),
+        0,
+      )
+    : (room.categoryCounts['Blindtest V2 (Bêta)'] ?? 0);
+
+  const getCategoryDisplayCount = (cat: string): number => {
+    if (cat === 'Blindtest V2 (Bêta)' && room.blindtestV2GenreCounts && !room.useCustomBankOnly) {
+      return optimisticBlindtestCount;
+    }
+    return room.categoryCounts[cat] ?? 0;
+  };
 
   const diffCounts = room.difficultyCounts;
   const totalServerCatCount = diffCounts
@@ -240,11 +357,11 @@ export function LobbySettingsView({
     : 0;
 
   const rawCategorySum = Array.from(selectedSet).reduce(
-    (sum, cat) => sum + (room.categoryCounts[cat] ?? 0),
+    (sum, cat) => sum + getCategoryDisplayCount(cat),
     0,
   );
 
-  const liveAvailableCount = categoriesMatchServer && diffCounts
+  const liveAvailableCount = filtersMatchServer && diffCounts
     ? selectedDiffCountFromServer
     : selectedDiffs.size === 0
       ? 0
@@ -254,6 +371,7 @@ export function LobbySettingsView({
   const loadedQuestionCount = Math.min(localSettings.questionCount, liveAvailableCount);
   const ravusEnabled = Boolean(localSettings.ravusMode);
   const ravusTotalCount = room.ravusQuestionsCount ?? 0;
+  const blindtestV2Active = selectedSet.has('Blindtest V2 (Bêta)');
 
   const toggleDifficulty = (diff: QuestionDifficulty) => {
     if (!isHost) return;
@@ -266,18 +384,69 @@ export function LobbySettingsView({
   };
 
   const toggleCategory = (category: string) => {
-    if (!isHost) return;
+    if (!isHost || isCatDisabledInMode(category)) return;
     const next = new Set(selectedSet);
     if (next.has(category)) next.delete(category);
     else next.add(category);
     onQueueUpdate({ selectedCategories: Array.from(next) });
   };
 
+  const toggleBlindtestGenre = (genreId: string) => {
+    if (!isHost) return;
+    const next = new Set(selectedGenres);
+    if (next.has(genreId)) next.delete(genreId);
+    else next.add(genreId);
+    onQueueUpdate({
+      blindtestV2Genres: ALL_BLINDTEST_V2_GENRE_IDS.filter((id) => next.has(id)),
+    });
+  };
+
+  const toggleBlindtestGroup = (group: BlindtestV2GenreGroup) => {
+    if (!isHost) return;
+    const groupIds = group.genres.map((g) => g.id);
+    const anySelected = groupIds.some((id) => selectedGenres.has(id));
+    const next = new Set(selectedGenres);
+    for (const id of groupIds) {
+      if (anySelected) next.delete(id);
+      else next.add(id);
+    }
+    onQueueUpdate({
+      blindtestV2Genres: ALL_BLINDTEST_V2_GENRE_IDS.filter((id) => next.has(id)),
+    });
+  };
+
+  const focusBlindtestGroup = (group: BlindtestV2GenreGroup) => {
+    if (!isHost) return;
+    const groupIds = group.genres.map((g) => g.id);
+    onQueueUpdate({ blindtestV2Genres: groupIds });
+    setExpandedBtGroups({
+      international: group.id === 'international',
+      francais: group.id === 'francais',
+      ecrans: group.id === 'ecrans',
+    });
+  };
+
+  const toggleExpandedBtGroup = (groupId: BlindtestV2GenreGroup['id']) => {
+    setExpandedBtGroups((prev) => ({ ...prev, [groupId]: !prev[groupId] }));
+  };
+
+  const activateAllBlindtestGenres = () => {
+    if (!isHost) return;
+    onQueueUpdate({ blindtestV2Genres: [...ALL_BLINDTEST_V2_GENRE_IDS] });
+  };
+
+  const deactivateAllBlindtestGenres = () => {
+    if (!isHost) return;
+    onQueueUpdate({ blindtestV2Genres: [] });
+  };
+
   const toggleThemeGroup = (categories: string[]) => {
     if (!isHost) return;
-    const allSelected = categories.every((c) => selectedSet.has(c));
+    const eligible = categories.filter((c) => !isCatDisabledInMode(c));
+    if (eligible.length === 0) return;
+    const allSelected = eligible.every((c) => selectedSet.has(c));
     const next = new Set(selectedSet);
-    for (const c of categories) {
+    for (const c of eligible) {
       if (allSelected) next.delete(c);
       else next.add(c);
     }
@@ -288,7 +457,7 @@ export function LobbySettingsView({
     if (!isHost) return;
     const combined = Array.from(
       new Set([...ALL_CATEGORIES, ...Object.keys(room.categoryCounts)]),
-    );
+    ).filter((c) => !isCatDisabledInMode(c));
     onQueueUpdate({ selectedCategories: combined });
   };
 
@@ -298,8 +467,10 @@ export function LobbySettingsView({
   };
 
   const renderThemeBlock = (group: ThemeGroup) => {
-    const selectedInGroup = group.categories.filter((c) => selectedSet.has(c)).length;
-    const allInGroup = selectedInGroup === group.categories.length;
+    const eligibleCategories = group.categories.filter((c) => !isCatDisabledInMode(c));
+    const selectedInGroup = eligibleCategories.filter((c) => selectedSet.has(c)).length;
+    const allInGroup =
+      eligibleCategories.length > 0 && selectedInGroup === eligibleCategories.length;
 
     return (
       <div key={group.id} className="space-y-2.5">
@@ -327,34 +498,56 @@ export function LobbySettingsView({
                 : 'cursor-default'
             }`}
           >
-            {selectedInGroup}/{group.categories.length}
+            {selectedInGroup}/{eligibleCategories.length}
           </button>
         </div>
 
         <div className="space-y-2">
           {group.categories.map((cat) => {
-            const enabled = selectedSet.has(cat);
-            const count = room.categoryCounts[cat] ?? 0;
+            const isDisabledForMode = isCatDisabledInMode(cat);
+            const enabled = !isDisabledForMode && selectedSet.has(cat);
+            const count = getCategoryDisplayCount(cat);
             const emoji = CATEGORY_EMOJIS[cat] ?? '✨';
+            const isBeta = isBetaCategory(cat);
+            const isBlindtestV2 = cat === 'Blindtest V2 (Bêta)';
+            const isOrderMusic = cat === ORDER_MUSIC_CATEGORY;
+            const displayLabel = isBlindtestV2
+              ? 'Blindtest V2'
+              : isOrderMusic
+                ? "Range dans l'ordre (Musique)"
+                : cat;
 
             return (
               <div
                 key={cat}
-                onClick={() => isHost && toggleCategory(cat)}
+                onClick={() => isHost && !isDisabledForMode && toggleCategory(cat)}
+                title={
+                  isDisabledForMode
+                    ? 'Non disponible en mode Streamer pour le moment'
+                    : undefined
+                }
                 className={`flex items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 transition-all ${
-                  enabled
-                    ? isStreamerMode
-                      ? 'border-[#9146FF]/45 bg-[#1B1630]'
-                      : 'border-amber-400/35 bg-amber-400/[0.06]'
-                    : isStreamerMode
-                      ? 'border-[#9146FF]/15 bg-[#0F0D18] opacity-55'
-                      : 'border-white/10 bg-[#080B14]/70 opacity-60'
+                  isDisabledForMode
+                    ? 'border-white/8 bg-[#0C0A14]/70 opacity-45 cursor-not-allowed'
+                    : enabled
+                      ? isStreamerMode
+                        ? 'border-[#9146FF]/45 bg-[#1B1630]'
+                        : isBlindtestV2 || isOrderMusic
+                          ? 'border-[#D6BE86]/40 bg-[#1B202D]'
+                          : 'border-amber-400/35 bg-amber-400/[0.06]'
+                      : isStreamerMode
+                        ? 'border-[#9146FF]/15 bg-[#0F0D18] opacity-55'
+                        : 'border-white/10 bg-[#080B14]/70 opacity-60'
                 } ${
-                  isHost
+                  isHost && !isDisabledForMode
                     ? isStreamerMode
                       ? 'cursor-pointer hover:border-white/25'
-                      : 'cursor-pointer hover:border-amber-400/60'
-                    : 'cursor-default'
+                      : isBlindtestV2 || isOrderMusic
+                        ? 'cursor-pointer hover:border-[#E6CE93]/65'
+                        : 'cursor-pointer hover:border-amber-400/60'
+                    : !isDisabledForMode
+                      ? 'cursor-default'
+                      : ''
                 }`}
               >
                 <div className="flex min-w-0 items-center gap-3">
@@ -363,27 +556,67 @@ export function LobbySettingsView({
                       enabled
                         ? isStreamerMode
                           ? 'border-white/10 bg-[#26262C]'
-                          : 'border-amber-400/20 bg-amber-400/12'
-                        : 'border-white/10 bg-white/[0.04]'
+                          : isBlindtestV2 || isOrderMusic
+                            ? 'border-[#D6BE86]/35 bg-[#262D3E] text-[#EAD08C]'
+                            : 'border-amber-400/20 bg-amber-400/12'
+                        : 'border-white/10 bg-white/[0.04] text-slate-400'
                     }`}
                     aria-hidden="true"
                   >
-                    {emoji}
+                    {isBlindtestV2 ? (
+                      <Disc3 className="h-4.5 w-4.5" />
+                    ) : isOrderMusic ? (
+                      <ListOrdered className="h-4.5 w-4.5" />
+                    ) : (
+                      emoji
+                    )}
                   </span>
                   <div className="min-w-0">
-                    <p className="truncate text-sm font-bold leading-tight text-white">
-                      {cat}
-                    </p>
+                    <div className="flex items-center gap-1.5">
+                      <p className="truncate text-sm font-bold leading-tight text-white">
+                        {displayLabel}
+                      </p>
+                      {isBeta && (
+                        <span className="shrink-0 rounded-md border border-slate-300/25 bg-white/[0.07] px-1.5 py-0.5 font-mono text-[10px] font-bold uppercase tracking-wider text-slate-200">
+                          Bêta
+                        </span>
+                      )}
+                    </div>
                     <p className="mt-0.5 text-xs leading-tight tabular-nums text-slate-400">
-                      {count} question{count > 1 ? 's' : ''}
+                      {isDisabledForMode ? (
+                        <span className="text-slate-500">
+                          Indisponible en mode Streamer · bientôt
+                        </span>
+                      ) : isBlindtestV2 ? (
+                        <>
+                          {count} titre{count > 1 ? 's' : ''}
+                          <span aria-hidden="true" className="mx-1 text-slate-600">·</span>
+                          <span className="text-[#E6CA82]">
+                            {selectedGenres.size}/{BLINDTEST_V2_GENRES.length} sous-cat.
+                          </span>
+                        </>
+                      ) : isOrderMusic ? (
+                        <>
+                          {count} manche{count > 1 ? 's' : ''}
+                          <span aria-hidden="true" className="mx-1 text-slate-600">·</span>
+                          <span className="text-[#E6CA82]">60s · cat. aléatoires</span>
+                        </>
+                      ) : (
+                        <>
+                          {count} question{count > 1 ? 's' : ''}
+                        </>
+                      )}
                     </p>
                   </div>
                 </div>
 
-                <div onClick={(e) => e.stopPropagation()} className="shrink-0">
+                <div
+                  onClick={(e) => e.stopPropagation()}
+                  className="flex shrink-0 items-center gap-2"
+                >
                   <ToggleSwitch
                     checked={enabled}
-                    disabled={!isHost}
+                    disabled={!isHost || isDisabledForMode}
                     accent={isStreamerMode ? 'purple' : 'amber'}
                     onToggle={() => toggleCategory(cat)}
                   />
@@ -749,6 +982,526 @@ export function LobbySettingsView({
           <div className="min-w-0 space-y-5 sm:space-y-6">{leftGroups.map(renderThemeBlock)}</div>
           <div className="min-w-0 space-y-5 sm:space-y-6">{rightGroups.map(renderThemeBlock)}</div>
         </div>
+
+        {/* Blindtest V2 (Bêta) Brushed Metallic Studio Rack */}
+        <AnimatePresence initial={false}>
+          {blindtestV2Active && !room.useCustomBankOnly && (() => {
+            const anyDeckExpanded = Object.values(expandedBtGroups).some(Boolean);
+            const activeRatio = Math.max(
+              0,
+              Math.min(1, selectedGenres.size / Math.max(1, BLINDTEST_V2_GENRES.length)),
+            );
+
+            return (
+              <motion.div
+                key="blindtest-v2-genres-panel"
+                initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -8 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -6 }}
+                transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
+                className={`mt-6 overflow-hidden rounded-2xl p-4 sm:p-5 ${
+                  isStreamerMode ? 'metallic-rack-chassis-streamer' : 'metallic-rack-chassis'
+                }`}
+              >
+                {/* Rack Header */}
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="flex min-w-0 items-start gap-3">
+                    <motion.div
+                      animate={
+                        prefersReducedMotion
+                          ? undefined
+                          : { rotate: selectedGenres.size * 18 }
+                      }
+                      transition={{ type: 'spring', stiffness: 240, damping: 20 }}
+                      className="metallic-monogram flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-[#E6C97D]"
+                    >
+                      <Disc3 className="h-5 w-5" />
+                    </motion.div>
+
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h3 className="font-display text-sm font-bold tracking-tight text-white sm:text-base">
+                          Blindtest V2 · Console musicale
+                        </h3>
+                        <span className="rounded border border-slate-300/25 bg-white/[0.07] px-1.5 py-0.5 font-mono text-[10px] font-bold uppercase tracking-wider text-slate-200">
+                          Bêta
+                        </span>
+                        <span className="font-mono text-xs font-semibold tabular-nums text-slate-300">
+                          {selectedGenres.size}/{BLINDTEST_V2_GENRES.length}
+                          <span aria-hidden="true" className="mx-1.5 text-slate-600">·</span>
+                          <span className={isStreamerMode ? 'text-[#C4B5FD]' : 'text-[#EAD08C]'}>
+                            {optimisticBlindtestCount} titres
+                          </span>
+                        </span>
+                      </div>
+
+                      <p className="mt-0.5 text-xs leading-relaxed text-slate-400">
+                        Activez un univers complet ou composez vos décennies et styles — tirage aléatoire dans le Top Deezer.
+                      </p>
+
+                      {/* Smooth hardware arming bar */}
+                      <div className="metallic-groove mt-2.5 h-1.5 w-full overflow-hidden rounded-full">
+                        <motion.div
+                          initial={false}
+                          animate={{ scaleX: activeRatio }}
+                          transition={{ type: 'spring', stiffness: 320, damping: 32 }}
+                          style={{ transformOrigin: 'left' }}
+                          className={`h-full w-full rounded-full ${
+                            isStreamerMode
+                              ? 'bg-gradient-to-r from-[#7F57D6] via-[#A988FF] to-[#D4C4FF]'
+                              : 'bg-gradient-to-r from-[#A58032] via-[#D8B45E] to-[#F0D791]'
+                          }`}
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex shrink-0 flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setExpandedBtGroups({
+                          international: !anyDeckExpanded,
+                          francais: !anyDeckExpanded,
+                          ecrans: !anyDeckExpanded,
+                        })
+                      }
+                      title={anyDeckExpanded ? 'Tout replier' : 'Tout déplier'}
+                      className="metallic-steel-btn-secondary inline-flex min-h-[34px] items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-all whitespace-nowrap cursor-pointer"
+                    >
+                      <ChevronsUpDown className="h-3.5 w-3.5 text-slate-300" />
+                      <span>{anyDeckExpanded ? 'Replier' : 'Déplier'}</span>
+                    </button>
+
+                    {isHost && (
+                      <>
+                        <motion.button
+                          type="button"
+                          whileTap={prefersReducedMotion ? undefined : { scale: 0.96 }}
+                          onClick={activateAllBlindtestGenres}
+                          className={`min-h-[34px] rounded-lg px-3 py-1.5 text-xs font-bold transition-all whitespace-nowrap cursor-pointer ${
+                            isStreamerMode
+                              ? 'metallic-steel-btn-primary-streamer'
+                              : 'metallic-steel-btn-primary'
+                          }`}
+                        >
+                          Tout activer
+                        </motion.button>
+                        <motion.button
+                          type="button"
+                          whileTap={prefersReducedMotion ? undefined : { scale: 0.96 }}
+                          onClick={deactivateAllBlindtestGenres}
+                          className="metallic-steel-btn-secondary min-h-[34px] rounded-lg px-3 py-1.5 text-xs font-semibold transition-all whitespace-nowrap cursor-pointer"
+                        >
+                          Tout couper
+                        </motion.button>
+                      </>
+                    )}
+                  </div>
+                </div>
+
+                {selectedGenres.size === 0 && (
+                  <div className="mt-3 rounded-xl border border-[#D4AA53]/40 bg-[#251E10]/70 px-3.5 py-2 text-xs font-medium text-[#F0D791]">
+                    Sélectionnez au moins un style musical pour inclure Blindtest V2 dans la partie.
+                  </div>
+                )}
+
+                {/* Modular Brushed-Steel Universe Decks */}
+                <div className="mt-4 space-y-3">
+                  {BLINDTEST_V2_GENRE_GROUPS.map((btGroup) => {
+                    const groupIds = btGroup.genres.map((g) => g.id);
+                    const activeInGroup = groupIds.filter((id) => selectedGenres.has(id)).length;
+                    const anyActiveInGroup = activeInGroup > 0;
+                    const isExclusive =
+                      activeInGroup === groupIds.length && selectedGenres.size === groupIds.length;
+                    const groupTrackCount = btGroup.genres.reduce(
+                      (sum, g) => sum + (room.blindtestV2GenreCounts?.[g.id] ?? 50),
+                      0,
+                    );
+                    const isExpanded = expandedBtGroups[btGroup.id];
+                    const groupRatio = activeInGroup / Math.max(1, btGroup.genres.length);
+
+                    return (
+                      <div
+                        key={btGroup.id}
+                        className="metallic-rack-module overflow-hidden rounded-xl transition-colors"
+                      >
+                        {/* Deck Header */}
+                        <div
+                          onClick={() => toggleExpandedBtGroup(btGroup.id)}
+                          role="button"
+                          tabIndex={0}
+                          aria-expanded={isExpanded}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              toggleExpandedBtGroup(btGroup.id);
+                            }
+                          }}
+                          className="flex flex-wrap items-center justify-between gap-2.5 px-3.5 py-3 cursor-pointer select-none transition-colors hover:bg-white/[0.025] sm:px-4"
+                        >
+                          <div className="flex min-w-0 flex-1 items-center gap-3">
+                            <span
+                              className={`relative flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border transition-colors ${
+                                anyActiveInGroup
+                                  ? isStreamerMode
+                                    ? 'border-[#B492FF]/40 bg-[#241E38] text-[#D8C7FF]'
+                                    : 'border-[#D6BE86]/38 bg-[#222836] text-[#EAD08C]'
+                                  : 'border-white/10 bg-[#0B0E16] text-slate-500'
+                              }`}
+                              aria-hidden="true"
+                            >
+                              {btGroup.id === 'international' ? (
+                                <Globe2 className="h-4.5 w-4.5" />
+                              ) : btGroup.id === 'francais' ? (
+                                <span className="font-mono text-xs font-extrabold tracking-wider">
+                                  FR
+                                </span>
+                              ) : (
+                                <Film className="h-4.5 w-4.5" />
+                              )}
+                            </span>
+
+                            <div className="min-w-0 flex-1">
+                              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                                <span
+                                  aria-hidden="true"
+                                  className={`h-1.5 w-1.5 rounded-full transition-all ${
+                                    anyActiveInGroup
+                                      ? isStreamerMode
+                                        ? 'bg-[#B492FF] shadow-[0_0_6px_rgba(180,146,255,0.85)]'
+                                        : 'bg-[#E6C56F] shadow-[0_0_6px_rgba(230,197,111,0.75)]'
+                                      : 'bg-slate-600'
+                                  }`}
+                                />
+                                <h4 className="flex items-center gap-2 font-display text-sm font-bold text-white sm:text-base">
+                                  <span>{btGroup.label}</span>
+                                  {btGroup.id === 'francais' && (
+                                    <svg
+                                      viewBox="0 0 24 16"
+                                      aria-label="Drapeau français"
+                                      role="img"
+                                      className="h-3.5 w-5 shrink-0 rounded-[3px] ring-1 ring-white/25 shadow-sm"
+                                    >
+                                      <rect x="0" y="0" width="8" height="16" fill="#1D54B5" />
+                                      <rect x="8" y="0" width="8" height="16" fill="#F1F5F9" />
+                                      <rect x="16" y="0" width="8" height="16" fill="#D9383A" />
+                                      <rect
+                                        x="0"
+                                        y="0"
+                                        width="24"
+                                        height="16"
+                                        fill="url(#fr-flag-sheen)"
+                                      />
+                                      <defs>
+                                        <linearGradient id="fr-flag-sheen" x1="0%" y1="0%" x2="100%" y2="100%">
+                                          <stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.18" />
+                                          <stop offset="50%" stopColor="#FFFFFF" stopOpacity="0" />
+                                          <stop offset="100%" stopColor="#000000" stopOpacity="0.22" />
+                                        </linearGradient>
+                                      </defs>
+                                    </svg>
+                                  )}
+                                </h4>
+                                <span className="font-mono text-xs font-semibold tabular-nums text-slate-300">
+                                  {activeInGroup}/{btGroup.genres.length}
+                                </span>
+                                <span aria-hidden="true" className="text-slate-600">·</span>
+                                <span className="text-xs tabular-nums text-slate-400">
+                                  {groupTrackCount} titres
+                                </span>
+                              </div>
+                              <div className="mt-1 flex items-center gap-2.5">
+                                <p className="truncate text-xs text-slate-400">
+                                  {btGroup.description}
+                                </p>
+                                <div className="hidden h-1 w-16 shrink-0 overflow-hidden rounded-full bg-black/50 sm:block">
+                                  <motion.div
+                                    initial={false}
+                                    animate={{ scaleX: groupRatio }}
+                                    transition={{ type: 'spring', stiffness: 360, damping: 30 }}
+                                    style={{ transformOrigin: 'left' }}
+                                    className={`h-full w-full ${
+                                      isStreamerMode ? 'bg-[#A988FF]' : 'bg-[#D8B45E]'
+                                    }`}
+                                  />
+                                </div>
+                              </div>
+                            </div>
+                          </div>
+
+                          <div
+                            onClick={(e) => e.stopPropagation()}
+                            className="flex shrink-0 items-center gap-2 sm:gap-2.5"
+                          >
+                            {isHost && (
+                              <motion.button
+                                type="button"
+                                whileTap={prefersReducedMotion ? undefined : { scale: 0.95 }}
+                                onClick={() => focusBlindtestGroup(btGroup)}
+                                disabled={isExclusive}
+                                title={`Jouer uniquement avec ${btGroup.label}`}
+                                className={`min-h-[30px] rounded-lg px-2.5 py-1 text-[11px] font-semibold transition-all whitespace-nowrap shrink-0 ${
+                                  isExclusive
+                                    ? isStreamerMode
+                                      ? 'border border-[#B492FF]/45 bg-[#2A2242] text-[#D8C7FF] cursor-default'
+                                      : 'border border-[#D6BE86]/45 bg-[#272216] text-[#EAD08C] cursor-default'
+                                    : 'metallic-steel-btn-secondary cursor-pointer'
+                                }`}
+                              >
+                                {isExclusive ? 'Exclusif' : 'Uniquement'}
+                              </motion.button>
+                            )}
+
+                            <MetallicSwitch
+                              checked={anyActiveInGroup}
+                              disabled={!isHost}
+                              streamerMode={isStreamerMode}
+                              onToggle={() => toggleBlindtestGroup(btGroup)}
+                            />
+
+                            <button
+                              type="button"
+                              onClick={() => toggleExpandedBtGroup(btGroup.id)}
+                              aria-label={isExpanded ? `Replier ${btGroup.label}` : `Déplier ${btGroup.label}`}
+                              className="flex h-7 w-7 items-center justify-center rounded-lg border border-white/10 bg-white/[0.03] text-slate-400 hover:border-white/25 hover:text-white transition-colors cursor-pointer"
+                            >
+                              <motion.span
+                                animate={{ rotate: isExpanded ? 180 : 0 }}
+                                transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+                                className="flex items-center justify-center"
+                              >
+                                <ChevronDown className="h-4 w-4" />
+                              </motion.span>
+                            </button>
+                          </div>
+                        </div>
+
+                        {/* Animated Channel Pads Grid */}
+                        <AnimatePresence initial={false}>
+                          {isExpanded && (
+                            <motion.div
+                              key={`bt-group-${btGroup.id}`}
+                              initial={
+                                prefersReducedMotion
+                                  ? { opacity: 0 }
+                                  : { height: 0, opacity: 0 }
+                              }
+                              animate={
+                                prefersReducedMotion
+                                  ? { opacity: 1 }
+                                  : { height: 'auto', opacity: 1 }
+                              }
+                              exit={
+                                prefersReducedMotion
+                                  ? { opacity: 0 }
+                                  : { height: 0, opacity: 0 }
+                              }
+                              transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+                              className="overflow-hidden border-t border-white/[0.07] bg-[#090C13]/75"
+                            >
+                              <div className="grid grid-cols-1 gap-2 p-3 sm:grid-cols-2 sm:p-3.5 lg:grid-cols-3">
+                                {btGroup.genres.map((genre, idx) => {
+                                  const active = selectedGenres.has(genre.id);
+                                  const genreCount = room.blindtestV2GenreCounts?.[genre.id] ?? 50;
+                                  const codeTag = BLINDTEST_CODE_TAGS[genre.id] ?? 'MIX';
+
+                                  return (
+                                    <motion.button
+                                      key={genre.id}
+                                      type="button"
+                                      disabled={!isHost}
+                                      onClick={() => toggleBlindtestGenre(genre.id)}
+                                      aria-pressed={active}
+                                      initial={
+                                        prefersReducedMotion
+                                          ? false
+                                          : { opacity: 0, y: 6 }
+                                      }
+                                      animate={{ opacity: 1, y: 0 }}
+                                      transition={{
+                                        duration: 0.18,
+                                        delay: prefersReducedMotion ? 0 : Math.min(idx * 0.02, 0.14),
+                                        ease: [0.22, 1, 0.36, 1],
+                                      }}
+                                      whileTap={
+                                        isHost && !prefersReducedMotion
+                                          ? { scale: 0.975 }
+                                          : undefined
+                                      }
+                                      className={`group relative flex min-h-[52px] items-center justify-between gap-2.5 overflow-hidden rounded-xl px-3 py-2 text-left transition-all ${
+                                        active
+                                          ? isStreamerMode
+                                            ? 'metallic-pad-active-streamer'
+                                            : 'metallic-pad-active'
+                                          : 'metallic-pad-idle opacity-70 hover:opacity-100'
+                                      } ${isHost ? 'cursor-pointer' : 'cursor-default'}`}
+                                    >
+                                      {/* Diagonal metallic sheen sweep when pad turns on */}
+                                      <AnimatePresence>
+                                        {active && !prefersReducedMotion && (
+                                          <motion.span
+                                            key={`sheen-${genre.id}`}
+                                            aria-hidden="true"
+                                            initial={{ x: '-140%', opacity: 0 }}
+                                            animate={{ x: '260%', opacity: [0, 0.28, 0] }}
+                                            exit={{ opacity: 0 }}
+                                            transition={{ duration: 0.55, ease: [0.16, 1, 0.3, 1] }}
+                                            className="pointer-events-none absolute inset-y-0 left-0 w-10 -skew-x-12 bg-gradient-to-r from-transparent via-white/30 to-transparent"
+                                          />
+                                        )}
+                                      </AnimatePresence>
+
+                                      <div className="flex min-w-0 items-center gap-2.5">
+                                        <span
+                                          className={`flex h-8 min-w-[40px] shrink-0 items-center justify-center rounded-lg border px-1.5 font-mono text-[11px] font-extrabold tracking-wider transition-colors ${
+                                            active
+                                              ? isStreamerMode
+                                                ? 'border-[#B492FF]/40 bg-[#1B152D] text-[#D8C7FF]'
+                                                : 'border-[#D6BE86]/35 bg-[#111622] text-[#EAD08C]'
+                                              : 'border-white/10 bg-black/45 text-slate-500'
+                                          }`}
+                                        >
+                                          {codeTag}
+                                        </span>
+
+                                        <div className="min-w-0">
+                                          <p
+                                            className={`truncate text-xs font-bold sm:text-[13px] ${
+                                              active ? 'text-white' : 'text-slate-300'
+                                            }`}
+                                          >
+                                            {genre.label}
+                                          </p>
+                                          <p className="truncate text-[11px] tabular-nums text-slate-400">
+                                            {genre.description} · {genreCount} titres
+                                          </p>
+                                        </div>
+                                      </div>
+
+                                      {/* Hardware LED socket indicator */}
+                                      <span
+                                        aria-hidden="true"
+                                        className="flex h-6 w-3.5 shrink-0 items-center justify-center rounded-full border border-white/10 bg-black/55"
+                                      >
+                                        <span
+                                          className={`h-3 w-1.5 rounded-full transition-all duration-200 ${
+                                            active
+                                              ? isStreamerMode
+                                                ? 'bg-[#C4A8FF] shadow-[0_0_7px_rgba(180,146,255,0.9)]'
+                                                : 'bg-[#ECCB76] shadow-[0_0_7px_rgba(236,203,118,0.85)]'
+                                              : 'bg-slate-700/70'
+                                          }`}
+                                        />
+                                      </span>
+                                    </motion.button>
+                                  );
+                                })}
+                              </div>
+                            </motion.div>
+                          )}
+                        </AnimatePresence>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {/* Sliding Hardware Selectors: Format & Guess Target */}
+                <div className="mt-4 grid grid-cols-1 gap-3 border-t border-white/[0.08] pt-3.5 md:grid-cols-2">
+                  <div className="flex flex-col gap-1.5">
+                    <span className="text-xs font-semibold text-slate-300">
+                      Format des questions
+                    </span>
+                    <div className="metallic-groove grid grid-cols-3 gap-1 rounded-xl p-1">
+                      {(
+                        [
+                          { id: 'mixed', label: 'Mix' },
+                          { id: 'qcm', label: 'QCM' },
+                          { id: 'free', label: 'Libre' },
+                        ] as Array<{ id: BlindtestV2AnswerMode; label: string }>
+                      ).map((opt) => {
+                        const active = btAnswerMode === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            disabled={!isHost}
+                            onClick={() => onQueueUpdate({ blindtestV2AnswerMode: opt.id })}
+                            className={`relative min-h-[34px] rounded-lg px-2 py-1 text-xs font-bold transition-colors whitespace-nowrap ${
+                              active
+                                ? isStreamerMode
+                                  ? 'text-white'
+                                  : 'text-[#151109]'
+                                : 'text-slate-300 hover:text-white'
+                            } ${isHost ? 'cursor-pointer' : 'cursor-default'}`}
+                          >
+                            {active && (
+                              <motion.span
+                                layoutId="bt-format-pill"
+                                transition={{ type: 'spring', stiffness: 460, damping: 32 }}
+                                className={`absolute inset-0 rounded-lg ${
+                                  isStreamerMode
+                                    ? 'metallic-steel-btn-primary-streamer'
+                                    : 'metallic-steel-btn-primary'
+                                }`}
+                              />
+                            )}
+                            <span className="relative z-10">{opt.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="flex flex-col gap-1.5">
+                    <span className="text-xs font-semibold text-slate-300">
+                      Élément à deviner
+                    </span>
+                    <div className="metallic-groove grid grid-cols-3 gap-1 rounded-xl p-1">
+                      {(
+                        [
+                          { id: 'mixed', label: 'Mix' },
+                          { id: 'title', label: 'Titre' },
+                          { id: 'artist', label: 'Artiste' },
+                        ] as Array<{ id: BlindtestV2GuessTarget; label: string }>
+                      ).map((opt) => {
+                        const active = btGuessTarget === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            disabled={!isHost}
+                            onClick={() => onQueueUpdate({ blindtestV2GuessTarget: opt.id })}
+                            className={`relative min-h-[34px] rounded-lg px-2 py-1 text-xs font-bold transition-colors whitespace-nowrap ${
+                              active
+                                ? isStreamerMode
+                                  ? 'text-white'
+                                  : 'text-[#151109]'
+                                : 'text-slate-300 hover:text-white'
+                            } ${isHost ? 'cursor-pointer' : 'cursor-default'}`}
+                          >
+                            {active && (
+                              <motion.span
+                                layoutId="bt-target-pill"
+                                transition={{ type: 'spring', stiffness: 460, damping: 32 }}
+                                className={`absolute inset-0 rounded-lg ${
+                                  isStreamerMode
+                                    ? 'metallic-steel-btn-primary-streamer'
+                                    : 'metallic-steel-btn-primary'
+                                }`}
+                              />
+                            )}
+                            <span className="relative z-10">{opt.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+              </motion.div>
+            );
+          })()}
+        </AnimatePresence>
       </section>
 
       {/* SECTION 4: Mode Ravus (just below Categories, in both Normal and Streamer modes) */}

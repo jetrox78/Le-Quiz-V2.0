@@ -25,6 +25,7 @@ const CATEGORY_TO_SLUG: Record<string, string> = {
   'Jeux-Vidéos': 'jeuxvideos',
   Musique: 'musique',
   Blindtest: 'blindtest',
+  'Blindtest V2 (Bêta)': 'blindtestv2beta',
   Sport: 'sport',
   Football: 'football',
   Cuisine: 'cuisine',

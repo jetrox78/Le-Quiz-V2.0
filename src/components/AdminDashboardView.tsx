@@ -6,6 +6,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock,
+  Disc3,
   Eye,
   EyeOff,
   FolderKanban,
@@ -26,7 +27,8 @@ import {
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { ALL_CATEGORIES, ALL_DIFFICULTIES } from '../shared/types.ts';
+import { ALL_CATEGORIES, ALL_DIFFICULTIES, isBetaCategory } from '../shared/types.ts';
+import { DeezerTrackModal } from './DeezerTrackModal.tsx';
 import type {
   AnswerMode,
   GameHistoryRecord,
@@ -263,6 +265,7 @@ export function AdminDashboardView() {
 
   // Create / Edit modal state
   const [editorOpen, setEditorOpen] = useState(false);
+  const [deezerModalOpen, setDeezerModalOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [formState, setFormState] = useState<QuestionFormState>(() => createEmptyForm());
   const [formSaving, setFormSaving] = useState(false);
@@ -538,6 +541,30 @@ export function AdminDashboardView() {
       setFormSaving(false);
     }
   };
+
+  const handleAddDeezerAdminQuestion = useCallback(
+    async (question: Omit<QuizQuestion, 'id'>): Promise<{ ok: boolean; error?: string }> => {
+      try {
+        const res = await adminFetch('/api/admin/questions', {
+          method: 'POST',
+          body: JSON.stringify(question),
+        });
+        const data = (await res.json()) as { ok?: boolean; error?: string };
+        if (!res.ok || !data.ok) {
+          return { ok: false, error: data.error || 'Enregistrement impossible.' };
+        }
+        setActionBanner({
+          type: 'ok',
+          text: 'Extrait Deezer ajouté dans Blindtest V2 (Bêta).',
+        });
+        await Promise.all([loadQuestions(), loadOverview()]);
+        return { ok: true };
+      } catch {
+        return { ok: false, error: 'Erreur réseau lors de la sauvegarde.' };
+      }
+    },
+    [adminFetch, loadOverview, loadQuestions],
+  );
 
   const handleDeleteQuestion = async (id: string) => {
     setConfirmDeleteId(null);
@@ -1319,6 +1346,15 @@ export function AdminDashboardView() {
 
                   <button
                     type="button"
+                    onClick={() => setDeezerModalOpen(true)}
+                    className="inline-flex min-h-[42px] items-center justify-center gap-2 rounded-xl border border-sky-400/45 bg-sky-400/15 px-3.5 py-2 text-xs font-bold text-sky-200 hover:bg-sky-400/25 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <Disc3 className="h-4 w-4" />
+                    <span>Ajouter via Deezer</span>
+                  </button>
+
+                  <button
+                    type="button"
                     onClick={openCreateModal}
                     className="inline-flex min-h-[42px] items-center justify-center gap-2 rounded-xl bg-amber-400 px-4 py-2 text-sm font-bold text-slate-950 hover:bg-amber-300 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                   >
@@ -1392,7 +1428,14 @@ export function AdminDashboardView() {
                                   : 'border-white/8 bg-[#070A12]/70 text-slate-300 hover:border-white/20 hover:text-white'
                               }`}
                             >
-                              <span className="truncate">{cat}</span>
+                              <span className="flex min-w-0 items-center gap-1.5">
+                                <span className="truncate">{cat}</span>
+                                {isBetaCategory(cat) && (
+                                  <span className="shrink-0 rounded border border-sky-400/40 bg-sky-400/15 px-1 py-0.5 font-mono text-[9px] font-bold uppercase text-sky-300">
+                                    Bêta
+                                  </span>
+                                )}
+                              </span>
                               <span className="font-mono text-[11px] tabular-nums text-slate-400 shrink-0">
                                 {count}
                               </span>
@@ -1592,7 +1635,11 @@ export function AdminDashboardView() {
                                   <span aria-hidden="true" className="mx-1.5 text-slate-600">·</span>
                                   {DIFFICULTY_LABELS[q.difficulty ?? 'moyen']}
                                   <span aria-hidden="true" className="mx-1.5 text-slate-600">·</span>
-                                  {q.answerMode === 'qcm' ? 'QCM' : 'Réponse libre'}
+                                  {q.answerMode === 'qcm'
+                                    ? 'QCM'
+                                    : q.answerMode === 'order'
+                                      ? 'Classement'
+                                      : 'Réponse libre'}
                                   {q.mediaType && q.mediaType !== 'none' && (
                                     <>
                                       <span aria-hidden="true" className="mx-1.5 text-slate-600">·</span>
@@ -2359,6 +2406,12 @@ export function AdminDashboardView() {
           </motion.div>
         )}
       </AnimatePresence>
+
+      <DeezerTrackModal
+        open={deezerModalOpen}
+        onClose={() => setDeezerModalOpen(false)}
+        onAddQuestion={handleAddDeezerAdminQuestion}
+      />
     </div>
   );
 }
