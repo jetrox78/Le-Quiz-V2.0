@@ -121,7 +121,7 @@ const BOT_WRONG_FREE_ANSWERS = [
   'Trop dur !',
 ];
 
-const STREAMER_TEST_LOGINS = new Set(['jayson7851']);
+const TWITCH_SIM_ALLOWED_LOGINS = new Set(['jetrox_']);
 
 const TWITCH_SIM_VIEWERS = TEST_BOT_NAMES.map((displayName, idx) => {
   const login =
@@ -228,6 +228,7 @@ interface InternalPlayer extends PlayerInfo {
   socketId: string | null;
   isBot?: boolean;
   isTwitchViewer?: boolean;
+  pendingFreeDraft?: { questionId: string; text: string };
   disconnectTimer?: ReturnType<typeof setTimeout>;
 }
 
@@ -2221,6 +2222,7 @@ async function startServer() {
     for (const player of room.players.values()) {
       player.lastDelta = 0;
       player.lastAnswerCorrect = null;
+      player.pendingFreeDraft = undefined;
     }
 
     const activeQ = room.deck[index];
@@ -2251,6 +2253,50 @@ async function startServer() {
 
     room.phase = 'REVEAL';
     room.playedQuestionsCount = (room.playedQuestionsCount ?? 0) + 1;
+
+    const now = Date.now();
+    const totalMs = Math.max(1000, (room.questionEndsAt ?? now) - (room.questionStartedAt ?? now));
+    const remainingMs = Math.max(0, (room.questionEndsAt ?? now) - now);
+    const speedRatio = remainingMs / totalMs;
+    const autoSubmittedAt = Math.min(now, room.questionEndsAt ?? now);
+
+    if (question.answerMode === 'free') {
+      for (const player of room.players.values()) {
+        if (room.submissions.has(player.id)) continue;
+        const draft = player.pendingFreeDraft;
+        player.pendingFreeDraft = undefined;
+        if (!draft || draft.questionId !== question.id) continue;
+        const answerText = draft.text.trim().slice(0, 140);
+        if (!answerText) continue;
+
+        const isCorrect = isFreeAnswerMatch(
+          answerText,
+          question.acceptedAnswers ?? [],
+          {
+            tolerance: room.settings.freeTextTolerance,
+            ambiguousWords: getRoomAmbiguousWords(room),
+            disableTypoTolerance: question.disableTypoTolerance,
+          },
+        );
+        const pointsEarned = computeAnswerPoints(
+          isCorrect,
+          room.settings.speedBonus,
+          speedRatio,
+          question.difficulty,
+        );
+        room.submissions.set(player.id, {
+          freeText: answerText,
+          submittedAt: autoSubmittedAt,
+          isCorrect,
+          pointsEarned,
+          answerText,
+        });
+      }
+    } else {
+      for (const player of room.players.values()) {
+        player.pendingFreeDraft = undefined;
+      }
+    }
 
     const rawResults: Array<{ result: PlayerRoundResult; isVirtual: boolean }> = [];
     const optionCounts =
@@ -2672,7 +2718,7 @@ async function startServer() {
         const playerId = generateId('host');
         const channelLogin = session.user.login.toLowerCase();
         const hostDisplay = (session.user.displayName || session.user.login).slice(0, 20);
-        const isTestSim = STREAMER_TEST_LOGINS.has(channelLogin);
+        const isTestSim = false;
 
         const room: InternalRoom = {
           code,
@@ -2779,6 +2825,11 @@ async function startServer() {
       if (!room || room.mode !== 'streamer' || room.phase !== 'LOBBY') return;
       const player = room.players.get(currentPlayerId);
       if (!player?.isHost) return;
+      const channelLogin = (room.streamerChannel || '').toLowerCase();
+      const playerLogin = (player.twitchLogin || '').toLowerCase();
+      if (!TWITCH_SIM_ALLOWED_LOGINS.has(channelLogin) || !TWITCH_SIM_ALLOWED_LOGINS.has(playerLogin)) {
+        return;
+      }
 
       const next = !room.isTwitchTestSim;
       room.isTwitchTestSim = next;
@@ -3094,6 +3145,26 @@ async function startServer() {
     });
 
     socket.on(
+      'game:updateDraft',
+      ({ questionId, text }: { questionId?: string; text?: string }) => {
+        if (!currentRoomCode || !currentPlayerId) return;
+        const room = rooms.get(currentRoomCode);
+        if (!room || room.phase !== 'QUESTION') return;
+        const player = room.players.get(currentPlayerId);
+        if (!player || room.submissions.has(player.id)) return;
+        const question = room.deck[room.currentQuestionIndex];
+        if (!question || question.answerMode !== 'free' || question.id !== questionId) return;
+
+        const clean = typeof text === 'string' ? text.slice(0, 140) : '';
+        if (!clean.trim()) {
+          player.pendingFreeDraft = undefined;
+        } else {
+          player.pendingFreeDraft = { questionId: question.id, text: clean };
+        }
+      },
+    );
+
+    socket.on(
       'game:submitAnswer',
       ({ optionIndex, freeText }: { optionIndex?: number; freeText?: string }) => {
         if (!currentRoomCode || !currentPlayerId) return;
@@ -3131,6 +3202,7 @@ async function startServer() {
           return;
         }
 
+        player.pendingFreeDraft = undefined;
         const pointsEarned = computeAnswerPoints(
           isCorrect,
           room.settings.speedBonus,

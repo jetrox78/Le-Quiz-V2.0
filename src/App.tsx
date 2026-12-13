@@ -449,6 +449,10 @@ function QuizClientApp() {
     [],
   );
 
+  const handleUpdateDraft = useCallback((questionId: string, text: string) => {
+    socketRef.current?.emit('game:updateDraft', { questionId, text });
+  }, []);
+
   const handleNextQuestion = () => {
     socketRef.current?.emit('game:next');
   };
@@ -545,6 +549,9 @@ function QuizClientApp() {
               onKickPlayer={handleKickPlayer}
               onSendChat={handleSendChat}
               onToggleTwitchSim={handleToggleTwitchSim}
+              canSimulateTwitchBots={
+                twitchAuth.connected && twitchAuth.user?.login?.toLowerCase() === 'jetrox_'
+              }
               onStartGame={handleStartGame}
               startError={startError}
             />
@@ -556,6 +563,7 @@ function QuizClientApp() {
               currentPlayerId={playerId}
               isHost={isHost}
               onSubmitAnswer={handleSubmitAnswer}
+              onUpdateDraft={handleUpdateDraft}
               onNextQuestion={handleNextQuestion}
               onCloseQuestion={handleCloseQuestion}
               onSkipQuestion={handleSkipQuestion}

@@ -37,6 +37,7 @@ interface LobbyViewProps {
   onKickPlayer: (targetPlayerId: string) => void;
   onSendChat: (text: string) => void;
   onToggleTwitchSim: () => void;
+  canSimulateTwitchBots?: boolean;
   onStartGame: () => Promise<void>;
   startError: string | null;
 }
@@ -130,6 +131,7 @@ export function LobbyView({
   onKickPlayer,
   onSendChat,
   onToggleTwitchSim,
+  canSimulateTwitchBots = false,
   onStartGame,
   startError,
 }: LobbyViewProps) {
@@ -347,7 +349,9 @@ export function LobbyView({
 
                     {/* Primary Studio Actions */}
                     <div className="flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center shrink-0">
-                      {isHost && (
+                      {isHost &&
+                        canSimulateTwitchBots &&
+                        room.streamerChannel?.toLowerCase() === 'jetrox_' && (
                         <button
                           type="button"
                           onClick={onToggleTwitchSim}

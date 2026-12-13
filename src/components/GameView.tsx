@@ -11,6 +11,7 @@ interface GameViewProps {
   currentPlayerId: string;
   isHost: boolean;
   onSubmitAnswer: (payload: { optionIndex?: number; freeText?: string }) => void;
+  onUpdateDraft: (questionId: string, text: string) => void;
   onNextQuestion: () => void;
   onCloseQuestion: () => void;
   onSkipQuestion: () => void;
@@ -39,6 +40,7 @@ export function GameView({
   currentPlayerId,
   isHost,
   onSubmitAnswer,
+  onUpdateDraft,
   onNextQuestion,
   onCloseQuestion,
   onSkipQuestion,
@@ -155,6 +157,24 @@ export function GameView({
   const totalQcmVotes =
     reveal?.optionCounts?.reduce((sum, count) => sum + count, 0) ?? 0;
 
+  useEffect(() => {
+    if (
+      room.phase !== 'QUESTION' ||
+      question.answerMode !== 'free' ||
+      hasAnswered
+    ) {
+      return;
+    }
+    if (remainingMs <= 450) {
+      onUpdateDraft(question.id, freeDraft);
+      return;
+    }
+    const timer = setTimeout(() => {
+      onUpdateDraft(question.id, freeDraft);
+    }, 110);
+    return () => clearTimeout(timer);
+  }, [room.phase, question.id, question.answerMode, hasAnswered, freeDraft, remainingMs <= 450, onUpdateDraft]);
+
   const handleChooseOption = (idx: number) => {
     if (room.phase !== 'QUESTION' || hasAnswered) return;
     setSelectedOption(idx);
@@ -168,6 +188,18 @@ export function GameView({
     if (!trimmed) return;
     setSubmittedFreeText(trimmed);
     onSubmitAnswer({ freeText: trimmed });
+  };
+
+  const handleCloseRound = () => {
+    if (!isHost || room.phase !== 'QUESTION') return;
+    if (question.answerMode === 'free' && !hasAnswered) {
+      const trimmed = freeDraft.trim();
+      if (trimmed) {
+        setSubmittedFreeText(trimmed);
+        onSubmitAnswer({ freeText: trimmed });
+      }
+    }
+    onCloseQuestion();
   };
 
   const handleSkip = () => {
@@ -271,7 +303,7 @@ export function GameView({
             {isHost && room.phase === 'QUESTION' && (
               <button
                 type="button"
-                onClick={onCloseQuestion}
+                onClick={handleCloseRound}
                 className="streamer-btn-secondary inline-flex min-h-[38px] items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <Lock className="h-3.5 w-3.5 text-[#C49BFF]" />
@@ -576,31 +608,43 @@ export function GameView({
             {question.answerMode === 'free' && (
               <div className="mt-4 sm:mt-6">
                 {room.phase === 'QUESTION' && !hasAnswered && (
-                  <form onSubmit={handleSubmitFree} className="flex flex-col gap-2.5 sm:flex-row sm:gap-3">
-                    <input
-                      type="text"
-                      autoFocus
-                      maxLength={140}
-                      value={freeDraft}
-                      onChange={(e) => setFreeDraft(e.target.value)}
-                      placeholder="Tapez votre réponse ici..."
-                      className={`min-h-[48px] min-w-0 flex-1 rounded-xl border px-4 py-3 text-base text-white placeholder:text-slate-500 focus:outline-none ${
-                        isStreamerMode
-                          ? 'border-[#9146FF]/30 bg-[#0D0B16] focus:border-[#A970FF]'
-                          : 'border-white/15 bg-[#070A10]/85 focus:border-amber-400'
-                      }`}
-                    />
-                    <button
-                      type="submit"
-                      disabled={!freeDraft.trim()}
-                      className={`${
-                        isStreamerMode ? 'arcade-btn-twitch' : 'arcade-btn-amber'
-                      } inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl px-6 py-3 text-sm font-extrabold disabled:cursor-not-allowed disabled:opacity-45 whitespace-nowrap shrink-0 cursor-pointer sm:w-auto`}
-                    >
-                      <Send className="h-4 w-4" />
-                      <span>Valider</span>
-                    </button>
-                  </form>
+                  <div>
+                    <form onSubmit={handleSubmitFree} className="flex flex-col gap-2.5 sm:flex-row sm:gap-3">
+                      <input
+                        type="text"
+                        autoFocus
+                        maxLength={140}
+                        value={freeDraft}
+                        onChange={(e) => setFreeDraft(e.target.value)}
+                        onBlur={() => {
+                          if (room.phase === 'QUESTION' && !hasAnswered) {
+                            onUpdateDraft(question.id, freeDraft);
+                          }
+                        }}
+                        placeholder="Tapez votre réponse ici..."
+                        className={`min-h-[48px] min-w-0 flex-1 rounded-xl border px-4 py-3 text-base text-white placeholder:text-slate-500 focus:outline-none ${
+                          isStreamerMode
+                            ? 'border-[#9146FF]/30 bg-[#0D0B16] focus:border-[#A970FF]'
+                            : 'border-white/15 bg-[#070A10]/85 focus:border-amber-400'
+                        }`}
+                      />
+                      <button
+                        type="submit"
+                        disabled={!freeDraft.trim()}
+                        className={`${
+                          isStreamerMode ? 'arcade-btn-twitch' : 'arcade-btn-amber'
+                        } inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl px-6 py-3 text-sm font-extrabold disabled:cursor-not-allowed disabled:opacity-45 whitespace-nowrap shrink-0 cursor-pointer sm:w-auto`}
+                      >
+                        <Send className="h-4 w-4" />
+                        <span>Valider</span>
+                      </button>
+                    </form>
+                    {freeDraft.trim() && (
+                      <p className="mt-2 text-[11px] text-slate-400">
+                        Votre saisie sera automatiquement validée à la fin du chrono si vous n’appuyez pas sur Valider.
+                      </p>
+                    )}
+                  </div>
                 )}
 
                 {room.phase === 'QUESTION' && hasAnswered && (

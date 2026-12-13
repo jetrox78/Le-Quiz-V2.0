@@ -6,7 +6,7 @@ export interface BackdropFlash {
   key: string;
 }
 
-type ShapeKind = 'circle' | 'triangle' | 'square' | 'diamond' | 'question';
+type ShapeKind = 'circle' | 'triangle' | 'square' | 'diamond' | 'question' | 'chatBubble';
 
 interface FloatingGlyph {
   x: number;
@@ -46,10 +46,14 @@ export function ArcadeBackdrop({
     resize();
     window.addEventListener('resize', resize);
 
-    const kinds: ShapeKind[] = ['circle', 'triangle', 'square', 'diamond', 'question'];
-    const colors = ['#FBBF24', '#38BDF8', '#34D399', '#FB7185'];
+    const kinds: ShapeKind[] = streamerMode
+      ? ['chatBubble', 'diamond', 'circle', 'triangle', 'question']
+      : ['circle', 'triangle', 'square', 'diamond', 'question'];
+    const colors = streamerMode
+      ? ['#9146FF', '#C49BFF', '#A970FF', '#FBBF24', '#818CF8']
+      : ['#FBBF24', '#38BDF8', '#34D399', '#FB7185'];
 
-    const glyphs: FloatingGlyph[] = Array.from({ length: 22 }, (_, i) => ({
+    const glyphs: FloatingGlyph[] = Array.from({ length: 24 }, (_, i) => ({
       x: Math.random() * canvas.width,
       y: Math.random() * canvas.height,
       vx: (Math.random() - 0.5) * 0.28,
@@ -59,7 +63,7 @@ export function ArcadeBackdrop({
       vrot: (Math.random() - 0.5) * 0.006,
       kind: kinds[i % kinds.length],
       color: colors[i % colors.length],
-      alpha: 0.055 + (i % 3) * 0.025,
+      alpha: streamerMode ? 0.075 + (i % 3) * 0.03 : 0.055 + (i % 3) * 0.025,
     }));
 
     const drawGlyph = (g: FloatingGlyph) => {
@@ -78,6 +82,19 @@ export function ArcadeBackdrop({
         ctx.stroke();
       } else if (g.kind === 'square') {
         ctx.strokeRect(-s, -s, g.size, g.size);
+      } else if (g.kind === 'chatBubble') {
+        const w = g.size * 1.1;
+        const h = g.size * 0.85;
+        ctx.beginPath();
+        ctx.moveTo(-w * 0.5, -h * 0.5);
+        ctx.lineTo(w * 0.5, -h * 0.5);
+        ctx.lineTo(w * 0.5, h * 0.35);
+        ctx.lineTo(w * 0.1, h * 0.35);
+        ctx.lineTo(-w * 0.2, h * 0.65);
+        ctx.lineTo(-w * 0.2, h * 0.35);
+        ctx.lineTo(-w * 0.5, h * 0.35);
+        ctx.closePath();
+        ctx.stroke();
       } else if (g.kind === 'diamond') {
         ctx.beginPath();
         ctx.moveTo(0, -s * 1.15);
@@ -128,30 +145,44 @@ export function ArcadeBackdrop({
       cancelAnimationFrame(animId);
       window.removeEventListener('resize', resize);
     };
-  }, []);
+  }, [streamerMode]);
 
   return (
     <div
       className={`pointer-events-none fixed inset-0 z-0 overflow-hidden transition-colors duration-300 ${
-        streamerMode ? 'bg-[#0B0A12]' : 'bg-[#090C15]'
+        streamerMode ? 'bg-[#0B0914]' : 'bg-[#090C15]'
       }`}
       aria-hidden="true"
     >
       {streamerMode ? (
         <>
-          {/* Restrained Twitch Studio ambient top light (no neon blobs) */}
+          {/* Layered Twitch ambient mesh glows */}
           <div
-            className="absolute inset-x-0 top-0 h-[460px]"
+            className="absolute -top-40 left-1/2 h-[540px] w-[820px] -translate-x-1/2 rounded-full opacity-55 blur-[120px] transition-all duration-500"
             style={{
               background:
-                'radial-gradient(ellipse 85% 58% at 50% -14%, rgba(145, 70, 255, 0.16) 0%, rgba(119, 44, 232, 0.05) 55%, transparent 100%)',
+                'radial-gradient(circle, rgba(145, 70, 255, 0.30) 0%, rgba(169, 112, 255, 0.14) 55%, transparent 80%)',
             }}
           />
           <div
-            className="absolute inset-0 opacity-45"
+            className="absolute -bottom-44 -right-28 h-[480px] w-[600px] rounded-full opacity-45 blur-[120px] transition-all duration-500"
             style={{
-              backgroundImage: 'radial-gradient(rgba(169, 112, 255, 0.13) 1px, transparent 1px)',
-              backgroundSize: '30px 30px',
+              background:
+                'radial-gradient(circle, rgba(119, 44, 232, 0.30) 0%, rgba(196, 155, 255, 0.08) 55%, transparent 75%)',
+            }}
+          />
+          <div
+            className="absolute -bottom-36 -left-28 h-[420px] w-[520px] rounded-full opacity-35 blur-[120px] transition-all duration-500"
+            style={{
+              background:
+                'radial-gradient(circle, rgba(99, 102, 241, 0.24) 0%, transparent 72%)',
+            }}
+          />
+          <div
+            className="absolute inset-0 opacity-60"
+            style={{
+              backgroundImage: 'radial-gradient(rgba(196, 181, 253, 0.15) 1px, transparent 1px)',
+              backgroundSize: '28px 28px',
             }}
           />
         </>
@@ -189,15 +220,15 @@ export function ArcadeBackdrop({
         </>
       )}
 
-      {/* Subtle animated geometric quiz symbols in arcade mode; kept ultra-quiet in studio mode */}
+      {/* Animated geometric quiz symbols */}
       <canvas
         ref={canvasRef}
         className={`absolute inset-0 h-full w-full transition-opacity duration-300 ${
-          streamerMode ? 'opacity-20' : 'opacity-100'
+          streamerMode ? 'opacity-90' : 'opacity-100'
         }`}
       />
 
-      {/* Dynamic Outcome Flash Overlay (restrained in streamer mode) */}
+      {/* Dynamic Outcome Flash Overlay */}
       <AnimatePresence>
         {flash && (
           <motion.div
@@ -221,10 +252,10 @@ export function ArcadeBackdrop({
                 background:
                   flash.type === 'correct'
                     ? streamerMode
-                      ? 'radial-gradient(circle at 50% 40%, rgba(16, 185, 129, 0.18) 0%, transparent 70%)'
+                      ? 'radial-gradient(circle at 50% 40%, rgba(16, 185, 129, 0.28) 0%, transparent 72%)'
                       : 'radial-gradient(circle at 50% 42%, rgba(16, 185, 129, 0.42) 0%, rgba(52, 211, 153, 0.18) 42%, rgba(6, 78, 59, 0) 78%)'
                     : streamerMode
-                      ? 'radial-gradient(circle at 50% 40%, rgba(244, 63, 94, 0.18) 0%, transparent 70%)'
+                      ? 'radial-gradient(circle at 50% 40%, rgba(244, 63, 94, 0.28) 0%, transparent 72%)'
                       : 'radial-gradient(circle at 50% 42%, rgba(244, 63, 94, 0.44) 0%, rgba(225, 29, 72, 0.2) 42%, rgba(76, 5, 25, 0) 78%)',
               }}
             />
