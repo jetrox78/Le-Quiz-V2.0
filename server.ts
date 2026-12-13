@@ -403,6 +403,7 @@ function sanitizeQuestion(q: QuizQuestion): SanitizedQuestion {
     mediaType: q.mediaType ?? 'none',
     mediaUrl: q.mediaUrl,
     options: q.answerMode === 'qcm' ? q.options : undefined,
+    author: q.author,
   };
 }
 
@@ -1014,6 +1015,23 @@ async function startServer() {
       if (q.isRavus) ravusCount += 1;
     }
 
+    const activeRooms = Array.from(rooms.values())
+      .map((room) => {
+        const hostPlayer = Array.from(room.players.values()).find((p) => p.isHost);
+        return {
+          code: room.code,
+          mode: room.mode,
+          streamerChannel: room.streamerChannel,
+          phase: room.phase,
+          playerCount: room.players.size,
+          hostName: hostPlayer?.nickname ?? (room.streamerChannel ? `#${room.streamerChannel}` : 'Hôte'),
+          currentQuestion: room.currentQuestionIndex >= 0 ? room.currentQuestionIndex + 1 : 0,
+          totalQuestions: room.deck.length || room.settings.questionCount,
+          createdAt: room.createdAt,
+        };
+      })
+      .sort((a, b) => b.createdAt - a.createdAt);
+
     const history = await listGameHistoryRecords(200);
     res.json({
       totalQuestions: bank.length,
@@ -1023,8 +1041,10 @@ async function startServer() {
       byCategory,
       byDifficulty,
       activeRoomsCount: rooms.size,
+      activeRooms,
       historyCount: history.length,
       latestGame: history[0] ?? null,
+      recentGames: history.slice(0, 5),
       postgres: {
         configured: postgresStatus.configured,
         connected: postgresStatus.connected,
@@ -1059,6 +1079,7 @@ async function startServer() {
           q.id,
           q.prompt,
           q.category,
+          q.author ?? '',
           q.correctAnswerDisplay ?? '',
           ...(q.options ?? []),
           ...(q.acceptedAnswers ?? []),

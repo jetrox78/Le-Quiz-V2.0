@@ -323,6 +323,7 @@ export interface AdminQuestionInput {
   explanation?: string;
   explanationMediaType?: MediaType;
   explanationMediaUrl?: string;
+  author?: string;
   isRavus?: boolean;
 }
 
@@ -401,6 +402,11 @@ export function validateAdminQuestionInput(
     return { ok: false, error: 'Veuillez renseigner une URL pour le média explicatif.' };
   }
 
+  const author =
+    typeof obj['author'] === 'string' && obj['author'].trim()
+      ? obj['author'].trim().slice(0, 60)
+      : undefined;
+
   const isRavus = obj['isRavus'] === true;
 
   if (answerMode === 'qcm') {
@@ -430,6 +436,7 @@ export function validateAdminQuestionInput(
         explanation,
         explanationMediaType,
         explanationMediaUrl: explanationMediaType === 'none' ? undefined : explMediaCheck.value,
+        author,
         isRavus,
       },
     };
@@ -468,6 +475,7 @@ export function validateAdminQuestionInput(
       explanation,
       explanationMediaType,
       explanationMediaUrl: explanationMediaType === 'none' ? undefined : explMediaCheck.value,
+      author,
       isRavus,
     },
   };
@@ -504,6 +512,20 @@ function buildRawQuizContentItem(
     category: storedCategory,
     difficulty: data.difficulty,
   };
+
+  if (data.author) {
+    next['author'] = data.author;
+  } else {
+    delete next['author'];
+    delete next['auteur'];
+    delete next['submittedBy'];
+    delete next['submitted_by'];
+    delete next['createdBy'];
+    delete next['created_by'];
+    delete next['creator'];
+    delete next['authorName'];
+    delete next['author_name'];
+  }
 
   if (data.isRavus) {
     next['isRavus'] = true;
@@ -588,6 +610,7 @@ export function buildQuizQuestionFromInput(id: string, data: AdminQuestionInput)
     explanation: data.explanation,
     explanationMediaType: data.explanationMediaType ?? 'none',
     explanationMediaUrl: data.explanationMediaUrl,
+    author: data.author,
     isRavus: data.isRavus || undefined,
   };
 }

@@ -100,6 +100,7 @@ export interface QuizQuestion {
   explanation?: string;
   explanationMediaType?: MediaType;
   explanationMediaUrl?: string;
+  author?: string;
   isRavus?: boolean;
 }
 
@@ -154,6 +155,7 @@ export interface SanitizedQuestion {
   mediaType: MediaType;
   mediaUrl?: string;
   options?: string[];
+  author?: string;
 }
 
 export interface PlayerRoundResult {

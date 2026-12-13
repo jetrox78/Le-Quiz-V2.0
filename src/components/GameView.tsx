@@ -570,6 +570,22 @@ export function GameView({
             <h1 className="font-display text-lg font-bold leading-snug text-white break-words sm:text-2xl [text-wrap:balance]">
               {question.prompt}
             </h1>
+            {question.author && (
+              <p
+                className={`mt-1.5 text-xs ${
+                  isStreamerMode ? 'text-[#ADADB8]' : 'text-slate-400'
+                }`}
+              >
+                Question proposée par{' '}
+                <span
+                  className={`font-semibold ${
+                    isStreamerMode ? 'text-[#D4B8FF]' : 'text-slate-200'
+                  }`}
+                >
+                  {question.author}
+                </span>
+              </p>
+            )}
 
             {question.mediaType !== 'none' && question.mediaUrl && (
               <div className="mt-4 sm:mt-5">

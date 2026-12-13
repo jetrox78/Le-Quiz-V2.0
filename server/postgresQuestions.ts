@@ -248,6 +248,35 @@ function mapQuizContentItem(
     raw['ravusMode'] === true ||
     raw['ravus'] === true;
 
+  const extractAuthorStr = (val: unknown): string | undefined => {
+    if (typeof val === 'string') {
+      const t = val.trim();
+      return t ? t.slice(0, 60) : undefined;
+    }
+    if (val && typeof val === 'object' && !Array.isArray(val)) {
+      const obj = val as Record<string, unknown>;
+      const nested =
+        obj['name'] ?? obj['pseudo'] ?? obj['displayName'] ?? obj['username'] ?? obj['login'];
+      if (typeof nested === 'string' && nested.trim()) {
+        return nested.trim().slice(0, 60);
+      }
+    }
+    return undefined;
+  };
+
+  const author =
+    extractAuthorStr(raw['author']) ??
+    extractAuthorStr(raw['auteur']) ??
+    extractAuthorStr(raw['submittedBy']) ??
+    extractAuthorStr(raw['submitted_by']) ??
+    extractAuthorStr(raw['createdBy']) ??
+    extractAuthorStr(raw['created_by']) ??
+    extractAuthorStr(raw['creator']) ??
+    extractAuthorStr(raw['authorName']) ??
+    extractAuthorStr(raw['author_name']) ??
+    extractAuthorStr(raw['pseudo']) ??
+    extractAuthorStr(raw['username']);
+
   if (answerMode === 'qcm') {
     const rawIdx = typeof raw['correctIndex'] === 'number' ? raw['correctIndex'] : 0;
     const correctIndex = Math.max(0, Math.min(rawChoices.length - 1, Math.trunc(rawIdx)));
@@ -266,6 +295,7 @@ function mapQuizContentItem(
       explanation,
       explanationMediaType,
       explanationMediaUrl,
+      author,
       isRavus: isRavus || undefined,
     };
   }
@@ -313,6 +343,7 @@ function mapQuizContentItem(
     explanation,
     explanationMediaType,
     explanationMediaUrl,
+    author,
     isRavus: isRavus || undefined,
   };
 }
@@ -387,25 +418,47 @@ export async function loadQuestionsFromPostgres(): Promise<{
 
     // 2. Also include any approved community submissions not already present in quiz_content
     try {
-      const subRes = await pool.query<{
-        id: number;
-        payload: Record<string, unknown>;
-        category_label: string | null;
-      }>(
-        `SELECT id, payload, category_label
+      const subRes = await pool.query<Record<string, unknown>>(
+        `SELECT *
          FROM public.question_submissions
          WHERE status = 'approved'
          ORDER BY id ASC`,
       );
       for (const row of subRes.rows) {
-        if (!row.payload || typeof row.payload !== 'object') continue;
+        const rawPayload = row['payload'];
+        if (!rawPayload || typeof rawPayload !== 'object' || Array.isArray(rawPayload)) continue;
+        const payloadRecord = rawPayload as Record<string, unknown>;
+        const rowCategory =
+          typeof row['category_label'] === 'string' ? row['category_label'] : undefined;
+        const rowAuthor =
+          row['author'] ??
+          row['auteur'] ??
+          row['submitted_by'] ??
+          row['submittedBy'] ??
+          row['created_by'] ??
+          row['createdBy'] ??
+          row['creator'] ??
+          row['author_name'] ??
+          row['authorName'] ??
+          row['pseudo'] ??
+          row['username'];
         const payloadObj: Record<string, unknown> = {
-          ...row.payload,
-          category: row.payload['category'] ?? row.category_label ?? 'general',
+          ...payloadRecord,
+          category: payloadRecord['category'] ?? rowCategory ?? 'general',
+          author:
+            payloadRecord['author'] ??
+            payloadRecord['auteur'] ??
+            payloadRecord['submittedBy'] ??
+            payloadRecord['submitted_by'] ??
+            payloadRecord['createdBy'] ??
+            payloadRecord['created_by'] ??
+            payloadRecord['pseudo'] ??
+            rowAuthor,
         };
+        const rowId = typeof row['id'] === 'number' || typeof row['id'] === 'string' ? row['id'] : 'x';
         const mapped = mapQuizContentItem(
           payloadObj,
-          `pg-sub-${row.id}`,
+          `pg-sub-${rowId}`,
           categoryLabelsById,
         );
         if (!mapped) continue;
