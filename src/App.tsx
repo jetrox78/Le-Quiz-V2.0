@@ -580,8 +580,52 @@ function QuizClientApp() {
         </motion.div>
       </AnimatePresence>
 
-      <footer className="relative z-10 mx-auto w-full max-w-6xl px-3.5 pb-4 pt-2 sm:px-6 sm:pb-5">
-        <div className="mx-auto flex w-fit flex-wrap items-center justify-center gap-x-2 gap-y-1 rounded-full border border-white/10 bg-[#070A10]/45 px-3.5 py-1.5 text-[11px] text-slate-400 backdrop-blur-md sm:gap-x-2.5 sm:px-4 sm:text-xs">
+      <footer className="relative z-10 mx-auto w-full max-w-6xl px-3.5 pb-4 pt-2.5 sm:px-6 sm:pb-5 sm:pt-3">
+        <div className="relative mx-auto flex w-fit flex-wrap items-center justify-center gap-x-2 gap-y-1 rounded-full border border-white/10 bg-[#070A10]/45 px-3.5 py-1.5 text-[11px] text-slate-400 backdrop-blur-md sm:gap-x-2.5 sm:px-4 sm:text-xs">
+          {/* Fine guirlande discrète le long du bord supérieur du badge copyright */}
+          <svg
+            viewBox="0 0 260 12"
+            fill="none"
+            preserveAspectRatio="none"
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-x-4 -top-[4px] h-[9px] w-[calc(100%-2rem)] overflow-visible"
+          >
+            <path
+              d="M2 3 Q 44 8, 86 3 T 172 3 T 258 3"
+              stroke="#059669"
+              strokeOpacity="0.45"
+              strokeWidth="1.15"
+              strokeLinecap="round"
+            />
+            {[
+              { cx: 26, cy: 5.5, fill: '#FB7185', delay: '0s' },
+              { cx: 66, cy: 5, fill: '#FBBF24', delay: '0.6s' },
+              { cx: 112, cy: 5.5, fill: '#34D399', delay: '1.2s' },
+              { cx: 152, cy: 5, fill: '#38BDF8', delay: '0.3s' },
+              { cx: 196, cy: 5.5, fill: '#FBBF24', delay: '0.9s' },
+              { cx: 236, cy: 5, fill: '#FB7185', delay: '1.5s' },
+            ].map((bulb, idx) => (
+              <g key={idx}>
+                <circle
+                  cx={bulb.cx}
+                  cy={bulb.cy}
+                  r="2.6"
+                  fill={bulb.fill}
+                  fillOpacity="0.16"
+                  className="animate-pulse"
+                  style={{ animationDelay: bulb.delay, animationDuration: '3.6s' }}
+                />
+                <circle
+                  cx={bulb.cx}
+                  cy={bulb.cy}
+                  r="1.3"
+                  fill={bulb.fill}
+                  fillOpacity="0.72"
+                />
+              </g>
+            ))}
+          </svg>
+
           <span className="font-display font-bold text-white">Le Quiz</span>
           <span aria-hidden="true" className="text-slate-600">·</span>
           <span>Créé par</span>

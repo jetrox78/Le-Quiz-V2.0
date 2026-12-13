@@ -6,7 +6,15 @@ export interface BackdropFlash {
   key: string;
 }
 
-type ShapeKind = 'circle' | 'triangle' | 'square' | 'diamond' | 'question' | 'chatBubble';
+type ShapeKind =
+  | 'circle'
+  | 'triangle'
+  | 'square'
+  | 'diamond'
+  | 'question'
+  | 'chatBubble'
+  | 'snowflake'
+  | 'candyCane';
 
 interface FloatingGlyph {
   x: number;
@@ -19,6 +27,7 @@ interface FloatingGlyph {
   kind: ShapeKind;
   color: string;
   alpha: number;
+  swayPhase: number;
 }
 
 export function ArcadeBackdrop({
@@ -47,24 +56,89 @@ export function ArcadeBackdrop({
     window.addEventListener('resize', resize);
 
     const kinds: ShapeKind[] = streamerMode
-      ? ['chatBubble', 'diamond', 'circle', 'triangle', 'question']
-      : ['circle', 'triangle', 'square', 'diamond', 'question'];
+      ? [
+          'chatBubble',
+          'snowflake',
+          'diamond',
+          'candyCane',
+          'circle',
+          'snowflake',
+          'triangle',
+          'question',
+          'snowflake',
+          'candyCane',
+        ]
+      : [
+          'circle',
+          'snowflake',
+          'triangle',
+          'candyCane',
+          'square',
+          'snowflake',
+          'diamond',
+          'question',
+          'snowflake',
+          'candyCane',
+        ];
     const colors = streamerMode
       ? ['#9146FF', '#C49BFF', '#A970FF', '#FBBF24', '#818CF8']
       : ['#FBBF24', '#38BDF8', '#34D399', '#FB7185'];
 
-    const glyphs: FloatingGlyph[] = Array.from({ length: 24 }, (_, i) => ({
-      x: Math.random() * canvas.width,
-      y: Math.random() * canvas.height,
-      vx: (Math.random() - 0.5) * 0.28,
-      vy: -0.18 - Math.random() * 0.25,
-      size: 16 + (i % 4) * 7,
-      rot: Math.random() * Math.PI * 2,
-      vrot: (Math.random() - 0.5) * 0.006,
-      kind: kinds[i % kinds.length],
-      color: colors[i % colors.length],
-      alpha: streamerMode ? 0.075 + (i % 3) * 0.03 : 0.055 + (i % 3) * 0.025,
-    }));
+    const glyphs: FloatingGlyph[] = Array.from({ length: 30 }, (_, i) => {
+      const kind = kinds[i % kinds.length];
+      const isSnowflake = kind === 'snowflake';
+      const isCandyCane = kind === 'candyCane';
+      return {
+        x: Math.random() * canvas.width,
+        y: Math.random() * canvas.height,
+        vx: isSnowflake ? (Math.random() - 0.5) * 0.14 : (Math.random() - 0.5) * 0.17,
+        vy: isSnowflake
+          ? 0.14 + Math.random() * 0.16
+          : -0.10 - Math.random() * 0.14,
+        size: isSnowflake
+          ? 13 + (i % 4) * 3.5
+          : isCandyCane
+            ? 18 + (i % 3) * 4
+            : 16 + (i % 4) * 7,
+        rot: Math.random() * Math.PI * 2,
+        vrot: isSnowflake
+          ? (Math.random() - 0.5) * 0.003
+          : (Math.random() - 0.5) * 0.0035,
+        kind,
+        color: isSnowflake
+          ? streamerMode
+            ? '#DDD6FE'
+            : '#BAE6FD'
+          : isCandyCane
+            ? streamerMode
+              ? '#F472B6'
+              : '#FB7185'
+            : colors[i % colors.length],
+        alpha: isSnowflake
+          ? streamerMode
+            ? 0.1 + (i % 3) * 0.03
+            : 0.09 + (i % 3) * 0.03
+          : isCandyCane
+            ? streamerMode
+              ? 0.095 + (i % 2) * 0.025
+              : 0.085 + (i % 2) * 0.025
+            : streamerMode
+              ? 0.075 + (i % 3) * 0.03
+              : 0.055 + (i % 3) * 0.025,
+        swayPhase: Math.random() * Math.PI * 2,
+      };
+    });
+
+    const drawCandyCanePath = (size: number) => {
+      const h = size * 0.48;
+      const hookR = size * 0.18;
+      const stemX = size * 0.12;
+      ctx.beginPath();
+      ctx.moveTo(stemX, h);
+      ctx.lineTo(stemX, -h * 0.35);
+      ctx.arc(stemX - hookR, -h * 0.35, hookR, 0, Math.PI, true);
+      ctx.lineTo(stemX - hookR * 2, -h * 0.12);
+    };
 
     const drawGlyph = (g: FloatingGlyph) => {
       ctx.save();
@@ -76,7 +150,40 @@ export function ArcadeBackdrop({
       ctx.lineWidth = 2;
 
       const s = g.size * 0.5;
-      if (g.kind === 'circle') {
+      if (g.kind === 'snowflake') {
+        ctx.lineWidth = 1.5;
+        ctx.lineCap = 'round';
+        for (let arm = 0; arm < 6; arm++) {
+          ctx.save();
+          ctx.rotate((arm * Math.PI) / 3);
+          ctx.beginPath();
+          ctx.moveTo(0, 0);
+          ctx.lineTo(0, -s);
+          // Delicate side branches near the tip
+          ctx.moveTo(0, -s * 0.55);
+          ctx.lineTo(-s * 0.24, -s * 0.77);
+          ctx.moveTo(0, -s * 0.55);
+          ctx.lineTo(s * 0.24, -s * 0.77);
+          ctx.stroke();
+          ctx.restore();
+        }
+      } else if (g.kind === 'candyCane') {
+        const thickness = Math.max(3, g.size * 0.18);
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        // Soft white base cane
+        ctx.strokeStyle = '#F8FAFC';
+        ctx.lineWidth = thickness;
+        drawCandyCanePath(g.size);
+        ctx.stroke();
+        // Peppermint stripes along the same cane path
+        ctx.strokeStyle = g.color;
+        ctx.lineWidth = thickness;
+        ctx.setLineDash([thickness * 1.15, thickness * 1.15]);
+        drawCandyCanePath(g.size);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      } else if (g.kind === 'circle') {
         ctx.beginPath();
         ctx.arc(0, 0, s, 0, Math.PI * 2);
         ctx.stroke();
@@ -123,11 +230,19 @@ export function ArcadeBackdrop({
       ctx.clearRect(0, 0, canvas.width, canvas.height);
       for (const g of glyphs) {
         if (!prefersReduced) {
-          g.x += g.vx;
+          if (g.kind === 'snowflake') {
+            g.swayPhase += 0.009;
+            g.x += g.vx + Math.sin(g.swayPhase) * 0.11;
+          } else {
+            g.x += g.vx;
+          }
           g.y += g.vy;
           g.rot += g.vrot;
-          if (g.y < -40) {
+          if (g.vy < 0 && g.y < -40) {
             g.y = canvas.height + 40;
+            g.x = Math.random() * canvas.width;
+          } else if (g.vy > 0 && g.y > canvas.height + 40) {
+            g.y = -40;
             g.x = Math.random() * canvas.width;
           }
           if (g.x < -40) g.x = canvas.width + 40;

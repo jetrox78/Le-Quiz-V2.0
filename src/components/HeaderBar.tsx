@@ -39,9 +39,27 @@ export function HeaderBar({
                 onLeaveRoom();
               }
             }}
-            className="font-display text-lg font-extrabold tracking-tight text-white whitespace-nowrap shrink-0 hover:text-amber-400 transition-colors sm:text-xl"
+            className="relative inline-flex items-center font-display text-lg font-extrabold tracking-tight text-white whitespace-nowrap shrink-0 hover:text-amber-400 transition-colors sm:text-xl"
           >
-            Le Quiz
+            <svg
+              viewBox="0 0 36 28"
+              fill="none"
+              xmlns="http://www.w3.org/2000/svg"
+              aria-hidden="true"
+              className="pointer-events-none absolute -left-2 -top-2 h-[18px] w-[22px] -rotate-12 drop-shadow-[0_2px_4px_rgba(0,0,0,0.45)] sm:-left-2.5 sm:-top-2.5 sm:h-5 sm:w-6"
+            >
+              <path
+                d="M6 21C7 10.5 13 4 21 5C25.8 5.6 29 9.5 30.5 14C27 13.1 24 14.6 22 18.5L6 21Z"
+                fill="#EF4444"
+              />
+              <path
+                d="M21 5C24.5 5.6 27.6 8.3 29.5 12.2C26.5 12.2 24.4 13.7 22.8 16.5L19.5 18.2C20.8 13.2 21 8.8 21 5Z"
+                fill="#DC2626"
+              />
+              <rect x="3.5" y="17.2" width="20" height="6.2" rx="3.1" fill="#F8FAFC" />
+              <circle cx="30.6" cy="14.2" r="3.6" fill="#FFFFFF" />
+            </svg>
+            <span>Le Quiz</span>
           </a>
           {roomCode && streamerMode ? (
             <span className="inline-flex items-center gap-1.5 font-mono text-[11px] font-bold tracking-wide text-[#ADADB8] md:hidden">

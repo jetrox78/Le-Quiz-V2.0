@@ -293,25 +293,64 @@ export function LandingView({
 
   return (
     <main className="relative z-10 mx-auto flex w-full min-w-0 max-w-2xl flex-1 flex-col items-center justify-center px-3.5 py-6 sm:px-6 sm:py-12">
-      {/* Compact Brand & Graphic Quiz Emblem */}
+      {/* Compact Brand & Festive Christmas Quiz Emblem */}
       <motion.div
         initial={{ opacity: 0, y: -10 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.28, ease: [0.16, 1, 0.3, 1] }}
         className="mb-6 text-center sm:mb-8"
       >
-        {/* 4-color arcade quiz geometric mark */}
-        <div className="mx-auto mb-4 flex items-center justify-center gap-2 sm:mb-5" aria-hidden="true">
-          <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-amber-400 font-display text-base font-extrabold text-slate-950 shadow-[0_3px_0_#B45309] sm:h-9 sm:w-9 sm:text-lg">
+        {/* 4-color arcade quiz geometric mark in Christmas mode */}
+        <div className="relative mx-auto mb-4 flex w-fit items-center justify-center gap-2 pt-5 sm:mb-5 sm:pt-6" aria-hidden="true">
+          <span className="relative flex h-8 w-8 items-center justify-center rounded-xl bg-amber-400 font-display text-base font-extrabold text-slate-950 shadow-[0_3px_0_#B45309] sm:h-9 sm:w-9 sm:text-lg">
+            <svg
+              viewBox="0 0 38 30"
+              fill="none"
+              xmlns="http://www.w3.org/2000/svg"
+              className="pointer-events-none absolute -left-[9px] -top-[21px] h-[28px] w-[36px] drop-shadow-[0_3px_5px_rgba(0,0,0,0.45)] sm:-left-[9px] sm:-top-[22px] sm:h-[30px] sm:w-[38px]"
+            >
+              {/* Red hat cone curving up and slightly left so the pompom hangs off the top-left corner */}
+              <path
+                d="M11 22C11.5 11.5 16.5 4.2 22.5 5C27.5 5.6 31 11 32 21.5L11 22Z"
+                fill="#EF4444"
+              />
+              <path
+                d="M22.5 5C26.5 5.8 30 10.8 31.4 20.8L25.5 21.2C25.2 14.5 24.4 9.2 22.5 5Z"
+                fill="#DC2626"
+              />
+              {/* Draped tail to top-left pompom */}
+              <path
+                d="M20.5 5.2C14 5.5 9.5 8.5 7 13.5C10.5 12.2 13.5 13.2 15 16.2L20.5 5.2Z"
+                fill="#EF4444"
+              />
+              {/* White fluffy brim hugging the top of the ? tile */}
+              <rect x="9.5" y="19.5" width="24" height="6.8" rx="3.4" fill="#F8FAFC" />
+              {/* Pompom */}
+              <circle cx="6.5" cy="13.8" r="3.8" fill="#FFFFFF" />
+            </svg>
             ?
           </span>
-          <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-sky-400 font-mono text-xs font-extrabold text-slate-950 shadow-[0_3px_0_#0369A1] sm:h-9 sm:w-9 sm:text-sm">
+          <span className="relative flex h-8 w-8 items-center justify-center rounded-xl bg-sky-400 font-mono text-xs font-extrabold text-slate-950 shadow-[0_3px_0_#0369A1] sm:h-9 sm:w-9 sm:text-sm">
+            <span className="pointer-events-none absolute inset-x-1 -top-0.5 h-1.5 rounded-full bg-white/90" />
             A
           </span>
-          <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-emerald-400 font-mono text-xs font-extrabold text-slate-950 shadow-[0_3px_0_#047857] sm:h-9 sm:w-9 sm:text-sm">
+          <span className="relative flex h-8 w-8 items-center justify-center rounded-xl bg-emerald-400 font-mono text-xs font-extrabold text-slate-950 shadow-[0_3px_0_#047857] sm:h-9 sm:w-9 sm:text-sm">
+            <span className="pointer-events-none absolute inset-x-1.5 -top-0.5 h-1 rounded-full bg-white/85" />
             B
           </span>
-          <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-rose-400 font-mono text-xs font-extrabold text-slate-950 shadow-[0_3px_0_#BE123C] sm:h-9 sm:w-9 sm:text-sm">
+          <span className="relative flex h-8 w-8 items-center justify-center rounded-xl bg-rose-400 font-mono text-xs font-extrabold text-slate-950 shadow-[0_3px_0_#BE123C] sm:h-9 sm:w-9 sm:text-sm">
+            {/* Small festive holly berry accent on top-right corner */}
+            <svg
+              viewBox="0 0 20 20"
+              fill="none"
+              xmlns="http://www.w3.org/2000/svg"
+              className="pointer-events-none absolute -right-2 -top-2 h-4 w-4 drop-shadow"
+            >
+              <path d="M9 10C7 6 3 6 2 8C4 10 6 11 9 10Z" fill="#10B981" />
+              <path d="M10 9C11 5 15 3 17 5C16 7 14 9 10 9Z" fill="#059669" />
+              <circle cx="9.5" cy="10.5" r="2.1" fill="#EF4444" />
+              <circle cx="12.2" cy="11.6" r="1.8" fill="#DC2626" />
+            </svg>
             C
           </span>
         </div>
