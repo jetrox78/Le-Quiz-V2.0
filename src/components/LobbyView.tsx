@@ -206,44 +206,44 @@ export function LobbyView({
                           src={room.streamerAvatarUrl}
                           alt={room.streamerChannel || 'Streamer'}
                           referrerPolicy="no-referrer"
-                          className="h-14 w-14 shrink-0 rounded-xl border border-purple-400/50 object-cover sm:h-16 sm:w-16"
+                          className="h-14 w-14 shrink-0 rounded-full border border-white/15 object-cover sm:h-16 sm:w-16"
                         />
                       ) : (
-                        <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-xl bg-purple-600 font-display text-xl font-extrabold text-white sm:h-16 sm:w-16">
+                        <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full bg-[#9146FF] font-display text-xl font-extrabold text-white sm:h-16 sm:w-16">
                           {(room.streamerChannel || 'TW').slice(0, 2).toUpperCase()}
                         </div>
                       )}
 
                       <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs">
-                          <span className="inline-flex items-center gap-1.5 font-mono font-bold tracking-wider text-purple-300">
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[#ADADB8]">
+                          <span className="inline-flex items-center gap-1.5 font-semibold text-[#A970FF]">
                             <Tv className="h-3.5 w-3.5 shrink-0" />
                             <span>Studio Streamer</span>
                           </span>
-                          <span aria-hidden="true" className="text-purple-300/35">·</span>
+                          <span aria-hidden="true" className="text-white/20">·</span>
                           <span
                             className={`inline-flex items-center gap-1.5 font-medium ${
-                              room.twitchConnected ? 'text-emerald-300' : 'text-amber-300'
+                              room.twitchConnected ? 'text-emerald-400' : 'text-amber-300'
                             }`}
                           >
-                            <Radio className="h-3.5 w-3.5 shrink-0 animate-pulse" />
+                            <Radio className="h-3.5 w-3.5 shrink-0" />
                             <span>
-                              {room.twitchConnected ? 'Chat IRC en direct' : 'Connexion IRC...'}
+                              {room.twitchConnected ? 'Chat IRC connecté' : 'Connexion IRC...'}
                             </span>
                           </span>
                         </div>
 
-                        <h1 className="mt-1 truncate font-display text-2xl font-extrabold tracking-tight text-white sm:text-3xl">
+                        <h1 className="mt-1 truncate font-display text-2xl font-extrabold tracking-tight text-[#EFEFF1] sm:text-3xl">
                           #{room.streamerChannel}
                         </h1>
 
-                        <p className="mt-0.5 truncate text-xs text-slate-300 tabular-nums">
+                        <p className="mt-0.5 truncate text-xs text-[#ADADB8] tabular-nums">
                           {loadedQuestionCount} questions prêtes
-                          <span aria-hidden="true" className="mx-1.5 text-slate-600">·</span>
+                          <span aria-hidden="true" className="mx-1.5 text-white/20">·</span>
                           {selectedSet.size}/{totalKnownCategories} catégories
-                          <span aria-hidden="true" className="mx-1.5 text-slate-600">·</span>
+                          <span aria-hidden="true" className="mx-1.5 text-white/20">·</span>
                           {difficultySummary}
-                          <span aria-hidden="true" className="mx-1.5 text-slate-600">·</span>
+                          <span aria-hidden="true" className="mx-1.5 text-white/20">·</span>
                           {saveStatus === 'saving'
                             ? 'Enregistrement...'
                             : saveStatus === 'saved'
@@ -261,10 +261,10 @@ export function LobbyView({
                           onClick={onToggleTwitchSim}
                           aria-pressed={Boolean(room.isTwitchTestSim)}
                           title="Simuler des viewers Twitch dans le chat pour tester votre partie"
-                          className={`inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl border px-4 py-2.5 text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer sm:w-auto ${
+                          className={`inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border px-4 py-2.5 text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer sm:w-auto ${
                             room.isTwitchTestSim
-                              ? 'border-emerald-400/45 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25'
-                              : 'border-white/15 bg-[#090B16]/75 text-slate-300 hover:border-purple-400/50 hover:text-white'
+                              ? 'border-emerald-400/40 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/20'
+                              : 'streamer-btn-secondary'
                           }`}
                         >
                           <Bot className="h-4 w-4 shrink-0" />
@@ -277,9 +277,9 @@ export function LobbyView({
                       <button
                         type="button"
                         onClick={() => setViewMode('settings')}
-                        className="inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl border border-purple-400/30 bg-[#090B16]/75 px-4 py-2.5 text-sm font-semibold text-purple-100 hover:border-purple-400/65 hover:bg-purple-500/15 transition-colors whitespace-nowrap shrink-0 cursor-pointer sm:w-auto"
+                        className="streamer-btn-secondary inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold whitespace-nowrap shrink-0 cursor-pointer sm:w-auto"
                       >
-                        <SlidersHorizontal className="h-4 w-4 shrink-0 text-purple-300" />
+                        <SlidersHorizontal className="h-4 w-4 shrink-0 text-[#ADADB8]" />
                         <span>Catégories & réglages</span>
                       </button>
 
@@ -287,7 +287,7 @@ export function LobbyView({
                         type="button"
                         disabled={starting || loadedQuestionCount === 0}
                         onClick={handleStart}
-                        className="arcade-btn-twitch inline-flex min-h-[48px] w-full items-center justify-center gap-2.5 rounded-xl px-6 py-3 text-sm font-extrabold disabled:cursor-not-allowed disabled:opacity-45 whitespace-nowrap shrink-0 cursor-pointer sm:w-auto"
+                        className="arcade-btn-twitch inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl px-5 py-2.5 text-sm font-bold disabled:cursor-not-allowed disabled:opacity-45 whitespace-nowrap shrink-0 cursor-pointer sm:w-auto"
                       >
                         <Play className="h-4 w-4 shrink-0 fill-current" />
                         <span>
@@ -300,12 +300,12 @@ export function LobbyView({
                   </div>
 
                   {/* Inline Quick Controls Strip */}
-                  <div className="mt-5 grid grid-cols-1 gap-3 border-t border-white/10 pt-4 sm:grid-cols-2 lg:grid-cols-4">
+                  <div className="mt-5 grid grid-cols-1 gap-3 border-t border-white/[0.08] pt-4 sm:grid-cols-2 lg:grid-cols-4">
                     {/* Question count */}
-                    <div className="flex items-center justify-between gap-2 rounded-xl border border-white/10 bg-[#070A10]/70 px-3.5 py-2.5">
+                    <div className="flex items-center justify-between gap-2 rounded-xl border border-white/[0.07] bg-[#0E0E10] px-3.5 py-2.5">
                       <div className="min-w-0">
-                        <span className="block text-xs font-semibold text-slate-300">Questions</span>
-                        <span className="font-mono text-xs tabular-nums text-purple-300">
+                        <span className="block text-xs font-semibold text-[#EFEFF1]">Questions</span>
+                        <span className="font-mono text-xs tabular-nums text-[#ADADB8]">
                           {liveAvailableCount} dispo
                         </span>
                       </div>
@@ -319,11 +319,11 @@ export function LobbyView({
                             })
                           }
                           aria-label="Diminuer le nombre de questions"
-                          className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/15 bg-white/5 text-slate-200 hover:border-purple-400/50 hover:text-white disabled:opacity-35 cursor-pointer"
+                          className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/10 bg-[#1F1F23] text-[#EFEFF1] hover:bg-[#2B2B31] disabled:opacity-35 cursor-pointer"
                         >
                           <Minus className="h-3.5 w-3.5" />
                         </button>
-                        <span className="min-w-[2.25rem] text-center font-mono text-sm font-extrabold tabular-nums text-white">
+                        <span className="min-w-[2.25rem] text-center font-mono text-sm font-bold tabular-nums text-white">
                           {localSettings.questionCount}
                         </span>
                         <button
@@ -335,7 +335,7 @@ export function LobbyView({
                             })
                           }
                           aria-label="Augmenter le nombre de questions"
-                          className="flex h-8 w-8 items-center justify-center rounded-lg bg-purple-500 text-white hover:bg-purple-400 disabled:opacity-35 cursor-pointer"
+                          className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#9146FF] text-white hover:bg-[#772CE8] disabled:opacity-35 cursor-pointer"
                         >
                           <Plus className="h-3.5 w-3.5" />
                         </button>
@@ -343,10 +343,10 @@ export function LobbyView({
                     </div>
 
                     {/* Time per question */}
-                    <div className="flex items-center justify-between gap-2 rounded-xl border border-white/10 bg-[#070A10]/70 px-3.5 py-2.5">
+                    <div className="flex items-center justify-between gap-2 rounded-xl border border-white/[0.07] bg-[#0E0E10] px-3.5 py-2.5">
                       <div className="min-w-0">
-                        <span className="block text-xs font-semibold text-slate-300">Chrono</span>
-                        <span className="font-mono text-xs tabular-nums text-slate-400">
+                        <span className="block text-xs font-semibold text-[#EFEFF1]">Chrono</span>
+                        <span className="font-mono text-xs tabular-nums text-[#ADADB8]">
                           Média {localSettings.mediaTimeSec}s
                         </span>
                       </div>
@@ -360,11 +360,11 @@ export function LobbyView({
                             })
                           }
                           aria-label="Réduire le temps par question"
-                          className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/15 bg-white/5 text-slate-200 hover:border-purple-400/50 hover:text-white disabled:opacity-35 cursor-pointer"
+                          className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/10 bg-[#1F1F23] text-[#EFEFF1] hover:bg-[#2B2B31] disabled:opacity-35 cursor-pointer"
                         >
                           <Minus className="h-3.5 w-3.5" />
                         </button>
-                        <span className="min-w-[2.5rem] text-center font-mono text-sm font-extrabold tabular-nums text-white">
+                        <span className="min-w-[2.5rem] text-center font-mono text-sm font-bold tabular-nums text-white">
                           {localSettings.timePerQuestion}s
                         </span>
                         <button
@@ -376,7 +376,7 @@ export function LobbyView({
                             })
                           }
                           aria-label="Augmenter le temps par question"
-                          className="flex h-8 w-8 items-center justify-center rounded-lg bg-purple-500 text-white hover:bg-purple-400 disabled:opacity-35 cursor-pointer"
+                          className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#9146FF] text-white hover:bg-[#772CE8] disabled:opacity-35 cursor-pointer"
                         >
                           <Plus className="h-3.5 w-3.5" />
                         </button>
@@ -384,18 +384,18 @@ export function LobbyView({
                     </div>
 
                     {/* Advance mode */}
-                    <div className="flex items-center justify-between gap-2 rounded-xl border border-white/10 bg-[#070A10]/70 px-3.5 py-2.5">
-                      <span className="text-xs font-semibold text-slate-300 whitespace-nowrap">
+                    <div className="flex items-center justify-between gap-2 rounded-xl border border-white/[0.07] bg-[#0E0E10] px-3.5 py-2.5">
+                      <span className="text-xs font-semibold text-[#EFEFF1] whitespace-nowrap">
                         Enchaînement
                       </span>
-                      <div className="grid grid-cols-2 gap-1 rounded-lg border border-white/10 bg-[#0B0E17] p-0.5">
+                      <div className="grid grid-cols-2 gap-1 rounded-lg bg-[#18181B] p-0.5">
                         <button
                           type="button"
                           onClick={() => queueSettingsUpdate({ advanceMode: 'auto' })}
-                          className={`rounded-md px-2.5 py-1 text-xs font-bold transition-colors whitespace-nowrap cursor-pointer ${
+                          className={`rounded-md px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
                             localSettings.advanceMode === 'auto'
-                              ? 'bg-purple-500 text-white'
-                              : 'text-slate-400 hover:text-white'
+                              ? 'bg-[#9146FF] text-white'
+                              : 'text-[#ADADB8] hover:text-white'
                           }`}
                         >
                           Auto
@@ -403,10 +403,10 @@ export function LobbyView({
                         <button
                           type="button"
                           onClick={() => queueSettingsUpdate({ advanceMode: 'manual' })}
-                          className={`rounded-md px-2.5 py-1 text-xs font-bold transition-colors whitespace-nowrap cursor-pointer ${
+                          className={`rounded-md px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
                             localSettings.advanceMode === 'manual'
-                              ? 'bg-purple-500 text-white'
-                              : 'text-slate-400 hover:text-white'
+                              ? 'bg-[#9146FF] text-white'
+                              : 'text-[#ADADB8] hover:text-white'
                           }`}
                         >
                           Manuel
@@ -425,22 +425,22 @@ export function LobbyView({
                       aria-pressed={hideChoiceLive}
                       className={`flex items-center justify-between gap-2.5 rounded-xl border px-3.5 py-2.5 text-left transition-colors cursor-pointer ${
                         hideChoiceLive
-                          ? 'border-purple-400/45 bg-purple-500/18 text-white'
-                          : 'border-white/10 bg-[#070A10]/70 text-slate-300 hover:border-white/25'
+                          ? 'border-[#9146FF]/45 bg-[#1F1F23] text-[#EFEFF1]'
+                          : 'border-white/[0.07] bg-[#0E0E10] text-[#ADADB8] hover:border-white/20'
                       }`}
                     >
                       <div className="min-w-0">
-                        <span className="block truncate text-xs font-bold">
+                        <span className="block truncate text-xs font-semibold text-[#EFEFF1]">
                           {hideChoiceLive ? 'Votre choix : Masqué' : 'Votre choix : Visible'}
                         </span>
-                        <span className="block truncate text-[11px] text-purple-200/75">
+                        <span className="block truncate text-[11px] text-[#ADADB8]">
                           {hideChoiceLive ? 'Anti-spoil OBS activé' : 'Visible sur le stream'}
                         </span>
                       </div>
                       {hideChoiceLive ? (
-                        <EyeOff className="h-4 w-4 shrink-0 text-purple-300" />
+                        <EyeOff className="h-4 w-4 shrink-0 text-[#A970FF]" />
                       ) : (
-                        <Eye className="h-4 w-4 shrink-0 text-slate-400" />
+                        <Eye className="h-4 w-4 shrink-0 text-[#ADADB8]" />
                       )}
                     </button>
                   </div>
@@ -448,12 +448,12 @@ export function LobbyView({
 
                 {/* 2. VIEWER ON-STREAM GUIDE & CHAT COPY MESSAGE */}
                 <section className="streamer-surface rounded-2xl p-4 sm:p-6">
-                  <div className="flex flex-col gap-3 border-b border-white/10 pb-4 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="flex flex-col gap-3 border-b border-white/[0.08] pb-4 sm:flex-row sm:items-center sm:justify-between">
                     <div className="min-w-0">
-                      <h2 className="font-display text-base font-bold text-white sm:text-lg">
+                      <h2 className="font-display text-base font-bold text-[#EFEFF1] sm:text-lg">
                         Comment vos viewers participent depuis le chat Twitch
                       </h2>
-                      <p className="mt-0.5 text-xs text-slate-300">
+                      <p className="mt-0.5 text-xs text-[#ADADB8]">
                         Lisible directement à l’écran en stream — aucun lien ni inscription externe nécessaire.
                       </p>
                     </div>
@@ -461,10 +461,10 @@ export function LobbyView({
                     <button
                       type="button"
                       onClick={handleCopyViewerGuide}
-                      className={`inline-flex min-h-[40px] items-center justify-center gap-2 rounded-xl border px-4 py-2 text-xs font-bold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                      className={`inline-flex min-h-[40px] items-center justify-center gap-2 rounded-xl border px-4 py-2 text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                         copiedViewerGuide
-                          ? 'border-emerald-400/50 bg-emerald-500/20 text-emerald-200'
-                          : 'border-purple-400/40 bg-purple-500/20 text-purple-100 hover:bg-purple-500/35'
+                          ? 'border-emerald-400/40 bg-emerald-500/15 text-emerald-300'
+                          : 'streamer-btn-secondary'
                       }`}
                     >
                       {copiedViewerGuide ? (
@@ -481,48 +481,48 @@ export function LobbyView({
                   </div>
 
                   <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-3">
-                    <div className="rounded-xl border border-white/10 bg-[#070A10]/75 p-4">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-display text-sm font-bold text-white">
+                    <div className="rounded-xl border border-white/[0.07] bg-[#0E0E10] p-4">
+                      <div className="flex items-baseline justify-between gap-2">
+                        <span className="font-display text-sm font-bold text-[#EFEFF1]">
                           1. Rejoindre
                         </span>
-                        <span className="rounded-md border border-purple-400/35 bg-purple-500/20 px-2 py-0.5 font-mono text-xs font-bold text-purple-200">
+                        <span className="font-mono text-[11px] font-medium text-[#A970FF]">
                           Automatique
                         </span>
                       </div>
-                      <p className="mt-2 text-xs leading-relaxed text-slate-300">
+                      <p className="mt-2 text-xs leading-relaxed text-[#ADADB8]">
                         Aucune commande nécessaire : vous rejoignez automatiquement la partie dès votre première réponse envoyée dans le chat.
                       </p>
                     </div>
 
-                    <div className="rounded-xl border border-white/10 bg-[#070A10]/75 p-4">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-display text-sm font-bold text-white">
+                    <div className="rounded-xl border border-white/[0.07] bg-[#0E0E10] p-4">
+                      <div className="flex items-baseline justify-between gap-2">
+                        <span className="font-display text-sm font-bold text-[#EFEFF1]">
                           2. Questions QCM
                         </span>
-                        <code className="rounded-md border border-purple-400/35 bg-purple-500/20 px-2 py-0.5 font-mono text-xs font-bold text-purple-200">
-                          A B C D
+                        <code className="font-mono text-[11px] font-bold text-[#A970FF]">
+                          A · B · C · D
                         </code>
                       </div>
-                      <p className="mt-2 text-xs leading-relaxed text-slate-300">
+                      <p className="mt-2 text-xs leading-relaxed text-[#ADADB8]">
                         Envoyez simplement la lettre correspondante dans le chat :{' '}
-                        <strong className="font-mono text-purple-200">A</strong>,{' '}
-                        <strong className="font-mono text-purple-200">B</strong>,{' '}
-                        <strong className="font-mono text-purple-200">C</strong> ou{' '}
-                        <strong className="font-mono text-purple-200">D</strong>.
+                        <strong className="font-mono text-[#EFEFF1]">A</strong>,{' '}
+                        <strong className="font-mono text-[#EFEFF1]">B</strong>,{' '}
+                        <strong className="font-mono text-[#EFEFF1]">C</strong> ou{' '}
+                        <strong className="font-mono text-[#EFEFF1]">D</strong>.
                       </p>
                     </div>
 
-                    <div className="rounded-xl border border-white/10 bg-[#070A10]/75 p-4">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-display text-sm font-bold text-white">
+                    <div className="rounded-xl border border-white/[0.07] bg-[#0E0E10] p-4">
+                      <div className="flex items-baseline justify-between gap-2">
+                        <span className="font-display text-sm font-bold text-[#EFEFF1]">
                           3. Réponse libre
                         </span>
-                        <span className="rounded-md border border-purple-400/35 bg-purple-500/20 px-2 py-0.5 font-mono text-xs font-bold text-purple-200">
+                        <span className="font-mono text-[11px] font-medium text-[#A970FF]">
                           Chat direct
                         </span>
                       </div>
-                      <p className="mt-2 text-xs leading-relaxed text-slate-300">
+                      <p className="mt-2 text-xs leading-relaxed text-[#ADADB8]">
                         Écrivez directement votre réponse dans le chat Twitch pendant le chrono.
                       </p>
                     </div>
@@ -666,14 +666,18 @@ export function LobbyView({
             )}
 
             {/* Mobile Tab Switcher (Joueurs / Chat) so mobile never double-scrolls */}
-            <div className="grid grid-cols-2 gap-1.5 rounded-xl border border-white/10 bg-[#070A10]/80 p-1 lg:hidden">
+            <div className={`grid grid-cols-2 gap-1.5 rounded-xl border p-1 lg:hidden ${
+              isStreamerMode
+                ? 'border-white/[0.08] bg-[#18181B]'
+                : 'border-white/10 bg-[#070A10]/80'
+            }`}>
               <button
                 type="button"
                 onClick={() => setMobileTab('players')}
                 className={`flex min-h-[42px] items-center justify-center gap-2 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
                   mobileTab === 'players'
                     ? isStreamerMode
-                      ? 'bg-purple-500 text-white'
+                      ? 'bg-[#9146FF] text-white'
                       : 'bg-amber-400 text-slate-950'
                     : 'text-slate-300 hover:text-white'
                 }`}
@@ -689,7 +693,7 @@ export function LobbyView({
                 className={`flex min-h-[42px] items-center justify-center gap-2 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
                   mobileTab === 'chat'
                     ? isStreamerMode
-                      ? 'bg-purple-500 text-white'
+                      ? 'bg-[#9146FF] text-white'
                       : 'bg-sky-400 text-slate-950'
                     : 'text-slate-300 hover:text-white'
                 }`}
@@ -713,22 +717,22 @@ export function LobbyView({
                   mobileTab === 'players' ? 'flex' : 'hidden lg:flex'
                 }`}
               >
-                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-3.5 sm:gap-4 sm:pb-4">
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.08] pb-3.5 sm:gap-4 sm:pb-4">
                   <div className="flex items-center gap-3 min-w-0">
                     <div
-                      className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border sm:h-11 sm:w-11 ${
+                      className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl sm:h-11 sm:w-11 ${
                         isStreamerMode
-                          ? 'border-purple-400/35 bg-purple-500/15 text-purple-300'
-                          : 'border-sky-400/35 bg-sky-400/15 text-sky-400'
+                          ? 'bg-[#9146FF]/15 text-[#A970FF]'
+                          : 'border border-sky-400/35 bg-sky-400/15 text-sky-400'
                       }`}
                     >
                       <Users className="h-5 w-5" />
                     </div>
                     <div className="min-w-0">
-                      <h1 className="font-display text-base font-bold text-white sm:text-lg">
+                      <h1 className="font-display text-base font-bold text-[#EFEFF1] sm:text-lg">
                         {isStreamerMode ? 'Viewers inscrits' : 'Salon d’attente'}
                       </h1>
-                      <p className="truncate text-xs text-slate-400">
+                      <p className="truncate text-xs text-[#ADADB8]">
                         {isStreamerMode
                           ? 'Inscrits automatiquement dès leur 1re réponse'
                           : 'Connectés en direct'}
@@ -737,8 +741,10 @@ export function LobbyView({
                   </div>
 
                   <div
-                    className={`flex shrink-0 items-center gap-2 rounded-xl border bg-[#070A10]/85 px-3 py-1.5 sm:gap-2.5 sm:px-4 sm:py-2 ${
-                      isStreamerMode ? 'border-purple-400/30' : 'border-amber-400/30'
+                    className={`flex shrink-0 items-center gap-2 rounded-xl border px-3 py-1.5 sm:gap-2.5 sm:px-4 sm:py-2 ${
+                      isStreamerMode
+                        ? 'border-white/[0.08] bg-[#0E0E10]'
+                        : 'border-amber-400/30 bg-[#070A10]/85'
                     }`}
                   >
                     <AnimatePresence mode="popLayout" initial={false}>
@@ -749,13 +755,13 @@ export function LobbyView({
                         exit={{ y: 12, opacity: 0, scale: 0.8 }}
                         transition={{ type: 'spring', stiffness: 420, damping: 24 }}
                         className={`font-mono text-xl font-extrabold tabular-nums sm:text-2xl ${
-                          isStreamerMode ? 'text-purple-300' : 'text-amber-400'
+                          isStreamerMode ? 'text-[#A970FF]' : 'text-amber-400'
                         }`}
                       >
                         {connectedCount}
                       </motion.span>
                     </AnimatePresence>
-                    <span className="text-xs font-semibold text-slate-300">
+                    <span className="text-xs font-semibold text-[#ADADB8]">
                       {isStreamerMode
                         ? `participant${connectedCount > 1 ? 's' : ''}`
                         : `joueur${connectedCount > 1 ? 's' : ''}`}
@@ -772,12 +778,14 @@ export function LobbyView({
                     return (
                       <li
                         key={p.id}
-                        className={`group flex min-w-0 items-center justify-between gap-2.5 rounded-xl border bg-[#070A10]/75 p-3 transition-colors hover:border-white/20 sm:gap-3 sm:p-3.5 ${
+                        className={`group flex min-w-0 items-center justify-between gap-2.5 rounded-xl border p-3 transition-colors hover:border-white/20 sm:gap-3 sm:p-3.5 ${
+                          isStreamerMode ? 'bg-[#0E0E10]' : 'bg-[#070A10]/75'
+                        } ${
                           isMe
                             ? isStreamerMode
-                              ? 'border-purple-400/55'
+                              ? 'border-[#9146FF]/45'
                               : 'border-sky-400/50'
-                            : 'border-white/10'
+                            : 'border-white/[0.08]'
                         } ${p.connected ? 'opacity-100' : 'opacity-45'}`}
                       >
                         <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
@@ -787,23 +795,23 @@ export function LobbyView({
                             {initials}
                           </span>
                           <div className="min-w-0">
-                            <p className="truncate text-sm font-bold text-white">
+                            <p className="truncate text-sm font-bold text-[#EFEFF1]">
                               {p.nickname}
                             </p>
                             <div className="mt-0.5 flex items-center gap-1.5 text-[11px]">
                               {p.isHost && (
                                 <span
-                                  className={`rounded px-1.5 py-0.5 font-bold uppercase tracking-wide ${
+                                  className={`font-semibold ${
                                     isStreamerMode
-                                      ? 'bg-purple-500/25 text-purple-200'
-                                      : 'bg-amber-400/20 text-amber-300'
+                                      ? 'text-[#A970FF]'
+                                      : 'rounded bg-amber-400/20 px-1.5 py-0.5 font-bold uppercase tracking-wide text-amber-300'
                                   }`}
                                 >
                                   {isStreamerMode ? 'Streamer' : 'Hôte'}
                                 </span>
                               )}
                               {p.isTwitchViewer && (
-                                <span className="rounded bg-purple-500/20 px-1.5 py-0.5 font-bold uppercase tracking-wide text-purple-300">
+                                <span className="font-medium text-[#ADADB8]">
                                   Chat Twitch
                                 </span>
                               )}
@@ -836,7 +844,7 @@ export function LobbyView({
                   })}
                 </ul>
                 {isStreamerMode && twitchViewerCount === 0 && (
-                  <div className="mt-4 rounded-xl border border-dashed border-purple-400/30 bg-[#070A10]/55 px-4 py-4 text-center text-xs leading-relaxed text-slate-300">
+                  <div className="mt-4 rounded-xl border border-dashed border-white/15 bg-[#0E0E10] px-4 py-4 text-center text-xs leading-relaxed text-[#ADADB8]">
                     Aucun viewer classé pour le moment : vos viewers rejoindront automatiquement la partie dès leur première réponse envoyée dans le chat.
                   </div>
                 )}

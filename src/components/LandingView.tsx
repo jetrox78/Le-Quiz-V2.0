@@ -535,49 +535,50 @@ export function LandingView({
                   setOauthError(null);
                   handleSelectStep('choose');
                 }}
-                className="inline-flex min-h-[36px] items-center gap-1.5 text-xs font-semibold text-violet-300/80 hover:text-white transition-colors cursor-pointer"
+                className="inline-flex min-h-[36px] items-center gap-1.5 text-xs font-semibold text-[#ADADB8] hover:text-white transition-colors cursor-pointer"
               >
                 <ArrowLeft className="h-4 w-4" />
                 <span>Retour</span>
               </button>
 
               <div className="mt-3 flex items-center gap-3.5 sm:mt-4">
-                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-violet-400/45 bg-violet-500/20 text-violet-300 sm:h-12 sm:w-12">
+                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#9146FF]/15 text-[#A970FF] sm:h-12 sm:w-12">
                   <Radio className="h-5 w-5" />
                 </div>
                 <div className="min-w-0">
-                  <h2 className="font-display text-lg font-bold text-white sm:text-xl">
+                  <h2 className="font-display text-lg font-bold text-[#EFEFF1] sm:text-xl">
                     Mode Streamer Twitch
                   </h2>
-                  <p className="text-xs text-violet-200/80">
+                  <p className="text-xs text-[#ADADB8]">
                     Vous jouez ici, vos viewers répondent dans votre chat Twitch.
                   </p>
                 </div>
               </div>
 
               {oauthError && (
-                <div className="mt-4 rounded-xl border border-rose-500/40 bg-rose-500/15 px-3.5 py-2.5 text-xs text-rose-200">
+                <div className="mt-4 rounded-xl border border-rose-500/35 bg-rose-500/12 px-3.5 py-2.5 text-xs text-rose-200">
                   {oauthError}
                 </div>
               )}
 
               {twitchAuth.connected && twitchAuth.user ? (
                 <div className="mt-5 space-y-4">
-                  <div className="flex items-center justify-between gap-3 rounded-xl border border-violet-400/35 bg-[#090B16]/80 p-3.5">
+                  <div className="flex items-center justify-between gap-3 rounded-xl border border-white/[0.08] bg-[#0E0E10] p-3.5">
                     <div className="flex min-w-0 items-center gap-3">
                       {twitchAuth.user.profileImageUrl ? (
                         <img
                           src={twitchAuth.user.profileImageUrl}
                           alt={twitchAuth.user.displayName}
-                          className="h-10 w-10 shrink-0 rounded-full border border-violet-400/50 object-cover"
+                          referrerPolicy="no-referrer"
+                          className="h-10 w-10 shrink-0 rounded-full border border-white/15 object-cover"
                         />
                       ) : (
-                        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-violet-500/30 text-violet-200">
+                        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#9146FF]/20 text-[#A970FF]">
                           <TwitchGlyph className="h-5 w-5" />
                         </div>
                       )}
                       <div className="min-w-0">
-                        <p className="truncate text-sm font-bold text-white">
+                        <p className="truncate text-sm font-bold text-[#EFEFF1]">
                           {twitchAuth.user.displayName}
                         </p>
                         <p className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-400">
@@ -591,7 +592,7 @@ export function LandingView({
                       type="button"
                       onClick={() => void onTwitchLogout()}
                       title="Déconnecter Twitch"
-                      className="inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-lg border border-white/15 bg-white/5 px-2.5 py-1.5 text-xs font-medium text-slate-300 hover:border-rose-500/50 hover:text-rose-300 transition-colors cursor-pointer"
+                      className="streamer-btn-secondary inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium cursor-pointer"
                     >
                       <LogOut className="h-3.5 w-3.5" />
                       <span className="hidden sm:inline">Déconnexion</span>
@@ -602,7 +603,7 @@ export function LandingView({
                     type="button"
                     disabled={loading}
                     onClick={() => void onCreateStreamerRoom()}
-                    className="arcade-btn-twitch flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl px-6 py-3.5 text-base font-extrabold disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
+                    className="arcade-btn-twitch flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl px-6 py-3.5 text-base font-bold disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
                   >
                     <TwitchGlyph className="h-4 w-4" />
                     <span>{loading ? 'Ouverture du studio...' : 'Ouvrir le Studio Streamer'}</span>
@@ -610,7 +611,7 @@ export function LandingView({
                 </div>
               ) : (
                 <div className="mt-5 space-y-4">
-                  <div className="rounded-xl border border-violet-400/25 bg-[#090B16]/75 p-3.5 text-xs leading-relaxed text-slate-300">
+                  <div className="rounded-xl border border-white/[0.08] bg-[#0E0E10] p-3.5 text-xs leading-relaxed text-[#ADADB8]">
                     <p>
                       Connectez votre chaîne Twitch via OAuth pour relier automatiquement votre chat en direct au classement et aux questions.
                     </p>
@@ -625,7 +626,7 @@ export function LandingView({
                     type="button"
                     disabled={oauthConnecting}
                     onClick={() => void handleConnectTwitch()}
-                    className="arcade-btn-twitch flex min-h-[48px] w-full items-center justify-center gap-2.5 rounded-xl px-6 py-3.5 text-base font-extrabold disabled:cursor-not-allowed disabled:opacity-55 cursor-pointer"
+                    className="arcade-btn-twitch flex min-h-[48px] w-full items-center justify-center gap-2.5 rounded-xl px-6 py-3.5 text-base font-bold disabled:cursor-not-allowed disabled:opacity-55 cursor-pointer"
                   >
                     <TwitchGlyph className="h-4 w-4" />
                     <span>{oauthConnecting ? 'Connexion en cours...' : 'Se connecter avec Twitch'}</span>

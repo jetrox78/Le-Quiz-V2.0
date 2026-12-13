@@ -36,9 +36,11 @@ export function LeaderboardPanel({
     const rowClass = `flex items-center justify-between gap-2.5 rounded-xl border px-3 py-2 sm:gap-3 sm:px-3.5 sm:py-2.5 ${
       isMe
         ? streamerMode
-          ? 'border-purple-400/55 bg-purple-500/15'
+          ? 'border-[#9146FF]/45 bg-[#1F1F23]'
           : 'border-sky-400/50 bg-sky-400/12'
-        : 'border-white/10 bg-[#070A10]/75'
+        : streamerMode
+          ? 'border-white/[0.07] bg-[#0E0E10]'
+          : 'border-white/10 bg-[#070A10]/75'
     } ${player.connected ? '' : 'opacity-45'}`;
 
     const content = (
@@ -136,14 +138,14 @@ export function LeaderboardPanel({
 
   return (
     <aside className={`${streamerMode ? 'streamer-surface' : 'arcade-surface'} rounded-2xl p-4 sm:p-5`}>
-      <div className="flex items-center justify-between gap-2 border-b border-white/10 pb-3 sm:pb-3.5">
+      <div className="flex items-center justify-between gap-2 border-b border-white/[0.08] pb-3 sm:pb-3.5">
         <div className="flex min-w-0 items-center gap-2">
-          <Trophy className={`h-4 w-4 shrink-0 ${streamerMode ? 'text-purple-300' : 'text-amber-400'}`} />
-          <h2 className="truncate font-display text-sm font-bold text-white sm:text-base">
+          <Trophy className={`h-4 w-4 shrink-0 ${streamerMode ? 'text-[#A970FF]' : 'text-amber-400'}`} />
+          <h2 className="truncate font-display text-sm font-bold text-[#EFEFF1] sm:text-base">
             {streamerMode ? 'Top 10 du Chat Twitch' : 'Top 10 en direct'}
           </h2>
         </div>
-        <span className="shrink-0 font-mono text-xs tabular-nums text-slate-400">
+        <span className="shrink-0 font-mono text-xs tabular-nums text-[#ADADB8]">
           {totalPlayersCount}{' '}
           {streamerMode
             ? `participant${totalPlayersCount > 1 ? 's' : ''}`
@@ -159,7 +161,7 @@ export function LeaderboardPanel({
 
       {myPlayer && !isMeInTop10 && myRank && (
         <div className="mt-3 border-t border-dashed border-white/15 pt-3">
-          <p className={`mb-1.5 text-[11px] font-semibold uppercase tracking-wider ${streamerMode ? 'text-purple-300' : 'text-sky-400'}`}>
+          <p className={`mb-1.5 text-[11px] font-semibold uppercase tracking-wider ${streamerMode ? 'text-[#A970FF]' : 'text-sky-400'}`}>
             Votre position
           </p>
           <ul className="list-none">

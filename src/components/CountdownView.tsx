@@ -102,7 +102,7 @@ export function CountdownView({ room }: CountdownViewProps) {
       >
         <span
           className={`font-mono text-xs font-bold uppercase tracking-[0.24em] ${
-            isStreamerMode ? 'text-purple-300' : 'text-slate-400'
+            isStreamerMode ? 'text-[#A970FF]' : 'text-slate-400'
           }`}
         >
           {isStreamerMode
@@ -115,8 +115,8 @@ export function CountdownView({ room }: CountdownViewProps) {
           {/* Dynamic ambient glow behind ring */}
           <motion.div
             key={`glow-${currentStep}`}
-            initial={{ scale: 0.85, opacity: 0.45 }}
-            animate={{ scale: 1.08, opacity: 1 }}
+            initial={{ scale: 0.85, opacity: isStreamerMode ? 0.15 : 0.45 }}
+            animate={{ scale: 1.08, opacity: isStreamerMode ? 0.35 : 1 }}
             transition={{ duration: 0.45, ease: 'easeOut' }}
             className={`absolute inset-6 rounded-full blur-3xl transition-colors duration-300 ${style.glowClass}`}
           />
@@ -125,7 +125,7 @@ export function CountdownView({ room }: CountdownViewProps) {
           <AnimatePresence>
             <motion.span
               key={`pulse-${currentStep}`}
-              initial={{ scale: 0.82, opacity: 0.75 }}
+              initial={{ scale: 0.82, opacity: isStreamerMode ? 0.45 : 0.75 }}
               animate={{ scale: 1.28, opacity: 0 }}
               exit={{ opacity: 0 }}
               transition={{ duration: 0.75, ease: [0.16, 1, 0.3, 1] }}
@@ -143,7 +143,7 @@ export function CountdownView({ room }: CountdownViewProps) {
               cx="120"
               cy="120"
               r={radius}
-              fill="rgba(9, 12, 21, 0.72)"
+              fill={isStreamerMode ? '#18181B' : 'rgba(9, 12, 21, 0.72)'}
               stroke="rgba(255, 255, 255, 0.08)"
               strokeWidth="8"
             />

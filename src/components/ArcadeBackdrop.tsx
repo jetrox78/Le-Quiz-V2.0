@@ -131,46 +131,73 @@ export function ArcadeBackdrop({
   }, []);
 
   return (
-    <div className="pointer-events-none fixed inset-0 z-0 overflow-hidden bg-[#090C15]" aria-hidden="true">
-      {/* Subtle architectural mesh glows */}
-      <div
-        className="absolute -top-40 left-1/2 h-[540px] w-[780px] -translate-x-1/2 rounded-full opacity-45 blur-[120px] transition-all duration-500"
-        style={{
-          background: streamerMode
-            ? 'radial-gradient(circle, rgba(145, 70, 255, 0.34) 0%, rgba(244, 63, 94, 0.14) 55%, transparent 80%)'
-            : 'radial-gradient(circle, rgba(251, 191, 36, 0.22) 0%, rgba(56, 189, 248, 0.14) 55%, transparent 80%)',
-        }}
-      />
-      <div
-        className="absolute -bottom-48 -right-32 h-[480px] w-[580px] rounded-full opacity-35 blur-[120px] transition-all duration-500"
-        style={{
-          background: streamerMode
-            ? 'radial-gradient(circle, rgba(168, 85, 247, 0.28) 0%, transparent 72%)'
-            : 'radial-gradient(circle, rgba(56, 189, 248, 0.25) 0%, transparent 72%)',
-        }}
-      />
-      <div
-        className="absolute -bottom-40 -left-32 h-[420px] w-[520px] rounded-full opacity-25 blur-[120px] transition-all duration-500"
-        style={{
-          background: streamerMode
-            ? 'radial-gradient(circle, rgba(244, 63, 94, 0.22) 0%, transparent 72%)'
-            : 'radial-gradient(circle, rgba(16, 185, 129, 0.2) 0%, transparent 72%)',
-        }}
+    <div
+      className={`pointer-events-none fixed inset-0 z-0 overflow-hidden transition-colors duration-300 ${
+        streamerMode ? 'bg-[#0E0E10]' : 'bg-[#090C15]'
+      }`}
+      aria-hidden="true"
+    >
+      {streamerMode ? (
+        <>
+          {/* Restrained Twitch Studio ambient top light (no neon blobs) */}
+          <div
+            className="absolute inset-x-0 top-0 h-[420px]"
+            style={{
+              background:
+                'radial-gradient(ellipse 75% 60% at 50% -10%, rgba(145, 70, 255, 0.12) 0%, rgba(145, 70, 255, 0.03) 55%, transparent 100%)',
+            }}
+          />
+          <div
+            className="absolute inset-0 opacity-30"
+            style={{
+              backgroundImage: 'radial-gradient(rgba(255, 255, 255, 0.08) 1px, transparent 1px)',
+              backgroundSize: '32px 32px',
+            }}
+          />
+        </>
+      ) : (
+        <>
+          {/* Subtle architectural mesh glows */}
+          <div
+            className="absolute -top-40 left-1/2 h-[540px] w-[780px] -translate-x-1/2 rounded-full opacity-45 blur-[120px] transition-all duration-500"
+            style={{
+              background:
+                'radial-gradient(circle, rgba(251, 191, 36, 0.22) 0%, rgba(56, 189, 248, 0.14) 55%, transparent 80%)',
+            }}
+          />
+          <div
+            className="absolute -bottom-48 -right-32 h-[480px] w-[580px] rounded-full opacity-35 blur-[120px] transition-all duration-500"
+            style={{
+              background: 'radial-gradient(circle, rgba(56, 189, 248, 0.25) 0%, transparent 72%)',
+            }}
+          />
+          <div
+            className="absolute -bottom-40 -left-32 h-[420px] w-[520px] rounded-full opacity-25 blur-[120px] transition-all duration-500"
+            style={{
+              background: 'radial-gradient(circle, rgba(16, 185, 129, 0.2) 0%, transparent 72%)',
+            }}
+          />
+
+          {/* Crisp subtle dot-matrix grid */}
+          <div
+            className="absolute inset-0 opacity-60"
+            style={{
+              backgroundImage: 'radial-gradient(rgba(148, 163, 184, 0.14) 1px, transparent 1px)',
+              backgroundSize: '28px 28px',
+            }}
+          />
+        </>
+      )}
+
+      {/* Subtle animated geometric quiz symbols in arcade mode; kept ultra-quiet in studio mode */}
+      <canvas
+        ref={canvasRef}
+        className={`absolute inset-0 h-full w-full transition-opacity duration-300 ${
+          streamerMode ? 'opacity-20' : 'opacity-100'
+        }`}
       />
 
-      {/* Crisp subtle dot-matrix grid */}
-      <div
-        className="absolute inset-0 opacity-60"
-        style={{
-          backgroundImage: 'radial-gradient(rgba(148, 163, 184, 0.14) 1px, transparent 1px)',
-          backgroundSize: '28px 28px',
-        }}
-      />
-
-      {/* Subtle animated geometric quiz symbols (?, circle, triangle, square, diamond) */}
-      <canvas ref={canvasRef} className="absolute inset-0 h-full w-full" />
-
-      {/* Dynamic Outcome Flash Overlay (Green for correct, Red for wrong) */}
+      {/* Dynamic Outcome Flash Overlay (restrained in streamer mode) */}
       <AnimatePresence>
         {flash && (
           <motion.div
@@ -183,44 +210,48 @@ export function ArcadeBackdrop({
             }
             exit={{ opacity: 0 }}
             transition={{
-              duration: flash.type === 'correct' ? 1.2 : 1.05,
+              duration: flash.type === 'correct' ? 1.1 : 0.95,
               ease: 'easeOut',
             }}
             className="absolute inset-0"
           >
-            {/* Radial center wash */}
             <div
               className="absolute inset-0"
               style={{
                 background:
                   flash.type === 'correct'
-                    ? 'radial-gradient(circle at 50% 42%, rgba(16, 185, 129, 0.42) 0%, rgba(52, 211, 153, 0.18) 42%, rgba(6, 78, 59, 0) 78%)'
-                    : 'radial-gradient(circle at 50% 42%, rgba(244, 63, 94, 0.44) 0%, rgba(225, 29, 72, 0.2) 42%, rgba(76, 5, 25, 0) 78%)',
+                    ? streamerMode
+                      ? 'radial-gradient(circle at 50% 40%, rgba(16, 185, 129, 0.18) 0%, transparent 70%)'
+                      : 'radial-gradient(circle at 50% 42%, rgba(16, 185, 129, 0.42) 0%, rgba(52, 211, 153, 0.18) 42%, rgba(6, 78, 59, 0) 78%)'
+                    : streamerMode
+                      ? 'radial-gradient(circle at 50% 40%, rgba(244, 63, 94, 0.18) 0%, transparent 70%)'
+                      : 'radial-gradient(circle at 50% 42%, rgba(244, 63, 94, 0.44) 0%, rgba(225, 29, 72, 0.2) 42%, rgba(76, 5, 25, 0) 78%)',
               }}
             />
 
-            {/* Screen perimeter neon vignette */}
-            <div
-              className="absolute inset-0"
-              style={{
-                boxShadow:
-                  flash.type === 'correct'
-                    ? 'inset 0 0 140px rgba(16, 185, 129, 0.62)'
-                    : 'inset 0 0 150px rgba(244, 63, 94, 0.68)',
-              }}
-            />
-
-            {/* Expanding shockwave pulse */}
-            <div className="absolute inset-0 flex items-center justify-center">
-              <motion.div
-                initial={{ scale: 0.3, opacity: 0.75 }}
-                animate={{ scale: 1.9, opacity: 0 }}
-                transition={{ duration: 0.9, ease: [0.16, 1, 0.3, 1] }}
-                className={`h-[420px] w-[420px] rounded-full border-4 ${
-                  flash.type === 'correct' ? 'border-emerald-400/60' : 'border-rose-500/65'
-                }`}
-              />
-            </div>
+            {!streamerMode && (
+              <>
+                <div
+                  className="absolute inset-0"
+                  style={{
+                    boxShadow:
+                      flash.type === 'correct'
+                        ? 'inset 0 0 140px rgba(16, 185, 129, 0.62)'
+                        : 'inset 0 0 150px rgba(244, 63, 94, 0.68)',
+                  }}
+                />
+                <div className="absolute inset-0 flex items-center justify-center">
+                  <motion.div
+                    initial={{ scale: 0.3, opacity: 0.75 }}
+                    animate={{ scale: 1.9, opacity: 0 }}
+                    transition={{ duration: 0.9, ease: [0.16, 1, 0.3, 1] }}
+                    className={`h-[420px] w-[420px] rounded-full border-4 ${
+                      flash.type === 'correct' ? 'border-emerald-400/60' : 'border-rose-500/65'
+                    }`}
+                  />
+                </div>
+              </>
+            )}
           </motion.div>
         )}
       </AnimatePresence>

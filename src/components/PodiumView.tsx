@@ -101,7 +101,7 @@ export function PodiumView({ room, currentPlayerId, isHost, onPlayAgain }: Podiu
       >
         <p
           className={`text-xs font-semibold uppercase tracking-widest ${
-            isStreamerMode ? 'text-purple-300' : 'text-amber-400'
+            isStreamerMode ? 'text-[#A970FF]' : 'text-amber-400'
           }`}
         >
           {isStreamerMode
@@ -121,7 +121,9 @@ export function PodiumView({ room, currentPlayerId, isHost, onPlayAgain }: Podiu
               initial={{ opacity: 0, y: 24 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ delay: 0.14, duration: 0.32, ease: [0.16, 1, 0.3, 1] }}
-              className="arcade-surface rounded-2xl p-4 text-center sm:p-5"
+              className={`${
+                isStreamerMode ? 'streamer-surface' : 'arcade-surface'
+              } rounded-2xl p-4 text-center sm:p-5`}
             >
               <span className="font-mono text-xs font-bold text-slate-300">2E PLACE</span>
               <p className="mt-1.5 truncate font-display text-lg font-bold text-white sm:mt-2 sm:text-xl">
@@ -140,7 +142,11 @@ export function PodiumView({ room, currentPlayerId, isHost, onPlayAgain }: Podiu
               initial={{ opacity: 0, y: 28, scale: 0.96 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
               transition={{ delay: 0.05, duration: 0.36, ease: [0.16, 1, 0.3, 1] }}
-              className="arcade-surface rounded-2xl border-amber-400/60 bg-amber-400/10 p-5 text-center shadow-[0_0_50px_-14px_rgba(251,191,36,0.45)] sm:p-6 sm:pb-9"
+              className={`rounded-2xl p-5 text-center sm:p-6 sm:pb-9 ${
+                isStreamerMode
+                  ? 'streamer-surface border-amber-400/45 bg-[#1F1F23]'
+                  : 'arcade-surface border-amber-400/60 bg-amber-400/10 shadow-[0_0_50px_-14px_rgba(251,191,36,0.45)]'
+              }`}
             >
               <Crown className="mx-auto h-8 w-8 text-amber-400 sm:h-9 sm:w-9" />
               <span className="mt-1.5 block font-mono text-xs font-bold text-amber-400 sm:mt-2">
@@ -162,7 +168,9 @@ export function PodiumView({ room, currentPlayerId, isHost, onPlayAgain }: Podiu
               initial={{ opacity: 0, y: 24 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ delay: 0.22, duration: 0.32, ease: [0.16, 1, 0.3, 1] }}
-              className="arcade-surface rounded-2xl p-4 text-center sm:p-5"
+              className={`${
+                isStreamerMode ? 'streamer-surface' : 'arcade-surface'
+              } rounded-2xl p-4 text-center sm:p-5`}
             >
               <span className="font-mono text-xs font-bold text-amber-600">3E PLACE</span>
               <p className="mt-1.5 truncate font-display text-lg font-bold text-white sm:mt-2 sm:text-xl">
@@ -180,7 +188,7 @@ export function PodiumView({ room, currentPlayerId, isHost, onPlayAgain }: Podiu
       <section className={`${isStreamerMode ? 'streamer-surface' : 'arcade-surface'} mt-6 rounded-2xl p-4 sm:mt-8 sm:p-6`}>
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-3 sm:pb-3.5">
           <div className="flex items-center gap-2">
-            <Trophy className={`h-4 w-4 ${isStreamerMode ? 'text-purple-300' : 'text-amber-400'}`} />
+            <Trophy className={`h-4 w-4 ${isStreamerMode ? 'text-[#A970FF]' : 'text-amber-400'}`} />
             <h2 className="font-display text-base font-bold text-white">
               {isStreamerMode ? 'Top du Chat Twitch' : 'Classement complet'}
             </h2>
@@ -190,7 +198,7 @@ export function PodiumView({ room, currentPlayerId, isHost, onPlayAgain }: Podiu
             const myRank = me?.rank ?? (ranked.findIndex((p) => p.id === currentPlayerId) + 1 || null);
             if (!myRank) return null;
             return (
-              <span className={`font-mono text-xs font-bold tabular-nums ${isStreamerMode ? 'text-purple-300' : 'text-sky-400'}`}>
+              <span className={`font-mono text-xs font-bold tabular-nums ${isStreamerMode ? 'text-[#A970FF]' : 'text-sky-400'}`}>
                 Votre rang : #{myRank} / {totalCount}
               </span>
             );
@@ -207,9 +215,11 @@ export function PodiumView({ room, currentPlayerId, isHost, onPlayAgain }: Podiu
                 className={`flex items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 sm:px-4 sm:py-3 ${
                   isMe
                     ? isStreamerMode
-                      ? 'border-purple-400/55 bg-purple-500/15'
+                      ? 'border-[#9146FF]/45 bg-[#1F1F23]'
                       : 'border-sky-400/50 bg-sky-400/12'
-                    : 'border-white/10 bg-[#070A10]/75'
+                    : isStreamerMode
+                      ? 'border-white/8 bg-[#0E0E10]'
+                      : 'border-white/10 bg-[#070A10]/75'
                 }`}
               >
                 <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
@@ -221,7 +231,7 @@ export function PodiumView({ room, currentPlayerId, isHost, onPlayAgain }: Podiu
                     {isMe ? ' (Vous)' : ''}
                   </span>
                 </div>
-                <span className={`shrink-0 font-mono text-sm font-extrabold tabular-nums ${isStreamerMode ? 'text-purple-300' : 'text-amber-400'}`}>
+                <span className={`shrink-0 font-mono text-sm font-extrabold tabular-nums ${isStreamerMode ? 'text-[#A970FF]' : 'text-amber-400'}`}>
                   {player.score.toLocaleString('fr-FR')} pts
                 </span>
               </li>

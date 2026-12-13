@@ -100,7 +100,7 @@ function StepperControl({
 }) {
   const plusClass =
     accent === 'purple'
-      ? 'bg-purple-500 text-white hover:bg-purple-400'
+      ? 'bg-[#9146FF] text-white hover:bg-[#772CE8]'
       : accent === 'sky'
         ? 'bg-sky-400 text-slate-950 hover:bg-sky-300'
         : 'bg-amber-400 text-slate-950 hover:bg-amber-300';
@@ -117,7 +117,11 @@ function StepperControl({
         <Minus className="h-3.5 w-3.5" />
       </button>
 
-      <div className="flex items-center overflow-hidden rounded-lg border border-white/12 bg-[#070A12]">
+      <div
+        className={`flex items-center overflow-hidden rounded-lg border border-white/12 ${
+          accent === 'purple' ? 'bg-[#0E0E10]' : 'bg-[#070A12]'
+        }`}
+      >
         <span className="min-w-[38px] px-2 py-1.5 text-center font-mono text-sm font-extrabold tabular-nums text-white sm:min-w-[42px] sm:px-2.5">
           {value}
         </span>
@@ -166,9 +170,11 @@ function ToggleSwitch({
       } ${
         checked
           ? accent === 'purple'
-            ? 'bg-purple-500'
+            ? 'bg-[#9146FF]'
             : 'bg-amber-400'
-          : 'bg-slate-700/80'
+          : accent === 'purple'
+            ? 'bg-white/15'
+            : 'bg-slate-700/80'
       } ${disabled ? 'cursor-default opacity-75' : 'cursor-pointer'}`}
     >
       <span
@@ -308,13 +314,13 @@ export function LobbySettingsView({
             className={`rounded-full border px-2.5 py-0.5 font-mono text-[11px] font-bold tabular-nums transition-colors ${
               allInGroup
                 ? isStreamerMode
-                  ? 'border-purple-400/45 bg-purple-500/20 text-purple-200'
+                  ? 'border-[#9146FF]/45 bg-[#9146FF]/15 text-[#C4B5FD]'
                   : 'border-amber-400/35 bg-amber-400/12 text-amber-300'
                 : 'border-white/15 bg-white/[0.04] text-slate-400'
             } ${
               isHost
                 ? isStreamerMode
-                  ? 'cursor-pointer hover:border-purple-400/75'
+                  ? 'cursor-pointer hover:border-[#9146FF]/75'
                   : 'cursor-pointer hover:border-amber-400/65'
                 : 'cursor-default'
             }`}
@@ -333,16 +339,18 @@ export function LobbySettingsView({
               <div
                 key={cat}
                 onClick={() => isHost && toggleCategory(cat)}
-                className={`flex items-center justify-between gap-3 rounded-2xl border px-3.5 py-2.5 transition-all ${
+                className={`flex items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 transition-all ${
                   enabled
                     ? isStreamerMode
-                      ? 'border-purple-400/40 bg-purple-500/10'
+                      ? 'border-white/12 bg-[#1F1F23]'
                       : 'border-amber-400/35 bg-amber-400/[0.06]'
-                    : 'border-white/10 bg-[#080B14]/70 opacity-60'
+                    : isStreamerMode
+                      ? 'border-white/[0.06] bg-[#0E0E10] opacity-55'
+                      : 'border-white/10 bg-[#080B14]/70 opacity-60'
                 } ${
                   isHost
                     ? isStreamerMode
-                      ? 'cursor-pointer hover:border-purple-400/70'
+                      ? 'cursor-pointer hover:border-white/25'
                       : 'cursor-pointer hover:border-amber-400/60'
                     : 'cursor-default'
                 }`}
@@ -352,7 +360,7 @@ export function LobbySettingsView({
                     className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border text-base transition-colors ${
                       enabled
                         ? isStreamerMode
-                          ? 'border-purple-400/30 bg-purple-500/15'
+                          ? 'border-white/10 bg-[#26262C]'
                           : 'border-amber-400/20 bg-amber-400/12'
                         : 'border-white/10 bg-white/[0.04]'
                     }`}
@@ -401,7 +409,7 @@ export function LobbySettingsView({
           <button
             type="button"
             onClick={onBackToSalon}
-            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-white/15 bg-white/5 text-slate-200 hover:border-amber-400/50 hover:text-white transition-colors cursor-pointer sm:h-10 sm:w-10"
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-white/15 bg-white/5 text-slate-200 hover:border-white/30 hover:text-white transition-colors cursor-pointer sm:h-10 sm:w-10"
             aria-label="Retour au salon"
             title="Retour au salon"
           >
@@ -418,7 +426,7 @@ export function LobbySettingsView({
                     : 'Réglages en direct'}
               </h1>
               {isStreamerMode && (
-                <span className="rounded-md border border-purple-400/40 bg-purple-500/20 px-2 py-0.5 font-mono text-[10px] font-bold uppercase tracking-wider text-purple-200">
+                <span className="font-mono text-xs font-bold text-[#A970FF]">
                   #{room.streamerChannel}
                 </span>
               )}
@@ -432,7 +440,7 @@ export function LobbySettingsView({
                     : 'Sauvegarde automatique'
                 : `Configuré par ${hostNickname}`}
               <span aria-hidden="true" className="mx-1.5 text-slate-600 sm:mx-2">·</span>
-              <span className={`tabular-nums ${isStreamerMode ? 'text-purple-300' : 'text-sky-400'}`}>
+              <span className={`tabular-nums ${isStreamerMode ? 'text-[#A970FF]' : 'text-sky-400'}`}>
                 {connectedPlayersCount} {isStreamerMode ? 'participant' : 'joueur'}
                 {connectedPlayersCount > 1 ? 's' : ''}
               </span>
@@ -447,7 +455,7 @@ export function LobbySettingsView({
             onClick={onStartGame}
             className={`${
               isStreamerMode ? 'arcade-btn-twitch' : 'arcade-btn-amber'
-            } inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl px-5 py-2.5 text-xs font-extrabold disabled:cursor-not-allowed disabled:opacity-45 whitespace-nowrap shrink-0 cursor-pointer sm:w-auto sm:py-2`}
+            } inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl px-5 py-2.5 text-xs font-bold disabled:cursor-not-allowed disabled:opacity-45 whitespace-nowrap shrink-0 cursor-pointer sm:w-auto sm:py-2`}
           >
             <Play className="h-3.5 w-3.5 fill-current" />
             <span>Lancer ({loadedQuestionCount})</span>
@@ -457,7 +465,7 @@ export function LobbySettingsView({
 
       {/* SECTION 1: Clean List Settings Card */}
       <section className={`${isStreamerMode ? 'streamer-surface' : 'arcade-surface'} rounded-2xl p-3 sm:p-5`}>
-        <div className="divide-y divide-white/8 rounded-xl border border-white/10 bg-[#080B14]/55">
+        <div className={`divide-y divide-white/[0.07] rounded-xl border border-white/[0.08] ${isStreamerMode ? 'bg-[#0E0E10]' : 'bg-[#080B14]/55'}`}>
           {/* Nombre de questions */}
           <div className="flex items-center justify-between gap-2.5 px-3 py-3 sm:px-4">
             <p className="min-w-0 flex-1 text-sm font-bold text-white">Nombre de questions</p>
@@ -533,7 +541,7 @@ export function LobbySettingsView({
                 Auto : 5 sec après la révélation
               </p>
             </div>
-            <div className="grid w-full grid-cols-2 gap-1 rounded-xl border border-white/10 bg-[#070A12] p-1 sm:w-auto sm:min-w-[220px]">
+            <div className={`grid w-full grid-cols-2 gap-1 rounded-xl border border-white/10 p-1 sm:w-auto sm:min-w-[220px] ${isStreamerMode ? 'bg-[#18181B]' : 'bg-[#070A12]'}`}>
               <button
                 type="button"
                 disabled={!isHost}
@@ -541,7 +549,7 @@ export function LobbySettingsView({
                 className={`min-h-[38px] rounded-lg px-3 py-1.5 text-xs font-bold transition-colors sm:min-h-0 ${
                   localSettings.advanceMode === 'auto'
                     ? isStreamerMode
-                      ? 'bg-purple-500 text-white'
+                      ? 'bg-[#9146FF] text-white'
                       : 'bg-amber-400 text-slate-950'
                     : 'text-slate-300'
                 } ${isHost ? 'cursor-pointer hover:text-white' : 'cursor-default'}`}
@@ -555,7 +563,7 @@ export function LobbySettingsView({
                 className={`min-h-[38px] rounded-lg px-3 py-1.5 text-xs font-bold transition-colors sm:min-h-0 ${
                   localSettings.advanceMode === 'manual'
                     ? isStreamerMode
-                      ? 'bg-purple-500 text-white'
+                      ? 'bg-[#9146FF] text-white'
                       : 'bg-amber-400 text-slate-950'
                     : 'text-slate-300'
                 } ${isHost ? 'cursor-pointer hover:text-white' : 'cursor-default'}`}
@@ -569,10 +577,10 @@ export function LobbySettingsView({
           {isStreamerMode && (
             <div className="flex items-center justify-between gap-3 px-3.5 py-3 sm:px-4">
               <div className="min-w-0 flex-1">
-                <p className="text-sm font-bold text-purple-200">
+                <p className="text-sm font-bold text-[#EFEFF1]">
                   Masquer mon choix pendant le chrono
                 </p>
-                <p className="text-xs text-slate-400">
+                <p className="text-xs text-[#ADADB8]">
                   Empêche le chat de voir votre réponse à l’écran avant la révélation
                 </p>
               </div>
@@ -597,7 +605,7 @@ export function LobbySettingsView({
                 {TOLERANCE_INFO[localSettings.freeTextTolerance].description}
               </p>
             </div>
-            <div className="grid w-full grid-cols-3 gap-1 rounded-xl border border-white/10 bg-[#070A12] p-1 sm:w-auto sm:min-w-[260px]">
+            <div className={`grid w-full grid-cols-3 gap-1 rounded-xl border border-white/10 p-1 sm:w-auto sm:min-w-[260px] ${isStreamerMode ? 'bg-[#18181B]' : 'bg-[#070A12]'}`}>
               {(['strict', 'normal', 'permissive'] as FreeTextTolerance[]).map((mode) => {
                 const active = localSettings.freeTextTolerance === mode;
                 return (
@@ -609,7 +617,7 @@ export function LobbySettingsView({
                     className={`min-h-[38px] rounded-lg px-2.5 py-1.5 text-xs font-bold transition-colors sm:min-h-0 ${
                       active
                         ? isStreamerMode
-                          ? 'bg-purple-500 text-white'
+                          ? 'bg-[#9146FF] text-white'
                           : 'bg-amber-400 text-slate-950'
                         : 'text-slate-300'
                     } ${isHost ? 'cursor-pointer hover:text-white' : 'cursor-default'}`}
@@ -689,7 +697,7 @@ export function LobbySettingsView({
               <span aria-hidden="true" className="mx-1.5 text-slate-600">·</span>
               {liveAvailableCount} q. dispo
               <span aria-hidden="true" className="mx-1.5 text-slate-600">·</span>
-              <strong className={isStreamerMode ? 'text-purple-300' : 'text-amber-400'}>
+              <strong className={isStreamerMode ? 'text-[#A970FF]' : 'text-amber-400'}>
                 {loadedQuestionCount}
               </strong>{' '}
               chargée(s)
@@ -701,9 +709,9 @@ export function LobbySettingsView({
               <button
                 type="button"
                 onClick={activateAllCategories}
-                className={`min-h-[38px] rounded-lg px-3 py-1.5 text-xs font-extrabold transition-colors cursor-pointer ${
+                className={`min-h-[38px] rounded-lg px-3 py-1.5 text-xs font-bold transition-colors cursor-pointer ${
                   isStreamerMode
-                    ? 'bg-purple-500 text-white hover:bg-purple-400'
+                    ? 'bg-[#9146FF] text-white hover:bg-[#772CE8]'
                     : 'bg-sky-400 text-slate-950 hover:bg-sky-300'
                 }`}
               >

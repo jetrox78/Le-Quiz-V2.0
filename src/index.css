@@ -92,29 +92,40 @@
 }
 
 .streamer-surface {
-  background: linear-gradient(180deg, rgba(35, 20, 62, 0.86) 0%, rgba(14, 16, 30, 0.9) 100%);
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
-  border: 1px solid rgba(168, 85, 247, 0.36);
-  box-shadow: 0 24px 60px -16px rgba(88, 28, 135, 0.45);
+  background: rgba(24, 24, 27, 0.94);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow: 0 14px 36px -14px rgba(0, 0, 0, 0.65);
 }
 
 .arcade-btn-twitch {
-  background: linear-gradient(180deg, #A970FF 0%, #9146FF 100%);
+  background: #9146FF;
   color: #FFFFFF;
-  box-shadow: 0 4px 0 #5B21B6, 0 12px 26px -6px rgba(145, 70, 255, 0.42);
-  transition: transform 120ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 120ms cubic-bezier(0.16, 1, 0.3, 1), filter 120ms ease;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+  transition: background-color 140ms ease, transform 120ms cubic-bezier(0.16, 1, 0.3, 1), opacity 140ms ease;
 }
 
 .arcade-btn-twitch:hover:not(:disabled) {
-  filter: brightness(1.08);
+  background: #772CE8;
   transform: translateY(-1px);
-  box-shadow: 0 5px 0 #5B21B6, 0 16px 30px -6px rgba(145, 70, 255, 0.55);
 }
 
 .arcade-btn-twitch:active:not(:disabled) {
-  transform: translateY(3px);
-  box-shadow: 0 1px 0 #5B21B6, 0 4px 12px -4px rgba(145, 70, 255, 0.35);
+  transform: translateY(1px);
+}
+
+.streamer-btn-secondary {
+  background: #26262C;
+  color: #EFEFF1;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.streamer-btn-secondary:hover:not(:disabled) {
+  background: #323239;
+  border-color: rgba(255, 255, 255, 0.16);
+  color: #FFFFFF;
 }
 
 /* Custom slim arcade scrollbar */

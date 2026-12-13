@@ -42,18 +42,15 @@ export function LobbyChat({
         streamerMode ? 'streamer-surface' : 'arcade-surface'
       } flex h-[340px] flex-col rounded-2xl sm:h-[410px]`}
     >
-      <div className="flex items-center justify-between gap-2 border-b border-white/10 px-4 py-3">
+      <div className="flex items-center justify-between gap-2 border-b border-white/[0.08] px-4 py-3">
         <div className="flex min-w-0 items-center gap-2">
-          {streamerMode && (
-            <span className="h-2 w-2 shrink-0 rounded-full bg-purple-400" aria-hidden="true" />
-          )}
-          <h3 className="truncate font-display text-sm font-bold text-slate-100">
+          <h3 className="truncate font-display text-sm font-bold text-[#EFEFF1]">
             {streamerMode
               ? `Chat Twitch${streamerChannel ? ` · #${streamerChannel}` : ''}`
               : 'Chat du salon'}
           </h3>
         </div>
-        <span className="shrink-0 font-mono text-xs tabular-nums text-slate-400">
+        <span className="shrink-0 font-mono text-xs tabular-nums text-[#ADADB8]">
           {messages.filter((m) => !m.system).length} msg
         </span>
       </div>
@@ -74,7 +71,7 @@ export function LobbyChat({
                 key={msg.id}
                 initial={{ opacity: 0, x: -4 }}
                 animate={{ opacity: 1, x: 0 }}
-                className="text-xs italic text-slate-400"
+                className="text-xs italic text-[#ADADB8]/80"
               >
                 {msg.text}
               </motion.div>
@@ -91,7 +88,7 @@ export function LobbyChat({
               className="leading-snug break-words"
             >
               {msg.fromTwitch && (
-                <span className="mr-1.5 inline-block rounded bg-purple-500/25 px-1.5 py-0.5 align-middle font-mono text-[9px] font-bold uppercase tracking-wider text-purple-200">
+                <span className="mr-1.5 inline-block rounded bg-[#9146FF]/20 px-1.5 py-0.5 align-middle font-mono text-[9px] font-bold uppercase tracking-wider text-[#C4B5FD]">
                   Twitch
                 </span>
               )}
@@ -100,23 +97,23 @@ export function LobbyChat({
                   msg.isHost
                     ? 'text-amber-400'
                     : msg.fromTwitch
-                      ? 'text-purple-300'
+                      ? 'text-[#A970FF]'
                       : isMe
                         ? 'text-sky-400'
-                        : 'text-slate-100'
+                        : 'text-[#EFEFF1]'
                 }`}
               >
                 {msg.nickname}
                 {msg.isHost ? ' (Hôte)' : ''}
               </span>
               <span className="text-slate-500"> : </span>
-              <span className="text-slate-200">{msg.text}</span>
+              <span className="text-[#DADAE2]">{msg.text}</span>
             </motion.div>
           );
         })}
       </div>
 
-      <form onSubmit={handleSubmit} className="flex items-center gap-2 border-t border-white/10 p-3">
+      <form onSubmit={handleSubmit} className="flex items-center gap-2 border-t border-white/[0.08] p-3">
         <input
           type="text"
           maxLength={280}
@@ -125,7 +122,11 @@ export function LobbyChat({
           placeholder={
             streamerMode ? 'Note locale dans le salon...' : 'Écrire un message...'
           }
-          className="min-w-0 flex-1 rounded-xl border border-white/15 bg-[#070A10]/85 px-3.5 py-2.5 text-base text-white placeholder:text-slate-500 focus:border-purple-400 focus:outline-none sm:py-2 sm:text-sm"
+          className={`min-w-0 flex-1 rounded-xl border border-white/10 px-3.5 py-2.5 text-base text-white placeholder:text-slate-500 focus:outline-none sm:py-2 sm:text-sm ${
+            streamerMode
+              ? 'bg-[#0E0E10] focus:border-[#9146FF]'
+              : 'bg-[#070A10]/85 focus:border-amber-400'
+          }`}
         />
         <button
           type="submit"
@@ -133,7 +134,7 @@ export function LobbyChat({
           aria-label="Envoyer le message"
           className={`inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl transition-colors disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer sm:h-9 sm:w-9 ${
             streamerMode
-              ? 'bg-purple-500 text-white hover:bg-purple-400'
+              ? 'bg-[#9146FF] text-white hover:bg-[#772CE8]'
               : 'bg-amber-400 text-slate-950 hover:bg-amber-300'
           }`}
         >

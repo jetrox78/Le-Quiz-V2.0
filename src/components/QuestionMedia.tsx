@@ -433,7 +433,7 @@ export function QuestionMedia({
       <div
         className={`relative overflow-hidden rounded-2xl border p-4 sm:p-5 ${
           streamerMode
-            ? 'border-purple-400/35 bg-gradient-to-br from-[#16102C]/95 via-[#090B15] to-[#110C22]'
+            ? 'border-white/[0.08] bg-[#0E0E10]'
             : 'border-amber-400/25 bg-gradient-to-br from-[#121826]/95 via-[#090C14] to-[#0E1320]'
         }`}
       >
@@ -468,7 +468,7 @@ export function QuestionMedia({
               aria-label={playing ? 'Mettre en pause' : 'Lire l’extrait audio'}
               className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl transition-transform active:scale-95 cursor-pointer sm:h-12 sm:w-12 ${
                 streamerMode
-                  ? 'bg-[#9146FF] text-white shadow-[0_0_20px_rgba(145,70,255,0.45)] hover:bg-[#A855F7]'
+                  ? 'bg-[#9146FF] text-white hover:bg-[#772CE8]'
                   : 'bg-amber-400 text-slate-950 shadow-[0_0_20px_rgba(251,191,36,0.3)] hover:bg-amber-300'
               }`}
             >
@@ -483,7 +483,7 @@ export function QuestionMedia({
               <div className="flex items-center gap-2 text-xs font-semibold text-white sm:text-sm">
                 <Headphones
                   className={`h-4 w-4 shrink-0 ${
-                    streamerMode ? 'text-purple-300' : 'text-amber-400'
+                    streamerMode ? 'text-[#A970FF]' : 'text-amber-400'
                   }`}
                 />
                 <span className="truncate">
@@ -571,7 +571,7 @@ export function QuestionMedia({
               <div
                 className={`h-full rounded-full transition-[width] duration-75 ${
                   streamerMode
-                    ? 'bg-gradient-to-r from-[#9146FF] to-fuchsia-400'
+                    ? 'bg-[#9146FF]'
                     : 'bg-gradient-to-r from-amber-400 to-sky-400'
                 }`}
                 style={{ width: `${progressPct}%` }}
@@ -598,8 +598,8 @@ export function QuestionMedia({
             {duration > 0 && (
               <span
                 aria-hidden="true"
-                className={`pointer-events-none absolute top-1/2 h-3.5 w-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-[#070A10] shadow ${
-                  streamerMode ? 'bg-purple-300' : 'bg-amber-300'
+                className={`pointer-events-none absolute top-1/2 h-3.5 w-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-[#0E0E10] shadow ${
+                  streamerMode ? 'bg-[#C4B5FD]' : 'bg-amber-300'
                 }`}
                 style={{ left: `${progressPct}%` }}
               />
