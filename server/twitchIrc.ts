@@ -71,6 +71,12 @@ export function createTwitchIrcClient(options: TwitchIrcOptions): TwitchIrcClien
           continue;
         }
 
+        if (line === 'RECONNECT' || line.startsWith(':tmi.twitch.tv RECONNECT')) {
+          options.onStatus(false, `Reconnexion demandée par Twitch (#${channel})...`);
+          socket.close();
+          return;
+        }
+
         if (line.includes(' 366 ') || line.includes(` JOIN #${channel}`)) {
           options.onStatus(true, `Connecté en direct à #${channel}`);
           continue;
@@ -126,11 +132,11 @@ export function createTwitchIrcClient(options: TwitchIrcOptions): TwitchIrcClien
     socket.on('close', () => {
       if (closedByCaller) return;
       attempts += 1;
-      if (attempts > 5) {
+      if (attempts > 30) {
         options.onStatus(false, `Chat #${channel} déconnecté.`);
         return;
       }
-      const delayMs = Math.min(12000, 1500 * attempts);
+      const delayMs = Math.min(10000, 1000 * attempts);
       options.onStatus(false, `Reconnexion au chat #${channel}...`);
       reconnectTimer = setTimeout(connect, delayMs);
     });

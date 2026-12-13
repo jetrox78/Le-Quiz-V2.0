@@ -1,6 +1,6 @@
 import { Send } from 'lucide-react';
 import { motion } from 'motion/react';
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { ChatMessage } from '../shared/types.ts';
 
 interface LobbyChatProps {
@@ -21,12 +21,17 @@ export function LobbyChat({
   const [draft, setDraft] = useState('');
   const listRef = useRef<HTMLDivElement>(null);
 
+  const nonSystemCount = useMemo(
+    () => messages.reduce((acc, m) => (m.system ? acc : acc + 1), 0),
+    [messages],
+  );
+
   useEffect(() => {
     const el = listRef.current;
     if (el) {
       el.scrollTop = el.scrollHeight;
     }
-  }, [messages.length]);
+  }, [messages.length, messages[messages.length - 1]?.id]);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -35,6 +40,8 @@ export function LobbyChat({
     onSendMessage(trimmed);
     setDraft('');
   };
+
+  const skipItemAnimation = streamerMode || messages.length > 25;
 
   return (
     <div
@@ -55,7 +62,7 @@ export function LobbyChat({
           </h3>
         </div>
         <span className="shrink-0 font-mono text-xs tabular-nums text-[#ADADB8]">
-          {messages.filter((m) => !m.system).length} msg
+          {nonSystemCount} msg
         </span>
       </div>
 
@@ -70,6 +77,13 @@ export function LobbyChat({
 
         {messages.map((msg) => {
           if (msg.system) {
+            if (skipItemAnimation) {
+              return (
+                <div key={msg.id} className="text-xs italic text-[#ADADB8]/80">
+                  {msg.text}
+                </div>
+              );
+            }
             return (
               <motion.div
                 key={msg.id}
@@ -83,14 +97,8 @@ export function LobbyChat({
           }
 
           const isMe = msg.playerId === currentPlayerId;
-          return (
-            <motion.div
-              key={msg.id}
-              initial={{ opacity: 0, y: 4 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.14 }}
-              className="leading-snug break-words"
-            >
+          const content = (
+            <>
               {msg.fromTwitch && (
                 <span className="mr-1.5 inline-block rounded bg-[#9146FF]/20 px-1.5 py-0.5 align-middle font-mono text-[9px] font-bold uppercase tracking-wider text-[#C4B5FD]">
                   Twitch
@@ -112,6 +120,26 @@ export function LobbyChat({
               </span>
               <span className="text-slate-500"> : </span>
               <span className="text-[#DADAE2]">{msg.text}</span>
+            </>
+          );
+
+          if (skipItemAnimation) {
+            return (
+              <div key={msg.id} className="leading-snug break-words">
+                {content}
+              </div>
+            );
+          }
+
+          return (
+            <motion.div
+              key={msg.id}
+              initial={{ opacity: 0, y: 4 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.14 }}
+              className="leading-snug break-words"
+            >
+              {content}
             </motion.div>
           );
         })}

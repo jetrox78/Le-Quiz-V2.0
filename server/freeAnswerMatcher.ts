@@ -103,6 +103,15 @@ export function damerauLevenshtein(a: string, b: string): number {
   return dp[m][n];
 }
 
+function damerauLevenshteinBounded(a: string, b: string, maxDist: number): number {
+  const m = a.length;
+  const n = b.length;
+  if (Math.abs(m - n) > maxDist) return maxDist + 1;
+  if (m === 0) return n;
+  if (n === 0) return m;
+  return damerauLevenshtein(a, b);
+}
+
 function maxAllowedTypos(expectedLength: number, typoDisabled?: boolean): number {
   if (typoDisabled) return 0;
   if (expectedLength <= 3) return 0;
@@ -121,12 +130,13 @@ function extractNumbers(cleaned: string): string[] {
   return cleaned.match(/\d+/g) ?? [];
 }
 
-function numbersMatchExactly(cleanUser: string, cleanExpected: string): boolean {
-  const userNums = extractNumbers(cleanUser);
-  const expectedNums = extractNumbers(cleanExpected);
+function numbersMatchArrays(userNums: string[], expectedNums: string[]): boolean {
   if (userNums.length === 0 && expectedNums.length === 0) return true;
   if (userNums.length !== expectedNums.length) return false;
-  return userNums.every((n, i) => n === expectedNums[i]);
+  for (let i = 0; i < userNums.length; i++) {
+    if (userNums[i] !== expectedNums[i]) return false;
+  }
+  return true;
 }
 
 function isDigitsOnly(cleaned: string): boolean {
@@ -180,46 +190,135 @@ function isImportantExpectedWord(word: string, ambiguousWords?: Set<string>): bo
   return true;
 }
 
-function matchesSingleCandidate(
-  cleanUser: string,
-  expectedRaw: string,
-  tolerance: FreeTextTolerance,
+interface PreparedCandidate {
+  cleanExpected: string;
+  digitsOnly: boolean;
+  expectedNums: string[];
+  gluedExpected: string;
+  allowedFullDefault: number;
+  allowedGluedDefault: number;
+  expectedWords: string[];
+  expectedImportantWords: Array<{ word: string; maxTypos: number }>;
+  expectedOtherWords: Array<{ word: string; maxTypos: number }>;
+  expectedNonFillerCount: number;
+}
+
+const EMPTY_AMBIGUOUS_SET = new Set<string>();
+const preparedCandidateCache = new WeakMap<
+  Set<string>,
+  WeakMap<string[], PreparedCandidate[]>
+>();
+
+function buildPreparedCandidates(
+  accepted: string[],
+  ambiguousWords: Set<string>,
+): PreparedCandidate[] {
+  const result: PreparedCandidate[] = [];
+  for (const expectedRaw of accepted) {
+    const cleanExpected = cleanAnswerText(expectedRaw);
+    if (!cleanExpected) continue;
+    const gluedExpected = glueWords(cleanExpected);
+    const allowedFullDefault = maxAllowedTypos(cleanExpected.length, false);
+    const allowedGluedDefault = Math.min(
+      allowedFullDefault,
+      maxAllowedTypos(gluedExpected.length, false),
+    );
+    const expectedWords = cleanExpected.split(' ').filter(Boolean);
+    const expectedImportantWords: Array<{ word: string; maxTypos: number }> = [];
+    const expectedOtherWords: Array<{ word: string; maxTypos: number }> = [];
+    let expectedNonFillerCount = 0;
+
+    for (const w of expectedWords) {
+      if (w.length >= 3 && !CONVERSATIONAL_FILLERS.has(w)) {
+        expectedNonFillerCount += 1;
+      }
+      if (isImportantExpectedWord(w, ambiguousWords)) {
+        expectedImportantWords.push({ word: w, maxTypos: maxAllowedTypos(w.length, false) });
+      } else if (w.length >= 3) {
+        expectedOtherWords.push({ word: w, maxTypos: maxAllowedTypos(w.length, false) });
+      }
+    }
+
+    result.push({
+      cleanExpected,
+      digitsOnly: isDigitsOnly(cleanExpected),
+      expectedNums: extractNumbers(cleanExpected),
+      gluedExpected,
+      allowedFullDefault,
+      allowedGluedDefault,
+      expectedWords,
+      expectedImportantWords,
+      expectedOtherWords,
+      expectedNonFillerCount,
+    });
+  }
+  return result;
+}
+
+function getPreparedCandidates(
+  accepted: string[],
   ambiguousWords?: Set<string>,
+): PreparedCandidate[] {
+  const ambKey = ambiguousWords ?? EMPTY_AMBIGUOUS_SET;
+  let byAccepted = preparedCandidateCache.get(ambKey);
+  if (!byAccepted) {
+    byAccepted = new WeakMap<string[], PreparedCandidate[]>();
+    preparedCandidateCache.set(ambKey, byAccepted);
+  }
+  let cached = byAccepted.get(accepted);
+  if (!cached) {
+    cached = buildPreparedCandidates(accepted, ambKey);
+    byAccepted.set(accepted, cached);
+  }
+  return cached;
+}
+
+interface PreparedUserInput {
+  cleanUser: string;
+  digitsOnly: boolean;
+  userNums: string[];
+  gluedUser: string;
+  userWords: string[];
+  userSignificantWords: string[];
+}
+
+function matchesPreparedCandidate(
+  user: PreparedUserInput,
+  cand: PreparedCandidate,
+  tolerance: FreeTextTolerance,
   typoDisabled?: boolean,
 ): boolean {
-  const cleanExpected = cleanAnswerText(expectedRaw);
-  if (!cleanExpected) return false;
-
   // 2. EXACT (tous les modes)
-  if (cleanUser === cleanExpected) return true;
+  if (user.cleanUser === cand.cleanExpected) return true;
 
   // Strict mode stops after exact cleaned comparison
   if (tolerance === 'strict') return false;
 
   // Numbers guard: digits-only answers must be exact, and all numbers in an answer must match exactly
-  if (isDigitsOnly(cleanExpected) || isDigitsOnly(cleanUser)) return false;
-  if (!numbersMatchExactly(cleanUser, cleanExpected)) return false;
+  if (cand.digitsOnly || user.digitsOnly) return false;
+  if (!numbersMatchArrays(user.userNums, cand.expectedNums)) return false;
 
   // 3. MOTS COLLÉS (Normal et Permissif)
-  const gluedUser = glueWords(cleanUser);
-  const gluedExpected = glueWords(cleanExpected);
-  if (gluedUser.length > 0 && gluedExpected.length > 0) {
-    if (gluedUser === gluedExpected) return true;
+  if (user.gluedUser.length > 0 && cand.gluedExpected.length > 0) {
+    if (user.gluedUser === cand.gluedExpected) return true;
   }
 
   // 4. FAUTES DE FRAPPE (Normal et Permissif) — skipped if typoDisabled on question
   if (!typoDisabled) {
-    const allowedFull = maxAllowedTypos(cleanExpected.length, typoDisabled);
-    if (allowedFull > 0 && damerauLevenshtein(cleanUser, cleanExpected) <= allowedFull) {
+    if (
+      cand.allowedFullDefault > 0 &&
+      damerauLevenshteinBounded(user.cleanUser, cand.cleanExpected, cand.allowedFullDefault) <=
+        cand.allowedFullDefault
+    ) {
       return true;
     }
 
-    if (gluedUser.length > 0 && gluedExpected.length > 0) {
-      const allowedGlued = Math.min(
-        allowedFull,
-        maxAllowedTypos(gluedExpected.length, typoDisabled),
-      );
-      if (allowedGlued > 0 && damerauLevenshtein(gluedUser, gluedExpected) <= allowedGlued) {
+    if (user.gluedUser.length > 0 && cand.gluedExpected.length > 0) {
+      if (
+        cand.allowedGluedDefault > 0 &&
+        damerauLevenshteinBounded(user.gluedUser, cand.gluedExpected, cand.allowedGluedDefault) <=
+          cand.allowedGluedDefault
+      ) {
         return true;
       }
     }
@@ -228,64 +327,43 @@ function matchesSingleCandidate(
   // 5. UN SEUL MOT (Permissif only, skipped when typo tolerance is disabled on the question)
   if (typoDisabled || tolerance !== 'permissive') return false;
 
-  const userWords = cleanUser.split(' ').filter(Boolean);
-  const expectedWords = cleanExpected.split(' ').filter(Boolean);
-  if (userWords.length <= 1 && expectedWords.length <= 1) {
+  if (user.userWords.length <= 1 && cand.expectedWords.length <= 1) {
     return false;
   }
 
-  const expectedImportantWords = expectedWords.filter((w) =>
-    isImportantExpectedWord(w, ambiguousWords),
-  );
-  if (expectedImportantWords.length === 0) return false;
-
-  // Significant user words (excluding articles, fillers, generic descriptors, <=2 char initials, and numbers)
-  const userSignificantWords = userWords.filter(
-    (w) =>
-      w.length >= 3 &&
-      !/^\d+$/.test(w) &&
-      !CONVERSATIONAL_FILLERS.has(w) &&
-      !DESCRIPTOR_WORDS.has(w),
-  );
-  if (userSignificantWords.length === 0) return false;
+  if (cand.expectedImportantWords.length === 0) return false;
+  if (user.userSignificantWords.length === 0) return false;
 
   let matchedImportantCount = 0;
   let matchedAnyExpectedCount = 0;
-  const unrelatedWords: string[] = [];
+  let unrelatedCount = 0;
 
-  for (const uw of userSignificantWords) {
-    const matchesImportant = expectedImportantWords.some(
-      (ew) => damerauLevenshtein(uw, ew) <= maxAllowedTypos(ew.length, typoDisabled),
+  for (const uw of user.userSignificantWords) {
+    const matchesImportant = cand.expectedImportantWords.some(
+      (ew) => damerauLevenshteinBounded(uw, ew.word, ew.maxTypos) <= ew.maxTypos,
     );
     const matchesAnyExpected =
       matchesImportant ||
-      expectedWords.some(
-        (ew) =>
-          ew.length >= 3 &&
-          damerauLevenshtein(uw, ew) <= maxAllowedTypos(ew.length, typoDisabled),
+      cand.expectedOtherWords.some(
+        (ew) => damerauLevenshteinBounded(uw, ew.word, ew.maxTypos) <= ew.maxTypos,
       );
 
     if (matchesImportant) matchedImportantCount += 1;
     if (matchesAnyExpected) {
       matchedAnyExpectedCount += 1;
     } else {
-      unrelatedWords.push(uw);
+      unrelatedCount += 1;
+      if (unrelatedCount >= 2) return false;
     }
   }
 
   if (matchedImportantCount < 1) return false;
 
-  // Guard against adding multiple unrelated names/words (e.g. "Picasso Monet Vinci", "France Espagne Italie")
-  if (unrelatedWords.length >= 2) return false;
-
   // Also reject 1 unrelated non-descriptor word when:
   // - user tried to hedge with 2 answers for a 1-word answer (e.g. "France Espagne" for "France")
   // - OR user wrote a conflicting word while leaving expected words unmatched (e.g. "Frank Einstein" for "Albert Einstein")
-  if (unrelatedWords.length === 1) {
-    const expectedNonFillerCount = expectedWords.filter(
-      (w) => w.length >= 3 && !CONVERSATIONAL_FILLERS.has(w),
-    ).length;
-    if (expectedWords.length <= 1 || matchedAnyExpectedCount < expectedNonFillerCount) {
+  if (unrelatedCount === 1) {
+    if (cand.expectedWords.length <= 1 || matchedAnyExpectedCount < cand.expectedNonFillerCount) {
       return false;
     }
   }
@@ -304,19 +382,50 @@ export function isFreeAnswerMatch(
   accepted: string[],
   options: FreeAnswerMatchOptions | FreeTextTolerance = 'permissive',
 ): boolean {
+  if (!accepted || accepted.length === 0) return false;
   const opts: FreeAnswerMatchOptions =
     typeof options === 'string' ? { tolerance: options } : options;
   const tolerance = opts.tolerance ?? 'permissive';
   const cleanUser = cleanAnswerText(userInput);
   if (!cleanUser) return false;
 
-  for (const candidate of accepted) {
+  const candidates = getPreparedCandidates(accepted, opts.ambiguousWords);
+  if (candidates.length === 0) return false;
+
+  // Ultra-fast exact pass before computing glued/numbers/tokens
+  for (let i = 0; i < candidates.length; i++) {
+    if (cleanUser === candidates[i].cleanExpected) return true;
+  }
+  if (tolerance === 'strict') return false;
+
+  const userWords = cleanUser.split(' ').filter(Boolean);
+  const userSignificantWords: string[] = [];
+  for (const w of userWords) {
     if (
-      matchesSingleCandidate(
-        cleanUser,
-        candidate,
+      w.length >= 3 &&
+      !/^\d+$/.test(w) &&
+      !CONVERSATIONAL_FILLERS.has(w) &&
+      !DESCRIPTOR_WORDS.has(w)
+    ) {
+      userSignificantWords.push(w);
+    }
+  }
+
+  const preparedUser: PreparedUserInput = {
+    cleanUser,
+    digitsOnly: isDigitsOnly(cleanUser),
+    userNums: extractNumbers(cleanUser),
+    gluedUser: glueWords(cleanUser),
+    userWords,
+    userSignificantWords,
+  };
+
+  for (let i = 0; i < candidates.length; i++) {
+    if (
+      matchesPreparedCandidate(
+        preparedUser,
+        candidates[i],
         tolerance,
-        opts.ambiguousWords,
         opts.disableTypoTolerance,
       )
     ) {

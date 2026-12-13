@@ -211,6 +211,17 @@ function QuizClientApp() {
       });
     });
 
+    socket.on('chat:batch', (batch: ChatMessage[]) => {
+      if (!Array.isArray(batch) || batch.length === 0) return;
+      setRoom((prev) => {
+        if (!prev) return prev;
+        const existingIds = new Set(prev.chat.map((m) => m.id));
+        const fresh = batch.filter((m) => !existingIds.has(m.id));
+        if (fresh.length === 0) return prev;
+        return { ...prev, chat: [...prev.chat, ...fresh].slice(-80) };
+      });
+    });
+
     socket.on('room:kicked', ({ reason }: { reason?: string }) => {
       clearSession();
       setRoom(null);

@@ -149,8 +149,17 @@ const TWITCH_SIM_LOBBY_MESSAGES = [
   'Le chat va tout casser',
 ];
 
+const MAX_AVATAR_CACHE_SIZE = 25000;
 const twitchAvatarCache = new Map<string, string>();
-const twitchAvatarPending = new Set<string>();
+const twitchAvatarFailedUntil = new Map<string, number>();
+
+function setTwitchAvatarCache(twitchUserId: string, imageUrl: string) {
+  if (twitchAvatarCache.size >= MAX_AVATAR_CACHE_SIZE) {
+    const oldestKey = twitchAvatarCache.keys().next().value;
+    if (oldestKey) twitchAvatarCache.delete(oldestKey);
+  }
+  twitchAvatarCache.set(twitchUserId, imageUrl);
+}
 
 function getFallbackAvatarUrl(seed: string): string {
   const safeSeed = encodeURIComponent(seed.trim().toLowerCase() || 'viewer');
@@ -254,6 +263,23 @@ interface InternalRoom {
   botTimers: ReturnType<typeof setTimeout>[];
   broadcastThrottleTimer?: ReturnType<typeof setTimeout>;
   lastBroadcastAt?: number;
+  avatarBatchQueue?: Map<string, string>;
+  avatarBatchTimer?: ReturnType<typeof setTimeout>;
+  avatarRateLimitedUntil?: number;
+  pendingChatBatch?: ChatMessage[];
+  chatBatchTimer?: ReturnType<typeof setTimeout>;
+  cachedQuestionStatsKey?: string;
+  cachedQuestionStats?: {
+    ravusQuestionsCount: number;
+    matchingCount: number;
+    matchingQuestionIds: string[];
+    categoryCounts: Record<string, number>;
+    difficultyCounts: Record<QuestionDifficulty, number>;
+  };
+  cachedAmbiguousKey?: string;
+  cachedAmbiguousWords?: Set<string>;
+  cachedSortedPlayers?: InternalPlayer[];
+  leaderboardDirty?: boolean;
   countdownTimer?: ReturnType<typeof setTimeout>;
   questionTimer?: ReturnType<typeof setTimeout>;
   autoAdvanceTimer?: ReturnType<typeof setTimeout>;
@@ -281,6 +307,7 @@ function generateId(prefix = 'id'): string {
 let postgresQuestions: QuizQuestion[] = [];
 let runtimeFallbackQuestions: QuizQuestion[] = [...PROTOTYPE_QUESTIONS];
 let globalAmbiguousAnswerWords = buildAmbiguousAnswerWords(PROTOTYPE_QUESTIONS);
+let questionBankVersion = 1;
 let postgresStatus: PostgresLoadStatus = {
   configured: false,
   connected: false,
@@ -305,7 +332,14 @@ function getRoomAmbiguousWords(room: InternalRoom): Set<string> {
   if (room.customQuestions.length === 0 && !room.useCustomBankOnly) {
     return globalAmbiguousAnswerWords;
   }
-  return buildAmbiguousAnswerWords(getRoomQuestionPool(room));
+  const cacheKey = `${questionBankVersion}:${room.useCustomBankOnly ? 1 : 0}:${room.customQuestions.length}`;
+  if (room.cachedAmbiguousKey === cacheKey && room.cachedAmbiguousWords) {
+    return room.cachedAmbiguousWords;
+  }
+  const computed = buildAmbiguousAnswerWords(getRoomQuestionPool(room));
+  room.cachedAmbiguousKey = cacheKey;
+  room.cachedAmbiguousWords = computed;
+  return computed;
 }
 
 function getCategoryCounts(pool: QuizQuestion[]): Record<string, number> {
@@ -515,7 +549,43 @@ function pickReplacementQuestion(
   return bestCandidates[Math.floor(Math.random() * bestCandidates.length)] ?? unused[0];
 }
 
-function buildRoomState(room: InternalRoom): RoomStatePayload {
+function comparePlayersForLeaderboard(a: InternalPlayer, b: InternalPlayer): number {
+  if (b.score !== a.score) return b.score - a.score;
+  return a.nickname < b.nickname ? -1 : a.nickname > b.nickname ? 1 : 0;
+}
+
+function getSortedRoomPlayers(room: InternalRoom): InternalPlayer[] {
+  if (!room.cachedSortedPlayers || room.leaderboardDirty) {
+    room.cachedSortedPlayers = Array.from(room.players.values()).sort(
+      comparePlayersForLeaderboard,
+    );
+    room.leaderboardDirty = false;
+  }
+  return room.cachedSortedPlayers;
+}
+
+function addPlayerToRoom(room: InternalRoom, player: InternalPlayer) {
+  room.players.set(player.id, player);
+  if (
+    room.phase === 'QUESTION' &&
+    player.score === 0 &&
+    room.cachedSortedPlayers &&
+    !room.leaderboardDirty &&
+    room.cachedSortedPlayers.length >= 25
+  ) {
+    room.cachedSortedPlayers.push(player);
+  } else {
+    room.leaderboardDirty = true;
+  }
+}
+
+function getCachedQuestionStats(room: InternalRoom) {
+  const diffs = room.settings.selectedDifficulties ?? ALL_DIFFICULTIES;
+  const statsKey = `${questionBankVersion}:${room.useCustomBankOnly ? 1 : 0}:${room.customQuestions.length}:${room.settings.ravusMode ? 1 : 0}:${room.settings.selectedCategories.join('\u0001')}:${diffs.join(',')}`;
+  if (room.cachedQuestionStatsKey === statsKey && room.cachedQuestionStats) {
+    return room.cachedQuestionStats;
+  }
+
   const pool = getRoomQuestionPool(room);
   const effectivePool = room.settings.ravusMode
     ? pool.filter((q) => !q.isRavus)
@@ -523,28 +593,38 @@ function buildRoomState(room: InternalRoom): RoomStatePayload {
   const ravusQuestionsCount = pool.filter((q) => q.isRavus).length;
   const selectedSet = new Set(room.settings.selectedCategories);
   const matchingQuestions = filterQuestionsBySettings(pool, room.settings);
-  const matchingCount = matchingQuestions.length;
-  const canSkipQuestion =
-    room.phase === 'QUESTION' &&
-    matchingQuestions.some((q) => !room.usedQuestionIds.has(q.id));
+  const stats = {
+    ravusQuestionsCount,
+    matchingCount: matchingQuestions.length,
+    matchingQuestionIds: matchingQuestions.map((q) => q.id),
+    categoryCounts: getCategoryCounts(effectivePool),
+    difficultyCounts: getDifficultyCounts(effectivePool, selectedSet),
+  };
+  room.cachedQuestionStatsKey = statsKey;
+  room.cachedQuestionStats = stats;
+  return stats;
+}
+
+function buildRoomState(room: InternalRoom): RoomStatePayload {
+  const stats = getCachedQuestionStats(room);
+  let canSkipQuestion = false;
+  if (room.phase === 'QUESTION') {
+    for (let i = 0; i < stats.matchingQuestionIds.length; i++) {
+      if (!room.usedQuestionIds.has(stats.matchingQuestionIds[i])) {
+        canSkipQuestion = true;
+        break;
+      }
+    }
+  }
   const activeQuestion =
-    room.phase === 'QUESTION' && room.deck[room.currentQuestionIndex]
+    (room.phase === 'QUESTION' || room.phase === 'REVEAL') && room.deck[room.currentQuestionIndex]
       ? sanitizeQuestion(room.deck[room.currentQuestionIndex])
-      : room.phase === 'REVEAL' && room.deck[room.currentQuestionIndex]
-        ? sanitizeQuestion(room.deck[room.currentQuestionIndex])
-        : null;
+      : null;
 
-  const allPlayers = Array.from(room.players.values());
-  const sortedAll = [...allPlayers].sort((a, b) => {
-    if (b.score !== a.score) return b.score - a.score;
-    return a.nickname.localeCompare(b.nickname);
-  });
-
+  const sortedAll = getSortedRoomPlayers(room);
   const totalPlayersCount = sortedAll.length;
-  const connectedPlayersCount = sortedAll.filter((p) => p.connected).length;
-  const answeredPlayersCount = sortedAll.filter(
-    (p) => p.connected && room.submissions.has(p.id),
-  ).length;
+  let connectedPlayersCount = 0;
+  let answeredPlayersCount = 0;
 
   const limit =
     room.phase === 'QUESTION' || room.phase === 'REVEAL'
@@ -554,7 +634,13 @@ function buildRoomState(room: InternalRoom): RoomStatePayload {
         : 24;
 
   const players: PlayerInfo[] = [];
-  sortedAll.forEach((p, idx) => {
+  for (let idx = 0; idx < sortedAll.length; idx++) {
+    const p = sortedAll[idx];
+    const hasAnswered = room.submissions.has(p.id);
+    if (p.connected) {
+      connectedPlayersCount += 1;
+      if (hasAnswered) answeredPlayersCount += 1;
+    }
     if (idx < limit || (!p.isBot && !p.isTwitchViewer) || p.isHost) {
       players.push({
         id: p.id,
@@ -568,12 +654,12 @@ function buildRoomState(room: InternalRoom): RoomStatePayload {
         score: p.score,
         streak: p.streak,
         lastDelta: p.lastDelta,
-        hasAnsweredCurrent: room.submissions.has(p.id),
+        hasAnsweredCurrent: hasAnswered,
         lastAnswerCorrect: p.lastAnswerCorrect,
         rank: idx + 1,
       });
     }
-  });
+  }
 
   return {
     code: room.code,
@@ -592,10 +678,10 @@ function buildRoomState(room: InternalRoom): RoomStatePayload {
     chat: room.chat.slice(-80),
     customBankCount: room.customQuestions.length,
     useCustomBankOnly: room.useCustomBankOnly,
-    availableQuestionsCount: matchingCount,
-    ravusQuestionsCount,
-    categoryCounts: getCategoryCounts(effectivePool),
-    difficultyCounts: getDifficultyCounts(effectivePool, selectedSet),
+    availableQuestionsCount: stats.matchingCount,
+    ravusQuestionsCount: stats.ravusQuestionsCount,
+    categoryCounts: stats.categoryCounts,
+    difficultyCounts: stats.difficultyCounts,
     currentQuestionIndex: room.currentQuestionIndex,
     totalQuestions: room.deck.length,
     countdownEndsAt: room.countdownEndsAt,
@@ -795,8 +881,11 @@ async function startServer() {
       postgresQuestions = fresh.questions;
       postgresStatus = fresh.status;
     }
+    questionBankVersion += 1;
     globalAmbiguousAnswerWords = buildAmbiguousAnswerWords(getGlobalQuestionBank());
     for (const room of rooms.values()) {
+      room.cachedQuestionStatsKey = undefined;
+      room.cachedAmbiguousKey = undefined;
       if (room.phase === 'LOBBY') {
         io.to(room.code).emit('room:state', buildRoomState(room));
       }
@@ -1372,6 +1461,19 @@ async function startServer() {
     room.botTimers = [];
   }
 
+  function clearRoomNetworkTimers(room: InternalRoom) {
+    if (room.avatarBatchTimer) {
+      clearTimeout(room.avatarBatchTimer);
+      room.avatarBatchTimer = undefined;
+    }
+    room.avatarBatchQueue?.clear();
+    if (room.chatBatchTimer) {
+      clearTimeout(room.chatBatchTimer);
+      room.chatBatchTimer = undefined;
+    }
+    room.pendingChatBatch = [];
+  }
+
   function clearRoomTimers(room: InternalRoom) {
     clearBotTimers(room);
     stopSimulatedTwitchLobbyChat(room);
@@ -1379,6 +1481,11 @@ async function startServer() {
       clearTimeout(room.broadcastThrottleTimer);
       room.broadcastThrottleTimer = undefined;
     }
+    if (room.chatBatchTimer) {
+      clearTimeout(room.chatBatchTimer);
+      room.chatBatchTimer = undefined;
+    }
+    room.pendingChatBatch = [];
     if (room.testAutoStartTimer) {
       clearTimeout(room.testAutoStartTimer);
       room.testAutoStartTimer = undefined;
@@ -1554,58 +1661,163 @@ async function startServer() {
     }
   }
 
+  function applyResolvedViewerAvatar(
+    room: InternalRoom,
+    playerId: string,
+    imageUrl: string,
+  ): boolean {
+    let updated = false;
+    const player = room.players.get(playerId);
+    if (player && player.avatarUrl !== imageUrl) {
+      player.avatarUrl = imageUrl;
+      updated = true;
+    }
+    if (room.reveal) {
+      if (room.reveal.fastestResponder?.playerId === playerId && room.reveal.fastestResponder.avatarUrl !== imageUrl) {
+        room.reveal.fastestResponder.avatarUrl = imageUrl;
+        updated = true;
+      }
+      const resultRow = room.reveal.playerResults.find((r) => r.playerId === playerId);
+      if (resultRow && resultRow.avatarUrl !== imageUrl) {
+        resultRow.avatarUrl = imageUrl;
+        updated = true;
+      }
+    }
+    return updated;
+  }
+
+  function scheduleAvatarBatchFlush(room: InternalRoom, delayMs: number) {
+    if (room.avatarBatchTimer || !room.avatarBatchQueue || room.avatarBatchQueue.size === 0) return;
+    room.avatarBatchTimer = setTimeout(() => {
+      room.avatarBatchTimer = undefined;
+      void flushTwitchAvatarBatch(room);
+    }, delayMs);
+  }
+
+  async function flushTwitchAvatarBatch(room: InternalRoom) {
+    if (!rooms.has(room.code) || !room.avatarBatchQueue || room.avatarBatchQueue.size === 0) return;
+    const now = Date.now();
+    if (room.avatarRateLimitedUntil && room.avatarRateLimitedUntil > now) {
+      scheduleAvatarBatchFlush(room, room.avatarRateLimitedUntil - now + 100);
+      return;
+    }
+
+    const clientId = process.env['TWITCH_CLIENT_ID']?.trim();
+    const token = room.twitchAccessToken;
+    if (!clientId || !token) {
+      room.avatarBatchQueue.clear();
+      return;
+    }
+
+    const batchEntries: Array<[string, string]> = [];
+    for (const entry of room.avatarBatchQueue.entries()) {
+      batchEntries.push(entry);
+      if (batchEntries.length >= 100) break;
+    }
+    for (const [uid] of batchEntries) {
+      room.avatarBatchQueue.delete(uid);
+    }
+
+    const query = batchEntries.map(([uid]) => `id=${encodeURIComponent(uid)}`).join('&');
+    try {
+      const resp = await fetch(`https://api.twitch.tv/helix/users?${query}`, {
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Client-Id': clientId,
+        },
+      });
+
+      if (resp.status === 429) {
+        const resetSec = Number(resp.headers.get('ratelimit-reset') || '0');
+        const waitMs =
+          Number.isFinite(resetSec) && resetSec > 0
+            ? Math.min(15000, Math.max(1500, resetSec * 1000 - Date.now()))
+            : 3000;
+        room.avatarRateLimitedUntil = Date.now() + waitMs;
+        for (const [uid, pid] of batchEntries) {
+          if (room.avatarBatchQueue.size < 3000) {
+            room.avatarBatchQueue.set(uid, pid);
+          }
+        }
+        scheduleAvatarBatchFlush(room, waitMs);
+        return;
+      }
+
+      if (!resp.ok) {
+        const retryCooldown = Date.now() + 5 * 60 * 1000;
+        for (const [uid] of batchEntries) {
+          twitchAvatarFailedUntil.set(uid, retryCooldown);
+        }
+      } else {
+        const json = (await resp.json()) as {
+          data?: Array<{ id?: string; profile_image_url?: string }>;
+        };
+        if (rooms.has(room.code)) {
+          const resolvedIds = new Set<string>();
+          let anyUpdated = false;
+          const batchMap = new Map(batchEntries);
+          for (const item of json?.data ?? []) {
+            if (!item.id || !item.profile_image_url) continue;
+            resolvedIds.add(item.id);
+            setTwitchAvatarCache(item.id, item.profile_image_url);
+            const pid = batchMap.get(item.id);
+            if (pid && applyResolvedViewerAvatar(room, pid, item.profile_image_url)) {
+              anyUpdated = true;
+            }
+          }
+          const failUntil = Date.now() + 10 * 60 * 1000;
+          for (const [uid] of batchEntries) {
+            if (!resolvedIds.has(uid)) {
+              twitchAvatarFailedUntil.set(uid, failUntil);
+            }
+          }
+          if (anyUpdated) {
+            scheduleThrottledBroadcast(room);
+          }
+        }
+      }
+    } catch {
+      const failUntil = Date.now() + 2 * 60 * 1000;
+      for (const [uid] of batchEntries) {
+        twitchAvatarFailedUntil.set(uid, failUntil);
+      }
+    }
+
+    if (rooms.has(room.code) && room.avatarBatchQueue.size > 0) {
+      scheduleAvatarBatchFlush(room, 140);
+    }
+  }
+
   function fetchTwitchViewerAvatar(
     room: InternalRoom,
     twitchUserId: string,
     playerId: string,
   ) {
     if (!twitchUserId || twitchUserId.startsWith('sim-')) return;
-    if (twitchAvatarCache.has(twitchUserId) || twitchAvatarPending.has(twitchUserId)) return;
-    const clientId = process.env['TWITCH_CLIENT_ID']?.trim();
-    const token = room.twitchAccessToken;
-    if (!clientId || !token) return;
+    const cachedUrl = twitchAvatarCache.get(twitchUserId);
+    if (cachedUrl) {
+      applyResolvedViewerAvatar(room, playerId, cachedUrl);
+      return;
+    }
+    const failedUntil = twitchAvatarFailedUntil.get(twitchUserId);
+    if (failedUntil && failedUntil > Date.now()) return;
+    if (!process.env['TWITCH_CLIENT_ID']?.trim() || !room.twitchAccessToken) return;
 
-    twitchAvatarPending.add(twitchUserId);
-    fetch(`https://api.twitch.tv/helix/users?id=${encodeURIComponent(twitchUserId)}`, {
-      headers: {
-        Authorization: `Bearer ${token}`,
-        'Client-Id': clientId,
-      },
-    })
-      .then((resp) => (resp.ok ? resp.json() : null))
-      .then((json: { data?: Array<{ profile_image_url?: string }> } | null) => {
-        const imageUrl = json?.data?.[0]?.profile_image_url;
-        if (!imageUrl) return;
-        twitchAvatarCache.set(twitchUserId, imageUrl);
+    if (!room.avatarBatchQueue) {
+      room.avatarBatchQueue = new Map();
+    }
+    if (room.avatarBatchQueue.has(twitchUserId)) return;
+    room.avatarBatchQueue.set(twitchUserId, playerId);
 
-        if (!rooms.has(room.code)) return;
-        let updated = false;
-        const player = room.players.get(playerId);
-        if (player && player.avatarUrl !== imageUrl) {
-          player.avatarUrl = imageUrl;
-          updated = true;
-        }
-        if (room.reveal) {
-          if (room.reveal.fastestResponder?.playerId === playerId) {
-            room.reveal.fastestResponder.avatarUrl = imageUrl;
-            updated = true;
-          }
-          const resultRow = room.reveal.playerResults.find((r) => r.playerId === playerId);
-          if (resultRow) {
-            resultRow.avatarUrl = imageUrl;
-            updated = true;
-          }
-        }
-        if (updated) {
-          scheduleThrottledBroadcast(room);
-        }
-      })
-      .catch(() => {
-        // Keep deterministic fallback avatar on network failure
-      })
-      .finally(() => {
-        twitchAvatarPending.delete(twitchUserId);
-      });
+    if (room.avatarBatchQueue.size >= 100) {
+      if (room.avatarBatchTimer) {
+        clearTimeout(room.avatarBatchTimer);
+        room.avatarBatchTimer = undefined;
+      }
+      void flushTwitchAvatarBatch(room);
+    } else {
+      scheduleAvatarBatchFlush(room, 350);
+    }
   }
 
   function compareRoundResults(a: PlayerRoundResult, b: PlayerRoundResult): number {
@@ -1642,6 +1854,31 @@ async function startServer() {
     };
   }
 
+  function enqueueLobbyTwitchChat(room: InternalRoom, chatEntry: ChatMessage) {
+    room.chat.push(chatEntry);
+    if (room.chat.length > 140) {
+      room.chat = room.chat.slice(-100);
+    }
+    if (!room.pendingChatBatch) {
+      room.pendingChatBatch = [];
+    }
+    room.pendingChatBatch.push(chatEntry);
+    if (room.pendingChatBatch.length > 60) {
+      room.pendingChatBatch = room.pendingChatBatch.slice(-40);
+    }
+    if (!room.chatBatchTimer) {
+      room.chatBatchTimer = setTimeout(() => {
+        room.chatBatchTimer = undefined;
+        if (!rooms.has(room.code) || !room.pendingChatBatch || room.pendingChatBatch.length === 0) {
+          return;
+        }
+        const batch = room.pendingChatBatch.slice(-40);
+        room.pendingChatBatch = [];
+        io.to(room.code).emit('chat:batch', batch);
+      }, 220);
+    }
+  }
+
   function handleIncomingTwitchMessage(room: InternalRoom, twMsg: TwitchChatIncoming) {
     if (!rooms.has(room.code)) return;
     const channelLogin = (room.streamerChannel || '').toLowerCase();
@@ -1661,12 +1898,10 @@ async function startServer() {
         timestamp: Date.now(),
         fromTwitch: true,
       };
-      room.chat.push(chatEntry);
-      if (room.chat.length > 100) room.chat.shift();
-      io.to(room.code).emit('chat:message', chatEntry);
+      enqueueLobbyTwitchChat(room, chatEntry);
 
       if (!isChannelHost && /^!join\b/i.test(twMsg.text.trim()) && !room.players.has(viewerId)) {
-        room.players.set(viewerId, {
+        addPlayerToRoom(room, {
           id: viewerId,
           nickname: viewerNick,
           twitchLogin: twMsg.login,
@@ -1730,7 +1965,7 @@ async function startServer() {
     }
 
     if (!room.players.has(viewerId)) {
-      room.players.set(viewerId, {
+      addPlayerToRoom(room, {
         id: viewerId,
         nickname: viewerNick,
         twitchLogin: twMsg.login,
@@ -1875,20 +2110,20 @@ async function startServer() {
     if ((room.playedQuestionsCount ?? 0) === 0 && room.phase !== 'FINISHED') return;
     room.historySaved = true;
 
-    const sortedPlayers = Array.from(room.players.values()).sort((a, b) => {
-      if (b.score !== a.score) return b.score - a.score;
-      return a.nickname.localeCompare(b.nickname, 'fr');
-    });
+    const sortedPlayers = getSortedRoomPlayers(room);
+    const totalParticipants = sortedPlayers.length;
 
-    const players: GameHistoryPlayerEntry[] = sortedPlayers.map((p, idx) => ({
-      nickname: p.nickname,
-      twitchLogin: p.twitchLogin,
-      score: p.score,
-      rank: idx + 1,
-      isHost: p.isHost,
-      isBot: p.isBot,
-      isTwitchViewer: p.isTwitchViewer,
-    }));
+    const players: GameHistoryPlayerEntry[] = sortedPlayers
+      .slice(0, 200)
+      .map((p, idx) => ({
+        nickname: p.nickname,
+        twitchLogin: p.twitchLogin,
+        score: p.score,
+        rank: idx + 1,
+        isHost: p.isHost,
+        isBot: p.isBot,
+        isTwitchViewer: p.isTwitchViewer,
+      }));
 
     const playedCategories = Array.from(
       new Set(room.deck.map((q) => q.category).filter(Boolean)),
@@ -1907,7 +2142,7 @@ async function startServer() {
       startedAt: room.gameStartedAt ?? Date.now(),
       endedAt: Date.now(),
       players,
-      totalParticipants: players.length,
+      totalParticipants,
     });
   }
 
@@ -2077,6 +2312,7 @@ async function startServer() {
       autoAdvanceAt,
     };
 
+    room.leaderboardDirty = true;
     broadcastState(room);
 
     if (room.settings.advanceMode === 'auto') {
@@ -2268,6 +2504,7 @@ async function startServer() {
         );
         if (stillEmpty) {
           clearRoomTimers(room);
+          clearRoomNetworkTimers(room);
           room.twitchClient?.close();
           rooms.delete(room.code);
         }
@@ -2512,6 +2749,7 @@ async function startServer() {
             room.players.delete(pid);
           }
         }
+        room.leaderboardDirty = true;
         appendSystemChat(room, 'Simulation de chat Twitch désactivée.');
       }
       broadcastState(room);
@@ -2585,7 +2823,7 @@ async function startServer() {
         }
 
         const playerId = generateId('plr');
-        room.players.set(playerId, {
+        addPlayerToRoom(room, {
           id: playerId,
           nickname: cleanNick,
           isHost: false,
@@ -2686,6 +2924,7 @@ async function startServer() {
         }
       }
       room.players.delete(targetPlayerId);
+      room.leaderboardDirty = true;
       appendSystemChat(room, `${target.nickname} a été exclu du salon.`);
       broadcastState(room);
     });
@@ -2727,6 +2966,9 @@ async function startServer() {
         }
         room.settings.selectedCategories = Array.from(catSet);
 
+        room.cachedQuestionStatsKey = undefined;
+        room.cachedAmbiguousKey = undefined;
+
         appendSystemChat(
           room,
           `${player.nickname} a importé ${questions.length} question${questions.length > 1 ? 's' : ''} (.json).`,
@@ -2745,6 +2987,8 @@ async function startServer() {
 
       room.customQuestions = [];
       room.useCustomBankOnly = false;
+      room.cachedQuestionStatsKey = undefined;
+      room.cachedAmbiguousKey = undefined;
       appendSystemChat(room, 'Banque de questions réinitialisée sur les questions prototypes.');
       broadcastState(room);
     });
@@ -2797,6 +3041,7 @@ async function startServer() {
         p.lastDelta = 0;
         p.lastAnswerCorrect = null;
       }
+      room.leaderboardDirty = true;
 
       cb?.({ ok: true });
       startCountdown(room);
@@ -2989,6 +3234,7 @@ async function startServer() {
 
         room.reveal.playerResults.sort(compareRoundResults);
         room.reveal.fastestResponder = computeFastestResponder(room.reveal.playerResults);
+        room.leaderboardDirty = true;
         broadcastState(room);
       },
     );
@@ -3028,6 +3274,7 @@ async function startServer() {
         p.lastDelta = 0;
         p.lastAnswerCorrect = null;
       }
+      room.leaderboardDirty = true;
 
       appendSystemChat(room, 'Nouvelle partie prête dans le salon.');
       if (room.mode === 'streamer' && room.isTwitchTestSim) {
@@ -3047,10 +3294,12 @@ async function startServer() {
           persistGameHistory(room);
           room.players.delete(currentPlayerId);
           clearRoomTimers(room);
+          clearRoomNetworkTimers(room);
           room.twitchClient?.close();
           rooms.delete(room.code);
         } else {
           room.players.delete(currentPlayerId);
+          room.leaderboardDirty = true;
           appendSystemChat(room, `${player.nickname} a quitté la partie.`);
           promoteNextHostIfNeeded(room);
           scheduleCleanupIfEmpty(room);
