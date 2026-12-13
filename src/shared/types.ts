@@ -100,6 +100,7 @@ export interface QuizQuestion {
   explanation?: string;
   explanationMediaType?: MediaType;
   explanationMediaUrl?: string;
+  isRavus?: boolean;
 }
 
 export interface RoomSettings {
@@ -112,6 +113,7 @@ export interface RoomSettings {
   selectedCategories: string[];
   selectedDifficulties?: QuestionDifficulty[];
   hideStreamerChoice?: boolean;
+  ravusMode?: boolean;
 }
 
 export interface PlayerInfo {
@@ -212,6 +214,7 @@ export interface RoomStatePayload {
   customBankCount: number;
   useCustomBankOnly: boolean;
   availableQuestionsCount: number;
+  ravusQuestionsCount?: number;
   categoryCounts: Record<string, number>;
   difficultyCounts?: Record<QuestionDifficulty, number>;
   currentQuestionIndex: number;

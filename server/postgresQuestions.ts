@@ -243,6 +243,11 @@ function mapQuizContentItem(
 
   const answerMode: AnswerMode = isQcmType && rawChoices.length >= 2 ? 'qcm' : 'free';
 
+  const isRavus =
+    raw['isRavus'] === true ||
+    raw['ravusMode'] === true ||
+    raw['ravus'] === true;
+
   if (answerMode === 'qcm') {
     const rawIdx = typeof raw['correctIndex'] === 'number' ? raw['correctIndex'] : 0;
     const correctIndex = Math.max(0, Math.min(rawChoices.length - 1, Math.trunc(rawIdx)));
@@ -261,6 +266,7 @@ function mapQuizContentItem(
       explanation,
       explanationMediaType,
       explanationMediaUrl,
+      isRavus: isRavus || undefined,
     };
   }
 
@@ -307,6 +313,7 @@ function mapQuizContentItem(
     explanation,
     explanationMediaType,
     explanationMediaUrl,
+    isRavus: isRavus || undefined,
   };
 }
 

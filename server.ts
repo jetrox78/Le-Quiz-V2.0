@@ -37,6 +37,7 @@ import {
 import {
   adminCreateQuestionInPostgres,
   adminDeleteQuestionInPostgres,
+  adminToggleQuestionRavusInPostgres,
   adminUpdateQuestionInPostgres,
   buildQuizQuestionFromInput,
   checkLoginRateLimit,
@@ -345,9 +346,10 @@ function filterQuestionsBySettings(
       ? settings.selectedDifficulties
       : ALL_DIFFICULTIES,
   );
-  return pool.filter(
-    (q) => catSet.has(q.category) && diffSet.has(normalizeQuestionDifficulty(q.difficulty)),
-  );
+  return pool.filter((q) => {
+    if (settings.ravusMode && q.isRavus) return false;
+    return catSet.has(q.category) && diffSet.has(normalizeQuestionDifficulty(q.difficulty));
+  });
 }
 
 function sanitizeQuestion(q: QuizQuestion): SanitizedQuestion {
@@ -514,6 +516,10 @@ function pickReplacementQuestion(
 
 function buildRoomState(room: InternalRoom): RoomStatePayload {
   const pool = getRoomQuestionPool(room);
+  const effectivePool = room.settings.ravusMode
+    ? pool.filter((q) => !q.isRavus)
+    : pool;
+  const ravusQuestionsCount = pool.filter((q) => q.isRavus).length;
   const selectedSet = new Set(room.settings.selectedCategories);
   const matchingQuestions = filterQuestionsBySettings(pool, room.settings);
   const matchingCount = matchingQuestions.length;
@@ -586,8 +592,9 @@ function buildRoomState(room: InternalRoom): RoomStatePayload {
     customBankCount: room.customQuestions.length,
     useCustomBankOnly: room.useCustomBankOnly,
     availableQuestionsCount: matchingCount,
-    categoryCounts: getCategoryCounts(pool),
-    difficultyCounts: getDifficultyCounts(pool, selectedSet),
+    ravusQuestionsCount,
+    categoryCounts: getCategoryCounts(effectivePool),
+    difficultyCounts: getDifficultyCounts(effectivePool, selectedSet),
     currentQuestionIndex: room.currentQuestionIndex,
     totalQuestions: room.deck.length,
     countdownEndsAt: room.countdownEndsAt,
@@ -894,12 +901,14 @@ async function startServer() {
     };
     let qcmCount = 0;
     let freeCount = 0;
+    let ravusCount = 0;
 
     for (const q of bank) {
       byCategory[q.category] = (byCategory[q.category] ?? 0) + 1;
       byDifficulty[normalizeQuestionDifficulty(q.difficulty)] += 1;
       if (q.answerMode === 'qcm') qcmCount += 1;
       else freeCount += 1;
+      if (q.isRavus) ravusCount += 1;
     }
 
     const history = await listGameHistoryRecords(200);
@@ -907,6 +916,7 @@ async function startServer() {
       totalQuestions: bank.length,
       qcmCount,
       freeCount,
+      ravusCount,
       byCategory,
       byDifficulty,
       activeRoomsCount: rooms.size,
@@ -928,6 +938,8 @@ async function startServer() {
       typeof req.query['difficulty'] === 'string' ? req.query['difficulty'].trim() : '';
     const modeFilter =
       typeof req.query['answerMode'] === 'string' ? req.query['answerMode'].trim() : '';
+    const ravusFilter =
+      typeof req.query['ravus'] === 'string' ? req.query['ravus'].trim() : '';
     const page = Math.max(1, Number(req.query['page']) || 1);
     const limit = Math.max(10, Math.min(100, Number(req.query['limit']) || 25));
 
@@ -937,6 +949,8 @@ async function startServer() {
         return false;
       }
       if (modeFilter && q.answerMode !== modeFilter) return false;
+      if (ravusFilter === 'only' && !q.isRavus) return false;
+      if (ravusFilter === 'exclude' && q.isRavus) return false;
       if (search) {
         const haystack = [
           q.id,
@@ -961,10 +975,12 @@ async function startServer() {
     const categories = Array.from(new Set(bank.map((q) => q.category))).sort((a, b) =>
       a.localeCompare(b, 'fr'),
     );
+    const ravusTotal = bank.filter((q) => q.isRavus).length;
 
     res.json({
       items,
       total,
+      ravusTotal,
       page: safePage,
       limit,
       totalPages,
@@ -1030,6 +1046,45 @@ async function startServer() {
       return;
     }
     const updatedQ = buildQuizQuestionFromInput(questionId, validated.data);
+    runtimeFallbackQuestions[idx] = updatedQ;
+    await reloadQuestionBankAndBroadcastLobbies();
+    res.json({ ok: true, question: updatedQ });
+  });
+
+  app.patch('/api/admin/questions/:id/ravus', requireAdminAuth, async (req, res) => {
+    if (!checkAdminOrigin(req, res)) return;
+    const questionId = decodeURIComponent(req.params.id || '').trim();
+    if (!questionId) {
+      res.status(400).json({ error: 'Identifiant manquant.' });
+      return;
+    }
+    if (typeof req.body?.isRavus !== 'boolean') {
+      res.status(400).json({ error: 'Paramètre isRavus invalide.' });
+      return;
+    }
+    const isRavus = req.body.isRavus === true;
+
+    if (postgresStatus.configured) {
+      const toggled = await adminToggleQuestionRavusInPostgres(questionId, isRavus);
+      if (!toggled.ok) {
+        res.status(404).json({ error: toggled.error });
+        return;
+      }
+      await reloadQuestionBankAndBroadcastLobbies();
+      const updatedItem = getGlobalQuestionBank().find((q) => q.id === questionId);
+      res.json({ ok: true, question: updatedItem });
+      return;
+    }
+
+    const idx = runtimeFallbackQuestions.findIndex((q) => q.id === questionId);
+    if (idx === -1) {
+      res.status(404).json({ error: 'Question introuvable.' });
+      return;
+    }
+    const updatedQ: QuizQuestion = {
+      ...runtimeFallbackQuestions[idx],
+      isRavus: isRavus || undefined,
+    };
     runtimeFallbackQuestions[idx] = updatedQ;
     await reloadQuestionBankAndBroadcastLobbies();
     res.json({ ok: true, question: updatedQ });
@@ -2083,6 +2138,7 @@ async function startServer() {
         freeTextTolerance: 'permissive',
         selectedCategories: [...ALL_CATEGORIES],
         selectedDifficulties: [...ALL_DIFFICULTIES],
+        ravusMode: false,
       },
       players,
       chat: [
@@ -2273,6 +2329,7 @@ async function startServer() {
             freeTextTolerance: 'permissive',
             selectedCategories: [...ALL_CATEGORIES],
             selectedDifficulties: [...ALL_DIFFICULTIES],
+            ravusMode: false,
           },
           players: new Map(),
           chat: [],
@@ -2364,6 +2421,7 @@ async function startServer() {
             selectedCategories: [...ALL_CATEGORIES],
             selectedDifficulties: [...ALL_DIFFICULTIES],
             hideStreamerChoice: true,
+            ravusMode: false,
           },
           players: new Map(),
           chat: [],
@@ -2598,6 +2656,9 @@ async function startServer() {
       }
       if (typeof partial.hideStreamerChoice === 'boolean') {
         room.settings.hideStreamerChoice = partial.hideStreamerChoice;
+      }
+      if (typeof partial.ravusMode === 'boolean') {
+        room.settings.ravusMode = partial.ravusMode;
       }
 
       broadcastState(room);

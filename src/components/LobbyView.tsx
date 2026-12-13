@@ -243,6 +243,12 @@ export function LobbyView({
                           {selectedSet.size}/{totalKnownCategories} catégories
                           <span aria-hidden="true" className="mx-1.5 text-white/20">·</span>
                           {difficultySummary}
+                          {localSettings.ravusMode && (
+                            <>
+                              <span aria-hidden="true" className="mx-1.5 text-white/20">·</span>
+                              <span className="font-semibold text-[#C49BFF]">Mode Ravus actif</span>
+                            </>
+                          )}
                           <span aria-hidden="true" className="mx-1.5 text-white/20">·</span>
                           {saveStatus === 'saving'
                             ? 'Enregistrement...'
@@ -621,6 +627,11 @@ export function LobbyView({
                       <span className="rounded-lg border border-white/10 bg-white/5 px-2.5 py-1 font-mono text-[11px] font-semibold text-slate-200 sm:px-3 sm:py-1.5 sm:text-xs">
                         {difficultySummary}
                       </span>
+                      {localSettings.ravusMode && (
+                        <span className="rounded-lg border border-amber-400/35 bg-amber-400/12 px-2.5 py-1 font-mono text-[11px] font-semibold text-amber-300 sm:px-3 sm:py-1.5 sm:text-xs">
+                          Mode Ravus actif
+                        </span>
+                      )}
                     </div>
 
                     {/* Main Salon Actions */}

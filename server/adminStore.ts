@@ -322,6 +322,7 @@ export interface AdminQuestionInput {
   explanation?: string;
   explanationMediaType?: MediaType;
   explanationMediaUrl?: string;
+  isRavus?: boolean;
 }
 
 export function sanitizeMediaUrl(rawUrl: unknown): { ok: true; value?: string } | { ok: false; error: string } {
@@ -399,6 +400,8 @@ export function validateAdminQuestionInput(
     return { ok: false, error: 'Veuillez renseigner une URL pour le média explicatif.' };
   }
 
+  const isRavus = obj['isRavus'] === true;
+
   if (answerMode === 'qcm') {
     const options = Array.isArray(obj['options'])
       ? obj['options']
@@ -426,6 +429,7 @@ export function validateAdminQuestionInput(
         explanation,
         explanationMediaType,
         explanationMediaUrl: explanationMediaType === 'none' ? undefined : explMediaCheck.value,
+        isRavus,
       },
     };
   }
@@ -463,6 +467,7 @@ export function validateAdminQuestionInput(
       explanation,
       explanationMediaType,
       explanationMediaUrl: explanationMediaType === 'none' ? undefined : explMediaCheck.value,
+      isRavus,
     },
   };
 }
@@ -498,6 +503,14 @@ function buildRawQuizContentItem(
     category: storedCategory,
     difficulty: data.difficulty,
   };
+
+  if (data.isRavus) {
+    next['isRavus'] = true;
+  } else if (data.isRavus === false) {
+    delete next['isRavus'];
+    delete next['ravusMode'];
+    delete next['ravus'];
+  }
 
   if (data.mediaType && data.mediaType !== 'none' && data.mediaUrl) {
     next['mediaUrl'] = data.mediaUrl;
@@ -574,6 +587,7 @@ export function buildQuizQuestionFromInput(id: string, data: AdminQuestionInput)
     explanation: data.explanation,
     explanationMediaType: data.explanationMediaType ?? 'none',
     explanationMediaUrl: data.explanationMediaUrl,
+    isRavus: data.isRavus || undefined,
   };
 }
 
@@ -719,6 +733,112 @@ export async function adminUpdateQuestionInPostgres(
   } catch (err) {
     await client.query('ROLLBACK').catch(() => undefined);
     console.error('[admin] Update question error:', err);
+    return { ok: false, error: 'Erreur lors de la mise à jour dans PostgreSQL.' };
+  } finally {
+    client.release();
+  }
+}
+
+export async function adminToggleQuestionRavusInPostgres(
+  questionId: string,
+  isRavus: boolean,
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  const pool = getPool();
+  if (!pool) {
+    return { ok: false, error: 'Base PostgreSQL non configurée.' };
+  }
+
+  if (questionId.startsWith('pg-sub-')) {
+    const subId = Number(questionId.slice(7));
+    if (!Number.isInteger(subId) || subId <= 0) {
+      return { ok: false, error: 'Identifiant de soumission invalide.' };
+    }
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const res = await client.query<{ payload: unknown; col_type: string }>(
+        `SELECT payload, pg_typeof(payload)::text AS col_type FROM public.question_submissions WHERE id = $1 FOR UPDATE`,
+        [subId],
+      );
+      const row = res.rows[0];
+      const parsedPayload = parseJsonObjectColumn(row?.payload);
+      if (!row || !parsedPayload) {
+        await client.query('ROLLBACK');
+        return { ok: false, error: 'Question introuvable dans question_submissions.' };
+      }
+      const nextPayload = { ...parsedPayload };
+      if (isRavus) {
+        nextPayload['isRavus'] = true;
+      } else {
+        delete nextPayload['isRavus'];
+        delete nextPayload['ravusMode'];
+        delete nextPayload['ravus'];
+      }
+      const valueExpr = sqlCastExprForType(row.col_type);
+      await client.query(
+        `UPDATE public.question_submissions SET payload = ${valueExpr} WHERE id = $2`,
+        [JSON.stringify(nextPayload), subId],
+      );
+      await client.query('COMMIT');
+      return { ok: true };
+    } catch (err) {
+      await client.query('ROLLBACK').catch(() => undefined);
+      console.error('[admin] Toggle ravus submission error:', err);
+      return { ok: false, error: 'Erreur lors de la mise à jour dans PostgreSQL.' };
+    } finally {
+      client.release();
+    }
+  }
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const res = await client.query<{ id: number; content: unknown; col_type: string }>(
+      `SELECT id, content, pg_typeof(content)::text AS col_type FROM public.quiz_content ORDER BY id ASC LIMIT 1 FOR UPDATE`,
+    );
+    const row = res.rows[0];
+    const parsedContent = parseJsonObjectColumn(row?.content);
+    if (!row || !parsedContent || !Array.isArray(parsedContent['questions'])) {
+      await client.query('ROLLBACK');
+      return { ok: false, error: 'Contenu quiz_content introuvable.' };
+    }
+    const questionsArr = [...parsedContent['questions']];
+    const targetIdx = questionsArr.findIndex((item, idx) => {
+      if (!item || typeof item !== 'object') return false;
+      const obj = item as Record<string, unknown>;
+      const itemId =
+        typeof obj['id'] === 'string' && obj['id'].trim()
+          ? obj['id'].trim()
+          : `pg-qc-${idx + 1}`;
+      return itemId === questionId;
+    });
+
+    if (targetIdx === -1) {
+      await client.query('ROLLBACK');
+      return { ok: false, error: 'Question introuvable dans quiz_content.' };
+    }
+
+    const existing = questionsArr[targetIdx] as Record<string, unknown>;
+    const nextItem: Record<string, unknown> = { ...existing };
+    if (isRavus) {
+      nextItem['isRavus'] = true;
+    } else {
+      delete nextItem['isRavus'];
+      delete nextItem['ravusMode'];
+      delete nextItem['ravus'];
+    }
+    questionsArr[targetIdx] = nextItem;
+    const nextContent = { ...parsedContent, questions: questionsArr };
+    const valueExpr = sqlCastExprForType(row.col_type);
+    await client.query(
+      `UPDATE public.quiz_content SET content = ${valueExpr} WHERE id = $2`,
+      [JSON.stringify(nextContent), row.id],
+    );
+    await client.query('COMMIT');
+    return { ok: true };
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => undefined);
+    console.error('[admin] Toggle ravus error:', err);
     return { ok: false, error: 'Erreur lors de la mise à jour dans PostgreSQL.' };
   } finally {
     client.release();

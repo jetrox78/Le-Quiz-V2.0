@@ -1,5 +1,5 @@
-import { ArrowLeft, Minus, Play, Plus } from 'lucide-react';
-import { motion } from 'motion/react';
+import { ArrowLeft, Minus, Play, Plus, ShieldBan, Zap } from 'lucide-react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   ALL_CATEGORIES,
   ALL_DIFFICULTIES,
@@ -252,6 +252,8 @@ export function LobbySettingsView({
         ? Math.round((rawCategorySum * selectedDiffCountFromServer) / totalServerCatCount)
         : rawCategorySum;
   const loadedQuestionCount = Math.min(localSettings.questionCount, liveAvailableCount);
+  const ravusEnabled = Boolean(localSettings.ravusMode);
+  const ravusTotalCount = room.ravusQuestionsCount ?? 0;
 
   const toggleDifficulty = (diff: QuestionDifficulty) => {
     if (!isHost) return;
@@ -747,14 +749,186 @@ export function LobbySettingsView({
           <div className="min-w-0 space-y-5 sm:space-y-6">{leftGroups.map(renderThemeBlock)}</div>
           <div className="min-w-0 space-y-5 sm:space-y-6">{rightGroups.map(renderThemeBlock)}</div>
         </div>
+      </section>
 
+      {/* SECTION 4: Mode Ravus (just below Categories, in both Normal and Streamer modes) */}
+      <section
+        className={`${
+          isStreamerMode ? 'streamer-surface' : 'arcade-surface'
+        } relative overflow-hidden rounded-2xl p-3.5 transition-colors duration-200 sm:p-5 ${
+          ravusEnabled
+            ? isStreamerMode
+              ? '!border-[#9146FF]/65 bg-[#1B1530]'
+              : '!border-amber-400/55 bg-amber-500/[0.06]'
+            : ''
+        }`}
+      >
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex min-w-0 items-start gap-3.5">
+            <motion.div
+              animate={{
+                rotate: ravusEnabled ? [0, -10, 8, 0] : 0,
+                scale: ravusEnabled ? [1, 1.12, 1] : 1,
+              }}
+              transition={{ duration: 0.4, ease: [0.16, 1, 0.3, 1] }}
+              className={`mt-0.5 flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border transition-colors ${
+                ravusEnabled
+                  ? isStreamerMode
+                    ? 'border-[#9146FF]/60 bg-[#9146FF]/20 text-[#C49BFF]'
+                    : 'border-amber-400/50 bg-amber-400/15 text-amber-300'
+                  : isStreamerMode
+                    ? 'border-[#9146FF]/25 bg-[#0F0D18] text-[#ADADB8]'
+                    : 'border-white/12 bg-[#080B14]/80 text-slate-400'
+              }`}
+            >
+              {ravusEnabled ? (
+                <ShieldBan className="h-5 w-5" />
+              ) : (
+                <Zap className="h-5 w-5" />
+              )}
+            </motion.div>
+
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                <h2 className="font-display text-base font-bold text-white">
+                  Mode Ravus
+                </h2>
+                <span
+                  className={`font-mono text-xs font-semibold tabular-nums ${
+                    ravusEnabled
+                      ? isStreamerMode
+                        ? 'text-[#C49BFF]'
+                        : 'text-amber-300'
+                      : 'text-slate-400'
+                  }`}
+                >
+                  {ravusEnabled ? 'Activé' : 'Désactivé'}
+                </span>
+              </div>
+              <p className="mt-0.5 text-xs leading-relaxed text-slate-300">
+                Exclut toutes les questions marquées Mode Ravus du tirage de la partie.
+              </p>
+              <p className="mt-1 font-mono text-[11px] tabular-nums text-slate-400">
+                {ravusTotalCount} question{ravusTotalCount > 1 ? 's' : ''} en Mode Ravus
+                <span aria-hidden="true" className="mx-1.5 text-slate-600">·</span>
+                {ravusEnabled ? 'Exclues actuellement' : 'Incluses actuellement'}
+              </p>
+            </div>
+          </div>
+
+          {/* Animated kinetic toggle button */}
+          <div className="flex shrink-0 items-center justify-end">
+            <motion.button
+              type="button"
+              role="switch"
+              aria-checked={ravusEnabled}
+              aria-label="Activer ou désactiver le Mode Ravus"
+              disabled={!isHost}
+              whileTap={isHost ? { scale: 0.95 } : undefined}
+              onClick={() => onQueueUpdate({ ravusMode: !ravusEnabled })}
+              className={`group relative inline-flex h-12 w-36 shrink-0 items-center overflow-hidden rounded-xl border p-1.5 transition-colors duration-200 focus-visible:outline-2 focus-visible:outline-offset-2 ${
+                ravusEnabled
+                  ? isStreamerMode
+                    ? 'border-[#9146FF] bg-[#24193E] focus-visible:outline-[#9146FF]'
+                    : 'border-amber-400 bg-amber-500/20 focus-visible:outline-amber-400'
+                  : isStreamerMode
+                    ? 'border-[#9146FF]/30 bg-[#0F0D18] hover:border-[#9146FF]/60 focus-visible:outline-[#9146FF]'
+                    : 'border-white/15 bg-[#080B14]/90 hover:border-white/30 focus-visible:outline-amber-400'
+              } ${isHost ? 'cursor-pointer' : 'cursor-default opacity-70'}`}
+            >
+              {/* Kinetic diagonal sheen sweep on activation */}
+              <AnimatePresence>
+                {ravusEnabled && (
+                  <motion.span
+                    key="ravus-sheen"
+                    aria-hidden="true"
+                    initial={{ x: '-140%', opacity: 0 }}
+                    animate={{ x: '260%', opacity: [0, 0.45, 0] }}
+                    exit={{ opacity: 0 }}
+                    transition={{ duration: 0.65, ease: [0.16, 1, 0.3, 1] }}
+                    className="pointer-events-none absolute inset-y-0 left-0 w-12 skew-x-[-20deg] bg-white/35"
+                  />
+                )}
+              </AnimatePresence>
+
+              {/* Track text labels */}
+              <span
+                className={`pointer-events-none absolute left-3.5 font-mono text-[11px] font-extrabold uppercase tracking-wider transition-all duration-200 ${
+                  ravusEnabled
+                    ? isStreamerMode
+                      ? 'translate-x-0 text-[#EFEFF1] opacity-100'
+                      : 'translate-x-0 text-amber-300 opacity-100'
+                    : '-translate-x-2 opacity-0'
+                }`}
+              >
+                Actif
+              </span>
+              <span
+                className={`pointer-events-none absolute right-3.5 font-mono text-[11px] font-bold uppercase tracking-wider transition-all duration-200 ${
+                  ravusEnabled
+                    ? 'translate-x-2 opacity-0'
+                    : 'translate-x-0 text-slate-400 opacity-100'
+                }`}
+              >
+                Off
+              </span>
+
+              {/* Expanding pulse ring when activated */}
+              <AnimatePresence>
+                {ravusEnabled && (
+                  <motion.span
+                    key="ravus-ring"
+                    aria-hidden="true"
+                    initial={{ scale: 0.5, opacity: 0.75 }}
+                    animate={{ scale: 2.3, opacity: 0 }}
+                    exit={{ opacity: 0 }}
+                    transition={{ duration: 0.5, ease: 'easeOut' }}
+                    className={`pointer-events-none absolute right-2 h-8 w-8 rounded-lg border-2 ${
+                      isStreamerMode ? 'border-[#C49BFF]' : 'border-amber-300'
+                    }`}
+                  />
+                )}
+              </AnimatePresence>
+
+              {/* Spring-driven sliding shuttle */}
+              <motion.span
+                aria-hidden="true"
+                animate={{
+                  x: ravusEnabled ? 88 : 0,
+                  rotate: ravusEnabled ? 360 : 0,
+                }}
+                transition={{
+                  x: { type: 'spring', stiffness: 480, damping: 28, mass: 0.85 },
+                  rotate: { duration: 0.45, ease: [0.16, 1, 0.3, 1] },
+                }}
+                className={`relative z-10 flex h-8 w-10 items-center justify-center rounded-lg shadow-sm transition-colors duration-200 ${
+                  ravusEnabled
+                    ? isStreamerMode
+                      ? 'bg-[#9146FF] text-white'
+                      : 'bg-amber-400 text-slate-950'
+                    : 'bg-white/12 text-slate-300 group-hover:bg-white/18 group-hover:text-white'
+                }`}
+              >
+                {ravusEnabled ? (
+                  <ShieldBan className="h-4 w-4" />
+                ) : (
+                  <Zap className="h-4 w-4" />
+                )}
+              </motion.span>
+            </motion.button>
+          </div>
+        </div>
+      </section>
+
+      {/* SECTION 5: Launch Footer */}
+      <section className={`${isStreamerMode ? 'streamer-surface' : 'arcade-surface'} rounded-2xl p-3.5 sm:p-5`}>
         {startError && (
-          <div className="mt-4 rounded-xl border border-rose-500/35 bg-rose-500/10 px-4 py-3 text-sm text-rose-300">
+          <div className="mb-4 rounded-xl border border-rose-500/35 bg-rose-500/10 px-4 py-3 text-sm text-rose-300">
             {startError}
           </div>
         )}
 
-        <div className="mt-5 flex flex-col-reverse gap-2.5 border-t border-white/10 pt-4 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-4">
+        <div className="flex flex-col-reverse gap-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-4">
           <button
             type="button"
             onClick={onBackToSalon}

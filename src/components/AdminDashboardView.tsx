@@ -16,6 +16,7 @@ import {
   Search,
   Trash2,
   X,
+  Zap,
 } from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { ALL_CATEGORIES, ALL_DIFFICULTIES } from '../shared/types.ts';
@@ -33,6 +34,7 @@ interface AdminOverviewData {
   totalQuestions: number;
   qcmCount: number;
   freeCount: number;
+  ravusCount?: number;
   byCategory: Record<string, number>;
   byDifficulty: Record<QuestionDifficulty, number>;
   activeRoomsCount: number;
@@ -47,6 +49,7 @@ interface AdminOverviewData {
 interface QuestionsListResponse {
   items: QuizQuestion[];
   total: number;
+  ravusTotal?: number;
   page: number;
   limit: number;
   totalPages: number;
@@ -68,6 +71,7 @@ interface QuestionFormState {
   explanation: string;
   explanationMediaType: MediaType;
   explanationMediaUrl: string;
+  isRavus: boolean;
 }
 
 const DIFFICULTY_LABELS: Record<QuestionDifficulty, string> = {
@@ -92,6 +96,7 @@ function createEmptyForm(defaultCategory = ALL_CATEGORIES[0] || 'Culture génér
     explanation: '',
     explanationMediaType: 'none',
     explanationMediaUrl: '',
+    isRavus: false,
   };
 }
 
@@ -115,6 +120,7 @@ function formFromQuestion(q: QuizQuestion): QuestionFormState {
     explanation: q.explanation ?? '',
     explanationMediaType: q.explanationMediaType ?? 'none',
     explanationMediaUrl: q.explanationMediaUrl ?? '',
+    isRavus: Boolean(q.isRavus),
   };
 }
 
@@ -165,6 +171,8 @@ export function AdminDashboardView() {
   const [categoryFilter, setCategoryFilter] = useState('');
   const [difficultyFilter, setDifficultyFilter] = useState<'' | QuestionDifficulty>('');
   const [modeFilter, setModeFilter] = useState<'' | AnswerMode>('');
+  const [ravusFilter, setRavusFilter] = useState<'' | 'only' | 'exclude'>('');
+  const [togglingRavusIds, setTogglingRavusIds] = useState<Record<string, boolean>>({});
   const [page, setPage] = useState(1);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [actionBanner, setActionBanner] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
@@ -255,6 +263,7 @@ export function AdminDashboardView() {
       if (categoryFilter) params.set('category', categoryFilter);
       if (difficultyFilter) params.set('difficulty', difficultyFilter);
       if (modeFilter) params.set('answerMode', modeFilter);
+      if (ravusFilter) params.set('ravus', ravusFilter);
 
       const res = await adminFetch(`/api/admin/questions?${params.toString()}`);
       if (res.ok) {
@@ -264,7 +273,7 @@ export function AdminDashboardView() {
     } finally {
       setQuestionsLoading(false);
     }
-  }, [adminToken, adminFetch, page, searchQuery, categoryFilter, difficultyFilter, modeFilter]);
+  }, [adminToken, adminFetch, page, searchQuery, categoryFilter, difficultyFilter, modeFilter, ravusFilter]);
 
   const loadHistory = useCallback(async () => {
     if (!adminToken) return;
@@ -414,6 +423,7 @@ export function AdminDashboardView() {
           formState.explanationMediaType === 'none'
             ? undefined
             : formState.explanationMediaUrl.trim(),
+        isRavus: formState.isRavus,
       };
 
       const url = editingId
@@ -459,6 +469,70 @@ export function AdminDashboardView() {
       await Promise.all([loadQuestions(), loadOverview()]);
     } catch {
       setActionBanner({ type: 'err', text: 'Erreur réseau lors de la suppression.' });
+    }
+  };
+
+  const handleToggleQuestionRavus = async (q: QuizQuestion) => {
+    const nextValue = !q.isRavus;
+    setTogglingRavusIds((prev) => ({ ...prev, [q.id]: true }));
+    try {
+      const res = await adminFetch(
+        `/api/admin/questions/${encodeURIComponent(q.id)}/ravus`,
+        {
+          method: 'PATCH',
+          body: JSON.stringify({ isRavus: nextValue }),
+        },
+      );
+      const data = (await res.json()) as {
+        ok?: boolean;
+        question?: QuizQuestion;
+        error?: string;
+      };
+      if (!res.ok || !data.ok) {
+        setActionBanner({
+          type: 'err',
+          text: data.error || 'Impossible de modifier le Mode Ravus.',
+        });
+        return;
+      }
+
+      setQuestionsData((prev) => {
+        if (!prev) return prev;
+        const delta = nextValue ? 1 : -1;
+        const nextItems = prev.items
+          .map((item) =>
+            item.id === q.id
+              ? data.question ?? { ...item, isRavus: nextValue || undefined }
+              : item,
+          )
+          .filter((item) => {
+            if (ravusFilter === 'only') return Boolean(item.isRavus);
+            if (ravusFilter === 'exclude') return !item.isRavus;
+            return true;
+          });
+
+        return {
+          ...prev,
+          items: nextItems,
+          ravusTotal: Math.max(0, (prev.ravusTotal ?? 0) + delta),
+        };
+      });
+
+      void loadOverview();
+      if (ravusFilter) {
+        void loadQuestions();
+      }
+    } catch {
+      setActionBanner({
+        type: 'err',
+        text: 'Erreur réseau lors de la mise à jour du Mode Ravus.',
+      });
+    } finally {
+      setTogglingRavusIds((prev) => {
+        const copy = { ...prev };
+        delete copy[q.id];
+        return copy;
+      });
     }
   };
 
@@ -819,6 +893,12 @@ export function AdminDashboardView() {
                       </span>
                     </div>
                     <div className="flex items-center justify-between py-2.5">
+                      <span className="text-slate-400">Questions en Mode Ravus</span>
+                      <span className="font-mono font-semibold tabular-nums text-[#C49BFF]">
+                        {overview?.ravusCount ?? 0}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between py-2.5">
                       <span className="text-slate-400">Catégories actives</span>
                       <span className="font-mono font-semibold tabular-nums text-white">
                         {overview ? Object.keys(overview.byCategory).length : 0}
@@ -945,7 +1025,9 @@ export function AdminDashboardView() {
                   Catalogue des questions
                 </h1>
                 <p className="mt-0.5 text-xs text-slate-400 tabular-nums">
-                  {questionsData ? `${questionsData.total} question(s) correspondante(s)` : 'Chargement...'}
+                  {questionsData
+                    ? `${questionsData.total} question(s) correspondante(s) · ${questionsData.ravusTotal ?? 0} en Mode Ravus`
+                    : 'Chargement...'}
                 </p>
               </div>
               <button
@@ -959,78 +1041,108 @@ export function AdminDashboardView() {
             </div>
 
             {/* Filters */}
-            <div className="grid grid-cols-1 gap-3 rounded-2xl border border-white/10 bg-[#0E1320] p-4 lg:grid-cols-12">
-              <div className="relative lg:col-span-4">
-                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
-                <input
-                  type="text"
-                  value={searchQuery}
-                  onChange={(e) => {
-                    setSearchQuery(e.target.value);
-                    setPage(1);
-                  }}
-                  placeholder="Rechercher un intitulé, réponse, ID..."
-                  className="min-h-[40px] w-full rounded-xl border border-white/12 bg-[#070A12] py-2 pl-9 pr-3 text-sm text-white placeholder:text-slate-500 focus:border-amber-400 focus:outline-none"
-                />
+            <div className="flex flex-col gap-3 rounded-2xl border border-white/10 bg-[#0E1320] p-4">
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-12">
+                <div className="relative md:col-span-7">
+                  <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
+                  <input
+                    type="text"
+                    value={searchQuery}
+                    onChange={(e) => {
+                      setSearchQuery(e.target.value);
+                      setPage(1);
+                    }}
+                    placeholder="Rechercher un intitulé, réponse, ID..."
+                    className="min-h-[40px] w-full rounded-xl border border-white/12 bg-[#070A12] py-2 pl-9 pr-3 text-sm text-white placeholder:text-slate-500 focus:border-amber-400 focus:outline-none"
+                  />
+                </div>
+
+                <div className="md:col-span-5">
+                  <select
+                    value={categoryFilter}
+                    onChange={(e) => {
+                      setCategoryFilter(e.target.value);
+                      setPage(1);
+                    }}
+                    aria-label="Filtrer par catégorie"
+                    className="min-h-[40px] w-full rounded-xl border border-white/12 bg-[#070A12] px-3 py-2 text-sm text-white focus:border-amber-400 focus:outline-none"
+                  >
+                    <option value="">Toutes les catégories</option>
+                    {categoryOptions.map((cat) => (
+                      <option key={cat} value={cat}>
+                        {cat}
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </div>
 
-              <div className="lg:col-span-3">
-                <select
-                  value={categoryFilter}
-                  onChange={(e) => {
-                    setCategoryFilter(e.target.value);
-                    setPage(1);
-                  }}
-                  aria-label="Filtrer par catégorie"
-                  className="min-h-[40px] w-full rounded-xl border border-white/12 bg-[#070A12] px-3 py-2 text-sm text-white focus:border-amber-400 focus:outline-none"
-                >
-                  <option value="">Toutes les catégories</option>
-                  {categoryOptions.map((cat) => (
-                    <option key={cat} value={cat}>
-                      {cat}
-                    </option>
+              <div className="flex flex-wrap items-center gap-2.5">
+                <div className="flex items-center gap-1 rounded-xl border border-white/10 bg-[#070A12] p-1">
+                  {(['', 'facile', 'moyen', 'difficile'] as const).map((diff) => (
+                    <button
+                      key={diff || 'all'}
+                      type="button"
+                      onClick={() => {
+                        setDifficultyFilter(diff);
+                        setPage(1);
+                      }}
+                      className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                        difficultyFilter === diff
+                          ? 'bg-amber-400 text-slate-950'
+                          : 'text-slate-300 hover:text-white'
+                      }`}
+                    >
+                      {diff ? DIFFICULTY_LABELS[diff] : 'Toutes'}
+                    </button>
                   ))}
-                </select>
-              </div>
+                </div>
 
-              <div className="flex items-center gap-1 rounded-xl border border-white/10 bg-[#070A12] p-1 lg:col-span-3">
-                {(['', 'facile', 'moyen', 'difficile'] as const).map((diff) => (
-                  <button
-                    key={diff || 'all'}
-                    type="button"
-                    onClick={() => {
-                      setDifficultyFilter(diff);
-                      setPage(1);
-                    }}
-                    className={`flex-1 rounded-lg px-2 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-                      difficultyFilter === diff
-                        ? 'bg-amber-400 text-slate-950'
-                        : 'text-slate-300 hover:text-white'
-                    }`}
-                  >
-                    {diff ? DIFFICULTY_LABELS[diff] : 'Toutes'}
-                  </button>
-                ))}
-              </div>
+                <div className="flex items-center gap-1 rounded-xl border border-white/10 bg-[#070A12] p-1">
+                  {(['', 'qcm', 'free'] as const).map((mode) => (
+                    <button
+                      key={mode || 'all'}
+                      type="button"
+                      onClick={() => {
+                        setModeFilter(mode);
+                        setPage(1);
+                      }}
+                      className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                        modeFilter === mode
+                          ? 'bg-sky-400 text-slate-950'
+                          : 'text-slate-300 hover:text-white'
+                      }`}
+                    >
+                      {mode === 'qcm' ? 'QCM' : mode === 'free' ? 'Libre' : 'Tous'}
+                    </button>
+                  ))}
+                </div>
 
-              <div className="flex items-center gap-1 rounded-xl border border-white/10 bg-[#070A12] p-1 lg:col-span-2">
-                {(['', 'qcm', 'free'] as const).map((mode) => (
-                  <button
-                    key={mode || 'all'}
-                    type="button"
-                    onClick={() => {
-                      setModeFilter(mode);
-                      setPage(1);
-                    }}
-                    className={`flex-1 rounded-lg px-2 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-                      modeFilter === mode
-                        ? 'bg-sky-400 text-slate-950'
-                        : 'text-slate-300 hover:text-white'
-                    }`}
-                  >
-                    {mode === 'qcm' ? 'QCM' : mode === 'free' ? 'Libre' : 'Tous'}
-                  </button>
-                ))}
+                <div className="flex items-center gap-1 rounded-xl border border-white/10 bg-[#070A12] p-1">
+                  {(
+                    [
+                      { id: '', label: 'Toutes' },
+                      { id: 'only', label: 'Mode Ravus' },
+                      { id: 'exclude', label: 'Hors Ravus' },
+                    ] as const
+                  ).map((item) => (
+                    <button
+                      key={item.id || 'all-ravus'}
+                      type="button"
+                      onClick={() => {
+                        setRavusFilter(item.id);
+                        setPage(1);
+                      }}
+                      className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                        ravusFilter === item.id
+                          ? 'bg-[#9146FF] text-white'
+                          : 'text-slate-300 hover:text-white'
+                      }`}
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
               </div>
             </div>
 
@@ -1093,6 +1205,12 @@ export function AdminDashboardView() {
                                     Orthographe stricte
                                   </>
                                 )}
+                                {q.isRavus && (
+                                  <>
+                                    <span aria-hidden="true" className="mx-1.5 text-slate-600">·</span>
+                                    <span className="font-semibold text-[#C49BFF]">Mode Ravus</span>
+                                  </>
+                                )}
                               </p>
                             </td>
 
@@ -1131,8 +1249,31 @@ export function AdminDashboardView() {
                                 <div className="inline-flex items-center gap-2">
                                   <button
                                     type="button"
+                                    disabled={Boolean(togglingRavusIds[q.id])}
+                                    onClick={() => void handleToggleQuestionRavus(q)}
+                                    aria-pressed={Boolean(q.isRavus)}
+                                    title={
+                                      q.isRavus
+                                        ? 'Retirer cette question du Mode Ravus'
+                                        : 'Inclure cette question dans le Mode Ravus'
+                                    }
+                                    className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50 ${
+                                      q.isRavus
+                                        ? 'border-[#9146FF]/75 bg-[#9146FF]/20 text-[#D4B8FF] hover:bg-[#9146FF]/30'
+                                        : 'border-white/12 text-slate-300 hover:border-[#9146FF]/55 hover:text-white'
+                                    }`}
+                                  >
+                                    <Zap
+                                      className={`h-3.5 w-3.5 ${
+                                        q.isRavus ? 'fill-current text-[#C49BFF]' : ''
+                                      }`}
+                                    />
+                                    <span>Mode Ravus</span>
+                                  </button>
+                                  <button
+                                    type="button"
                                     onClick={() => openEditModal(q)}
-                                    className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-white/12 px-3 py-1.5 text-xs font-semibold text-slate-200 hover:border-amber-400/50 hover:text-white transition-colors cursor-pointer"
+                                    className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-white/12 px-3 py-1.5 text-xs font-semibold text-slate-200 hover:border-amber-400/50 hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                                   >
                                     <Pencil className="h-3.5 w-3.5" />
                                     <span>Éditer</span>
@@ -1685,6 +1826,28 @@ export function AdminDashboardView() {
                   </div>
                 )}
               </div>
+
+              <label className="flex items-center justify-between gap-3 rounded-xl border border-white/10 bg-[#070A12] px-3.5 py-3 text-xs text-slate-300 cursor-pointer">
+                <span className="min-w-0">
+                  <strong className="block text-sm font-semibold text-white">
+                    Inclure dans le Mode Ravus
+                  </strong>
+                  <span className="mt-0.5 block text-xs text-slate-400">
+                    Les questions marquées Mode Ravus sont exclues lorsque l’option Mode Ravus est activée dans un salon.
+                  </span>
+                </span>
+                <input
+                  type="checkbox"
+                  checked={formState.isRavus}
+                  onChange={(e) =>
+                    setFormState((s) => ({
+                      ...s,
+                      isRavus: e.target.checked,
+                    }))
+                  }
+                  className="h-4 w-4 shrink-0 rounded border-white/20 bg-[#0E1320] accent-[#9146FF]"
+                />
+              </label>
 
               {formError && (
                 <p className="rounded-xl border border-rose-500/35 bg-rose-500/10 px-3.5 py-2.5 text-xs text-rose-300">
