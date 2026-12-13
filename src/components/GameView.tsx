@@ -1,6 +1,7 @@
-import { ArrowRight, Check, CheckCircle2, Crown, EyeOff, Flame, Lock, Radio, Send, SkipForward, Timer, X, XCircle, Zap } from 'lucide-react';
-import { motion } from 'motion/react';
+import { ArrowRight, Check, CheckCircle2, Crown, Eye, EyeOff, Flame, Lock, Radio, Send, SkipForward, Timer, X, XCircle, Zap } from 'lucide-react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { CATEGORY_EMOJIS } from '../shared/types.ts';
 import type { RoomStatePayload } from '../shared/types.ts';
 import { soundFx } from '../utils/soundFx.ts';
 import { LeaderboardPanel } from './LeaderboardPanel.tsx';
@@ -49,6 +50,7 @@ export function GameView({
   const question = room.currentQuestion;
   const reveal = room.reveal;
   const me = room.players.find((p) => p.id === currentPlayerId);
+  const prefersReducedMotion = Boolean(useReducedMotion());
 
   const [selectedOption, setSelectedOption] = useState<number | null>(null);
   const [freeDraft, setFreeDraft] = useState('');
@@ -252,204 +254,294 @@ export function GameView({
   const ringCircumference = 2 * Math.PI * 18;
   const ringOffset = ringCircumference * (1 - timerRatio);
 
+  const categoryEmoji = CATEGORY_EMOJIS[question.category];
+  const difficultyMeta =
+    question.difficulty === 'facile'
+      ? { label: 'Facile', textClass: 'text-emerald-400' }
+      : question.difficulty === 'difficile'
+        ? { label: 'Difficile', textClass: 'text-rose-400' }
+        : { label: 'Moyen', textClass: 'text-amber-300' };
+  const isUrgent = room.phase === 'QUESTION' && remainingSec <= 5;
+
   return (
     <main className="relative z-10 mx-auto w-full min-w-0 max-w-6xl flex-1 px-3.5 py-4 sm:px-6 sm:py-6 lg:py-8">
-      {/* Streamer Studio Live Banner */}
-      {isStreamerMode && (
-        <div className="streamer-surface mb-3.5 flex flex-col gap-2.5 rounded-2xl border-l-[3px] border-l-[#9146FF] px-4 py-3 sm:mb-4 sm:flex-row sm:items-center sm:justify-between sm:px-5">
-          <div className="min-w-0 space-y-1">
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
-              <span className="inline-flex items-center gap-1.5 font-mono font-bold tracking-wider text-[#C49BFF]">
-                <Radio className="h-3.5 w-3.5 text-[#A970FF]" />
+      {/* Unified Question & Broadcast HUD */}
+      <header
+        className={`${
+          isStreamerMode ? 'streamer-surface' : 'arcade-surface'
+        } relative mb-4 overflow-hidden rounded-2xl sm:mb-6`}
+      >
+        {/* Subtle ambient top sheen matching active mode */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-0 top-0 h-px opacity-75"
+          style={{
+            background: isStreamerMode
+              ? 'linear-gradient(90deg, transparent 0%, rgba(169,112,255,0.65) 50%, transparent 100%)'
+              : 'linear-gradient(90deg, transparent 0%, rgba(251,191,36,0.5) 50%, transparent 100%)',
+          }}
+        />
+
+        {/* Streamer Mode Broadcast Bar (Clean hairline tier, no thick left bar or nested pills) */}
+        {isStreamerMode && (
+          <div className="flex flex-col gap-2.5 border-b border-white/[0.07] bg-white/[0.02] px-4 py-2.5 sm:flex-row sm:items-center sm:justify-between sm:px-5">
+            <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1 text-xs">
+              <span className="inline-flex items-center gap-1.5 font-mono font-bold text-[#C49BFF]">
+                <Radio className="h-3.5 w-3.5 shrink-0 text-[#A970FF]" />
                 <span>#{room.streamerChannel}</span>
               </span>
+
               {room.isTwitchTestSim && (
                 <>
-                  <span aria-hidden="true" className="text-[#9146FF]/35">·</span>
+                  <span aria-hidden="true" className="text-white/20">·</span>
                   <span className="font-mono font-semibold text-emerald-400">
                     Chat test (100 bots)
                   </span>
                 </>
               )}
-              <span aria-hidden="true" className="text-[#9146FF]/35">·</span>
-              <span className="inline-flex items-center gap-1 text-[#B7B5C8]">
+
+              <span aria-hidden="true" className="text-white/20">·</span>
+              <span className="inline-flex items-center gap-1 text-[#ADADB8]">
                 {hideChoiceLive ? (
                   <>
-                    <EyeOff className="h-3 w-3 shrink-0 text-[#A970FF]" />
-                    <span>Votre réponse est masquée à l’écran</span>
+                    <EyeOff className="h-3.5 w-3.5 shrink-0 text-[#A970FF]" />
+                    <span>Choix masqué</span>
                   </>
                 ) : (
-                  <span>Votre réponse est visible à l’écran</span>
+                  <>
+                    <Eye className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                    <span>Choix visible</span>
+                  </>
+                )}
+              </span>
+
+              <span aria-hidden="true" className="hidden text-white/20 sm:inline">·</span>
+              <span className="w-full text-[#EAE8F4] sm:w-auto">
+                {room.phase === 'REVEAL' ? (
+                  'Manche terminée · Révélation des résultats'
+                ) : question.answerMode === 'qcm' ? (
+                  <>
+                    Chat Twitch : répondez avec{' '}
+                    <strong className="font-mono font-bold text-[#C49BFF]">A, B, C ou D</strong>
+                  </>
+                ) : (
+                  'Chat Twitch : écrivez votre réponse directement dans le chat'
                 )}
               </span>
             </div>
 
-            <p className="text-xs font-medium text-[#F4F3F8] sm:text-sm">
-              {question.answerMode === 'qcm' ? (
-                <>
-                  Viewers : répondez dans le chat avec{' '}
-                  <strong className="font-mono text-[#C49BFF]">A, B, C ou D</strong>
-                </>
-              ) : (
-                <>Viewers : écrivez votre réponse directement dans le chat</>
+            <div className="flex shrink-0 items-center justify-between gap-3 sm:justify-end">
+              <div className="flex items-center gap-1.5 font-mono text-xs tabular-nums text-[#D8D6E8]">
+                <AnimatePresence mode="popLayout" initial={false}>
+                  <motion.span
+                    key={answeredCount}
+                    initial={prefersReducedMotion ? false : { y: -8, opacity: 0 }}
+                    animate={{ y: 0, opacity: 1 }}
+                    exit={prefersReducedMotion ? undefined : { y: 8, opacity: 0 }}
+                    transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
+                    className="inline-block font-extrabold text-white"
+                  >
+                    {answeredCount}
+                  </motion.span>
+                </AnimatePresence>
+                <span className="text-[#ADADB8]">
+                  réponse{answeredCount > 1 ? 's' : ''}
+                </span>
+              </div>
+
+              {isHost && room.phase === 'QUESTION' && (
+                <button
+                  type="button"
+                  onClick={handleCloseRound}
+                  className="streamer-btn-secondary inline-flex min-h-[34px] items-center gap-1.5 rounded-lg px-3 py-1 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Lock className="h-3 w-3 text-[#C49BFF]" />
+                  <span>Clôturer la manche</span>
+                </button>
               )}
-            </p>
+            </div>
+          </div>
+        )}
+
+        {/* Main Question Metadata + Actions + Circular Countdown */}
+        <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 sm:flex-nowrap sm:gap-4 sm:px-5 sm:py-3.5">
+          {/* Left: Animated Question Index & Clean Unboxed Category Metadata */}
+          <div className="flex min-w-0 flex-1 items-center gap-3 sm:gap-4">
+            <div
+              className={`flex shrink-0 items-baseline gap-1 font-mono tabular-nums ${
+                isStreamerMode ? 'text-[#C49BFF]' : 'text-amber-400'
+              }`}
+            >
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mr-0.5 hidden sm:inline">
+                Question
+              </span>
+              <span className="text-xs font-bold sm:hidden">Q</span>
+              <AnimatePresence mode="popLayout" initial={false}>
+                <motion.span
+                  key={room.currentQuestionIndex}
+                  initial={prefersReducedMotion ? false : { y: -10, opacity: 0, scale: 0.9 }}
+                  animate={{ y: 0, opacity: 1, scale: 1 }}
+                  exit={prefersReducedMotion ? undefined : { y: 10, opacity: 0, scale: 0.9 }}
+                  transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+                  className="inline-block font-display text-lg font-extrabold leading-none text-white sm:text-xl"
+                >
+                  {room.currentQuestionIndex + 1}
+                </motion.span>
+              </AnimatePresence>
+              <span className="text-xs font-semibold text-slate-400">
+                /{room.totalQuestions}
+              </span>
+            </div>
+
+            <span aria-hidden="true" className="h-5 w-px shrink-0 bg-white/10" />
+
+            <motion.div
+              key={question.id}
+              initial={prefersReducedMotion ? false : { opacity: 0, x: -8 }}
+              animate={{ opacity: 1, x: 0 }}
+              transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
+              className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-xs sm:text-sm"
+            >
+              <span className="inline-flex min-w-0 items-center gap-1.5 font-display font-bold text-white">
+                {categoryEmoji && (
+                  <span aria-hidden="true" className="text-sm sm:text-base leading-none">
+                    {categoryEmoji}
+                  </span>
+                )}
+                <span className="truncate">{question.category}</span>
+              </span>
+
+              <span aria-hidden="true" className="hidden text-white/20 sm:inline">·</span>
+              <span className="hidden truncate text-slate-400 sm:inline">{question.theme}</span>
+
+              {question.difficulty && (
+                <>
+                  <span aria-hidden="true" className="text-white/20">·</span>
+                  <span className={`shrink-0 font-semibold ${difficultyMeta.textClass}`}>
+                    {difficultyMeta.label}
+                  </span>
+                </>
+              )}
+
+              <span aria-hidden="true" className="hidden text-white/20 md:inline">·</span>
+              <span className="hidden shrink-0 text-slate-400 md:inline">
+                {question.answerMode === 'qcm' ? 'QCM' : 'Réponse libre'}
+              </span>
+            </motion.div>
           </div>
 
-          <div className="flex shrink-0 items-center justify-between gap-2.5 sm:justify-end">
-            <span className="rounded-lg border border-[#9146FF]/28 bg-[#0F0D18] px-2.5 py-1 font-mono text-xs font-bold tabular-nums text-[#D8D6E8] whitespace-nowrap">
-              {answeredCount} réponse{answeredCount > 1 ? 's' : ''}
-            </span>
+          {/* Right: Live Response Counter (Normal Mode), Skip Button & Animated Timer */}
+          <div className="flex shrink-0 items-center gap-2.5 sm:gap-3.5">
+            {!isStreamerMode && (
+              <div className="flex items-center gap-1 font-mono text-xs tabular-nums text-slate-300">
+                <AnimatePresence mode="popLayout" initial={false}>
+                  <motion.span
+                    key={answeredCount}
+                    initial={prefersReducedMotion ? false : { y: -7, opacity: 0 }}
+                    animate={{ y: 0, opacity: 1 }}
+                    exit={prefersReducedMotion ? undefined : { y: 7, opacity: 0 }}
+                    transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
+                    className="inline-block font-bold text-white"
+                  >
+                    {answeredCount}
+                  </motion.span>
+                </AnimatePresence>
+                <span className="text-slate-500">/</span>
+                <span>{connectedCount}</span>
+                <span className="hidden text-slate-400 sm:inline">
+                  réponse{answeredCount > 1 ? 's' : ''}
+                </span>
+              </div>
+            )}
+
             {isHost && room.phase === 'QUESTION' && (
               <button
                 type="button"
-                onClick={handleCloseRound}
-                className="streamer-btn-secondary inline-flex min-h-[38px] items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer"
+                disabled={skipping || room.canSkipQuestion === false}
+                onClick={handleSkip}
+                aria-label="Passer cette question"
+                title={
+                  room.canSkipQuestion === false
+                    ? 'Aucune autre question disponible pour remplacer celle-ci'
+                    : 'Passer cette question et en piocher une autre'
+                }
+                className="group inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl border border-white/10 bg-white/[0.04] px-2.5 text-xs font-medium text-slate-300 transition-colors hover:border-white/25 hover:bg-white/[0.09] hover:text-white disabled:cursor-not-allowed disabled:opacity-35 cursor-pointer sm:px-3"
               >
-                <Lock className="h-3.5 w-3.5 text-[#C49BFF]" />
-                <span>Clôturer la manche</span>
+                <SkipForward className="h-3.5 w-3.5 shrink-0 transition-transform group-hover:translate-x-0.5" />
+                <span className="hidden sm:inline">Passer</span>
               </button>
+            )}
+
+            {room.phase === 'QUESTION' && (
+              <motion.div
+                animate={
+                  isUrgent && !prefersReducedMotion
+                    ? { scale: [1, 1.05, 1] }
+                    : { scale: 1 }
+                }
+                transition={
+                  isUrgent && !prefersReducedMotion
+                    ? { duration: 0.75, repeat: Infinity, ease: 'easeInOut' }
+                    : { duration: 0.15 }
+                }
+                className="flex items-center gap-2 pl-0.5"
+              >
+                <svg className="h-8 w-8 -rotate-90 sm:h-9 sm:w-9" viewBox="0 0 44 44" aria-hidden="true">
+                  <circle
+                    cx="22"
+                    cy="22"
+                    r="18"
+                    fill="none"
+                    stroke={isStreamerMode ? 'rgba(145, 70, 255, 0.2)' : 'rgba(255,255,255,0.1)'}
+                    strokeWidth="3.5"
+                  />
+                  <circle
+                    cx="22"
+                    cy="22"
+                    r="18"
+                    fill="none"
+                    stroke={
+                      isUrgent
+                        ? '#F43F5E'
+                        : isStreamerMode
+                          ? '#A970FF'
+                          : '#FBBF24'
+                    }
+                    strokeWidth="3.5"
+                    strokeLinecap="round"
+                    strokeDasharray={ringCircumference}
+                    strokeDashoffset={ringOffset}
+                    className="transition-[stroke-dashoffset,stroke] duration-100"
+                  />
+                </svg>
+                <span
+                  className={`min-w-[2.2rem] text-right font-mono text-base font-extrabold tabular-nums sm:text-lg ${
+                    isUrgent ? 'text-rose-400' : 'text-white'
+                  }`}
+                >
+                  {remainingSec}s
+                </span>
+              </motion.div>
             )}
           </div>
         </div>
-      )}
 
-      {/* Top Question HUD */}
-      <div className="mb-3.5 flex items-center justify-between gap-2.5 sm:mb-5 sm:gap-4">
-        <div
-          className={`${
-            isStreamerMode ? 'streamer-surface' : 'arcade-surface'
-          } flex min-w-0 items-center gap-1.5 rounded-xl px-3 py-2 text-xs sm:gap-2.5 sm:px-4 sm:text-sm`}
-        >
-          <span
-            className={`shrink-0 font-mono font-bold tabular-nums ${
-              isStreamerMode ? 'text-[#A970FF]' : 'text-amber-400'
-            }`}
-          >
-            <span className="sm:hidden">Q{room.currentQuestionIndex + 1}/{room.totalQuestions}</span>
-            <span className="hidden sm:inline">Question {room.currentQuestionIndex + 1}/{room.totalQuestions}</span>
-          </span>
-          <span aria-hidden="true" className="hidden text-slate-600 sm:inline">·</span>
-          <span className="hidden font-medium text-slate-200 sm:inline">{question.theme}</span>
-          <span aria-hidden="true" className="text-slate-600">·</span>
-          <span className="truncate text-slate-300">{question.category}</span>
-          {question.difficulty && (
-            <>
-              <span aria-hidden="true" className="text-slate-600">·</span>
-              <span
-                className={`shrink-0 rounded-md border px-1.5 py-0.5 font-mono text-[10px] font-bold uppercase tracking-wider sm:px-2 sm:text-[11px] ${
-                  question.difficulty === 'facile'
-                    ? 'border-emerald-400/35 bg-emerald-500/15 text-emerald-300'
-                    : question.difficulty === 'difficile'
-                      ? 'border-rose-400/35 bg-rose-500/15 text-rose-300'
-                      : 'border-amber-400/35 bg-amber-400/15 text-amber-300'
-                }`}
-              >
-                {question.difficulty === 'facile'
-                  ? 'Facile'
-                  : question.difficulty === 'difficile'
-                    ? 'Difficile'
-                    : 'Moyen'}
-              </span>
-            </>
-          )}
-          <span aria-hidden="true" className="hidden text-slate-600 sm:inline">·</span>
-          <span className="hidden shrink-0 text-xs text-slate-400 sm:inline">
-            {question.answerMode === 'qcm' ? 'QCM' : 'Réponse libre'}
-          </span>
-        </div>
-
-        <div className="flex shrink-0 items-center gap-2 sm:gap-3">
-          {!isStreamerMode && (
-            <span className="font-mono text-[11px] tabular-nums text-slate-300 sm:text-xs">
-              {answeredCount}/{connectedCount}
-              <span className="hidden sm:inline"> réponses</span>
-            </span>
-          )}
-
-          {isHost && room.phase === 'QUESTION' && (
-            <button
-              type="button"
-              disabled={skipping || room.canSkipQuestion === false}
-              onClick={handleSkip}
-              aria-label="Passer cette question"
-              title={
-                room.canSkipQuestion === false
-                  ? 'Aucune autre question disponible pour remplacer celle-ci'
-                  : 'Passer cette question et en piocher une autre'
-              }
-              className="group inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl border border-white/10 bg-white/[0.04] px-2.5 text-xs font-medium text-slate-400 backdrop-blur-sm transition-all hover:border-white/25 hover:bg-white/[0.09] hover:text-white disabled:cursor-not-allowed disabled:opacity-35 cursor-pointer sm:h-10 sm:px-3"
-            >
-              <SkipForward className="h-3.5 w-3.5 shrink-0 transition-transform group-hover:translate-x-0.5" />
-              <span className="hidden sm:inline">Passer</span>
-            </button>
-          )}
-
-          {room.phase === 'QUESTION' && (
+        {/* Seamless Edge-to-Edge Live Timer Rail */}
+        {room.phase === 'QUESTION' && (
+          <div className="relative h-[3px] w-full overflow-hidden bg-white/[0.06]">
             <div
-              className={`${
-                isStreamerMode ? 'streamer-surface' : 'arcade-surface'
-              } flex items-center gap-2 rounded-xl px-2.5 py-1.5 sm:gap-2.5 sm:px-3.5`}
-            >
-              <svg className="h-8 w-8 -rotate-90 sm:h-10 sm:w-10" viewBox="0 0 44 44" aria-hidden="true">
-                <circle
-                  cx="22"
-                  cy="22"
-                  r="18"
-                  fill="none"
-                  stroke={isStreamerMode ? 'rgba(145, 70, 255, 0.2)' : 'rgba(255,255,255,0.1)'}
-                  strokeWidth="3.5"
-                />
-                <circle
-                  cx="22"
-                  cy="22"
-                  r="18"
-                  fill="none"
-                  stroke={
-                    remainingSec <= 5
-                      ? '#F43F5E'
-                      : isStreamerMode
-                        ? '#A970FF'
-                        : '#FBBF24'
-                  }
-                  strokeWidth="3.5"
-                  strokeLinecap="round"
-                  strokeDasharray={ringCircumference}
-                  strokeDashoffset={ringOffset}
-                  className="transition-[stroke-dashoffset] duration-100"
-                />
-              </svg>
-              <span
-                className={`font-mono text-base font-extrabold tabular-nums sm:text-xl ${
-                  remainingSec <= 5 ? 'text-rose-400' : 'text-white'
-                }`}
-              >
-                {remainingSec}s
-              </span>
-            </div>
-          )}
-        </div>
-      </div>
-
-      {/* Timer Bar */}
-      {room.phase === 'QUESTION' && (
-        <div
-          className={`mb-4 h-2 w-full overflow-hidden rounded-full sm:mb-6 ${
-            isStreamerMode ? 'border border-[#9146FF]/22 bg-[#131020]' : 'h-1.5 bg-white/10'
-          }`}
-        >
-          <div
-            className={`h-full w-full origin-left transition-transform duration-100 ${
-              remainingSec <= 5
-                ? 'bg-rose-500'
-                : isStreamerMode
-                  ? 'bg-gradient-to-r from-[#772CE8] via-[#9146FF] to-[#C49BFF]'
-                  : 'bg-amber-400'
-            }`}
-            style={{ transform: `scaleX(${timerRatio})` }}
-          />
-        </div>
-      )}
+              className={`relative h-full w-full origin-left transition-transform duration-100 ${
+                isUrgent
+                  ? 'bg-gradient-to-r from-rose-600 to-rose-400'
+                  : isStreamerMode
+                    ? 'bg-gradient-to-r from-[#772CE8] via-[#9146FF] to-[#D4B8FF]'
+                    : 'bg-gradient-to-r from-amber-500 to-amber-300'
+              }`}
+              style={{ transform: `scaleX(${timerRatio})` }}
+            />
+          </div>
+        )}
+      </header>
 
       <div className="grid grid-cols-1 gap-4 sm:gap-6 lg:grid-cols-12">
         {/* Left: Question Stage (8 cols) */}
