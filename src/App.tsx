@@ -200,7 +200,13 @@ function QuizClientApp() {
     });
 
     socket.on('room:state', (nextState: RoomStatePayload) => {
-      setRoom(nextState);
+      setRoom((prev) => ({
+        ...nextState,
+        chat: nextState.chat ?? prev?.chat ?? [],
+        categoryCounts: nextState.categoryCounts ?? prev?.categoryCounts ?? {},
+        difficultyCounts: nextState.difficultyCounts ?? prev?.difficultyCounts,
+        ravusQuestionsCount: nextState.ravusQuestionsCount ?? prev?.ravusQuestionsCount,
+      }));
     });
 
     socket.on('chat:message', (msg: ChatMessage) => {

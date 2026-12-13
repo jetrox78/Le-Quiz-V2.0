@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import crypto from 'node:crypto';
+import compression from 'compression';
 import express from 'express';
 import cookieParser from 'cookie-parser';
 import { createServer } from 'http';
@@ -661,6 +662,8 @@ function buildRoomState(room: InternalRoom): RoomStatePayload {
     }
   }
 
+  const isLobby = room.phase === 'LOBBY';
+
   return {
     code: room.code,
     mode: room.mode,
@@ -675,13 +678,13 @@ function buildRoomState(room: InternalRoom): RoomStatePayload {
     totalPlayersCount,
     connectedPlayersCount,
     answeredPlayersCount,
-    chat: room.chat.slice(-80),
+    chat: isLobby ? room.chat.slice(-80) : undefined as unknown as ChatMessage[],
     customBankCount: room.customQuestions.length,
     useCustomBankOnly: room.useCustomBankOnly,
     availableQuestionsCount: stats.matchingCount,
-    ravusQuestionsCount: stats.ravusQuestionsCount,
-    categoryCounts: stats.categoryCounts,
-    difficultyCounts: stats.difficultyCounts,
+    ravusQuestionsCount: isLobby ? stats.ravusQuestionsCount : undefined,
+    categoryCounts: isLobby ? stats.categoryCounts : undefined as unknown as Record<string, number>,
+    difficultyCounts: isLobby ? stats.difficultyCounts : undefined,
     currentQuestionIndex: room.currentQuestionIndex,
     totalQuestions: room.deck.length,
     countdownEndsAt: room.countdownEndsAt,
@@ -856,11 +859,15 @@ async function startServer() {
 
   const app = express();
   app.set('trust proxy', 1);
+  app.use(compression());
 
   const httpServer = createServer(app);
   const io = new Server(httpServer, {
     cors: { origin: true, credentials: true },
     maxHttpBufferSize: 5e6,
+    perMessageDeflate: {
+      threshold: 1024,
+    },
   });
 
   app.use(express.json({ limit: '5mb' }));
@@ -1433,9 +1440,11 @@ async function startServer() {
   }
 
   function scheduleThrottledBroadcast(room: InternalRoom) {
+    const intervalMs =
+      room.mode === 'streamer' && room.phase === 'QUESTION' ? 400 : 240;
     const now = Date.now();
     const elapsed = now - (room.lastBroadcastAt ?? 0);
-    if (elapsed >= 240) {
+    if (elapsed >= intervalMs) {
       broadcastState(room);
       return;
     }
@@ -1443,7 +1452,7 @@ async function startServer() {
       room.broadcastThrottleTimer = setTimeout(() => {
         room.broadcastThrottleTimer = undefined;
         broadcastState(room);
-      }, 240 - elapsed);
+      }, intervalMs - elapsed);
     }
   }
 
@@ -3335,7 +3344,19 @@ async function startServer() {
 
   if (process.env.NODE_ENV === 'production') {
     const distPath = path.resolve(__dirname, 'dist');
-    app.use(express.static(distPath));
+    app.use(
+      express.static(distPath, {
+        setHeaders: (res, filePath) => {
+          if (filePath.endsWith('.html')) {
+            res.setHeader('Cache-Control', 'no-cache');
+          } else if (filePath.includes(`${path.sep}assets${path.sep}`) && !filePath.includes(`${path.sep}aistudio${path.sep}`)) {
+            res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+          } else {
+            res.setHeader('Cache-Control', 'public, max-age=86400');
+          }
+        },
+      }),
+    );
     app.use((req, res, next) => {
       if (req.method !== 'GET' && req.method !== 'HEAD') {
         next();
@@ -3345,6 +3366,7 @@ async function startServer() {
         next();
         return;
       }
+      res.setHeader('Cache-Control', 'no-cache');
       res.sendFile(path.join(distPath, 'index.html'));
     });
   } else {

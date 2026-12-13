@@ -43,31 +43,70 @@ export function createTwitchIrcClient(options: TwitchIrcOptions): TwitchIrcClien
   let ws: WebSocket | null = null;
   let closedByCaller = false;
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
+  let pongTimeout: ReturnType<typeof setTimeout> | null = null;
   let attempts = 0;
+
+  const clearHeartbeat = () => {
+    if (heartbeatTimer) {
+      clearInterval(heartbeatTimer);
+      heartbeatTimer = null;
+    }
+    if (pongTimeout) {
+      clearTimeout(pongTimeout);
+      pongTimeout = null;
+    }
+  };
 
   const connect = () => {
     if (closedByCaller) return;
+    clearHeartbeat();
     options.onStatus(false, `Connexion au chat #${channel}...`);
 
     const socket = new WebSocket('wss://irc-ws.chat.twitch.tv:443');
     ws = socket;
+    let lineBuffer = '';
 
     socket.on('open', () => {
       attempts = 0;
+      lineBuffer = '';
       socket.send('CAP REQ :twitch.tv/tags twitch.tv/commands');
       socket.send(`PASS oauth:${options.accessToken}`);
       socket.send(`NICK ${nick}`);
       socket.send(`JOIN #${channel}`);
+
+      heartbeatTimer = setInterval(() => {
+        if (closedByCaller || socket.readyState !== WebSocket.OPEN) return;
+        socket.send('PING :lequiz');
+        if (!pongTimeout) {
+          pongTimeout = setTimeout(() => {
+            if (!closedByCaller && ws === socket) {
+              socket.terminate();
+            }
+          }, 12000);
+        }
+      }, 60000);
     });
 
     socket.on('message', (data) => {
-      const raw = data.toString('utf8');
-      const lines = raw.split('\r\n');
+      if (pongTimeout) {
+        clearTimeout(pongTimeout);
+        pongTimeout = null;
+      }
+
+      lineBuffer += data.toString('utf8');
+      const lines = lineBuffer.split('\r\n');
+      lineBuffer = lines.pop() ?? '';
+
       for (const line of lines) {
         if (!line) continue;
 
         if (line.startsWith('PING ')) {
           socket.send(`PONG ${line.slice(5)}`);
+          continue;
+        }
+
+        if (line.includes(' PONG ')) {
           continue;
         }
 
@@ -85,6 +124,7 @@ export function createTwitchIrcClient(options: TwitchIrcOptions): TwitchIrcClien
         if (line.includes(' NOTICE ') && line.toLowerCase().includes('authentication failed')) {
           options.onStatus(false, 'Authentification Twitch expirée — reconnectez votre compte.');
           closedByCaller = true;
+          clearHeartbeat();
           socket.close();
           return;
         }
@@ -130,6 +170,7 @@ export function createTwitchIrcClient(options: TwitchIrcOptions): TwitchIrcClien
     });
 
     socket.on('close', () => {
+      clearHeartbeat();
       if (closedByCaller) return;
       attempts += 1;
       if (attempts > 30) {
@@ -147,6 +188,7 @@ export function createTwitchIrcClient(options: TwitchIrcOptions): TwitchIrcClien
   return {
     close: () => {
       closedByCaller = true;
+      clearHeartbeat();
       if (reconnectTimer) {
         clearTimeout(reconnectTimer);
         reconnectTimer = null;
@@ -159,12 +201,33 @@ export function createTwitchIrcClient(options: TwitchIrcOptions): TwitchIrcClien
   };
 }
 
+function stripTwitchInvisibleChars(text: string): string {
+  let clean = text;
+  // Unwrap IRC /me ACTION messages (\x01ACTION ...\x01)
+  if (clean.startsWith('\u0001ACTION ')) {
+    clean = clean.slice(8);
+    if (clean.endsWith('\u0001')) {
+      clean = clean.slice(0, -1);
+    }
+  }
+  return clean
+    // Strip Unicode Tag characters (U+E0000-U+E007F, used by 7TV/Chatterino/Twitch anti-duplicate)
+    .replace(/[\u{E0000}-\u{E007F}]/gu, '')
+    // Strip zero-width & invisible formatting characters
+    .replace(/[\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF\u034F\u061C\u180E]/g, '')
+    .replace(/\u00A0/g, ' ')
+    .trim();
+}
+
+function stripLeadingTwitchMentions(text: string): string {
+  return text.replace(/^(?:@[a-zA-Z0-9_]+\s+)+/, '').trim();
+}
+
 export function parseTwitchQcmChoice(text: string, optionCount: number): number | null {
-  const cleaned = text
-    .trim()
+  const cleaned = stripLeadingTwitchMentions(stripTwitchInvisibleChars(text))
     .toLowerCase()
-    .replace(/^[!/]+/, '')
-    .replace(/[).!?:]+$/, '')
+    .replace(/^[!/([{"'`\s]+/, '')
+    .replace(/[).!?,;:\]}"'`\s]+$/, '')
     .trim();
 
   const map: Record<string, number> = {
@@ -184,7 +247,7 @@ export function parseTwitchQcmChoice(text: string, optionCount: number): number 
 }
 
 export function parseTwitchFreeAnswer(text: string): string | null {
-  const trimmed = text.trim();
+  const trimmed = stripLeadingTwitchMentions(stripTwitchInvisibleChars(text));
   if (!trimmed) return null;
 
   const repMatch = trimmed.match(/^!(?:r|rep|reponse|réponse)\s+(.+)$/i);
