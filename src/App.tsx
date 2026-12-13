@@ -207,8 +207,24 @@ function QuizClientApp() {
         difficultyCounts: nextState.difficultyCounts ?? prev?.difficultyCounts,
         ravusQuestionsCount: nextState.ravusQuestionsCount ?? prev?.ravusQuestionsCount,
         winnerHistory: nextState.winnerHistory ?? prev?.winnerHistory,
+        twitchViewerCount: nextState.twitchViewerCount ?? prev?.twitchViewerCount,
+        twitchStreamLive: nextState.twitchStreamLive ?? prev?.twitchStreamLive,
       }));
     });
+
+    socket.on(
+      'room:viewerCount',
+      ({ viewerCount, isLive }: { viewerCount: number; isLive: boolean }) => {
+        setRoom((prev) => {
+          if (!prev) return prev;
+          return {
+            ...prev,
+            twitchViewerCount: viewerCount,
+            twitchStreamLive: isLive,
+          };
+        });
+      },
+    );
 
     socket.on('chat:message', (msg: ChatMessage) => {
       setRoom((prev) => {
@@ -514,6 +530,8 @@ function QuizClientApp() {
         streamerMode={isStreamerMode}
         streamerChannel={room?.streamerChannel}
         twitchConnected={room?.twitchConnected}
+        twitchViewerCount={room?.twitchViewerCount}
+        twitchStreamLive={room?.twitchStreamLive}
         onLeaveRoom={room ? handleLeaveRoom : undefined}
       />
 

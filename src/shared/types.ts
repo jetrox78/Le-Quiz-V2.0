@@ -205,6 +205,8 @@ export interface RoomStatePayload {
   streamerAvatarUrl?: string;
   twitchConnected?: boolean;
   twitchStatusText?: string;
+  twitchViewerCount?: number;
+  twitchStreamLive?: boolean;
   isTwitchTestSim?: boolean;
   phase: RoomPhase;
   settings: RoomSettings;

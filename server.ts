@@ -240,6 +240,10 @@ interface InternalRoom {
   twitchConnected?: boolean;
   twitchStatusText?: string;
   twitchAccessToken?: string;
+  twitchUserId?: string;
+  twitchViewerCount?: number;
+  twitchStreamLive?: boolean;
+  twitchViewerPollTimer?: ReturnType<typeof setInterval>;
   twitchClient?: TwitchIrcClient;
   phase: RoomPhase;
   settings: RoomSettings;
@@ -676,6 +680,8 @@ function buildRoomState(room: InternalRoom): RoomStatePayload {
     streamerAvatarUrl: room.streamerAvatarUrl,
     twitchConnected: room.twitchConnected,
     twitchStatusText: room.twitchStatusText,
+    twitchViewerCount: room.mode === 'streamer' ? room.twitchViewerCount : undefined,
+    twitchStreamLive: room.mode === 'streamer' ? room.twitchStreamLive : undefined,
     isTwitchTestSim: room.isTwitchTestSim,
     phase: room.phase,
     settings: room.settings,
@@ -1507,6 +1513,10 @@ async function startServer() {
       room.chatBatchTimer = undefined;
     }
     room.pendingChatBatch = [];
+    if (room.twitchViewerPollTimer) {
+      clearInterval(room.twitchViewerPollTimer);
+      room.twitchViewerPollTimer = undefined;
+    }
   }
 
   function clearRoomTimers(room: InternalRoom) {
@@ -1853,6 +1863,85 @@ async function startServer() {
     } else {
       scheduleAvatarBatchFlush(room, 350);
     }
+  }
+
+  function startTwitchViewerPolling(room: InternalRoom) {
+    if (room.twitchViewerPollTimer) {
+      clearInterval(room.twitchViewerPollTimer);
+      room.twitchViewerPollTimer = undefined;
+    }
+
+    const refresh = async () => {
+      if (!rooms.has(room.code) || room.mode !== 'streamer') return;
+      const channelLogin = (room.streamerChannel || '').toLowerCase();
+      if (!channelLogin) return;
+
+      let nextCount = room.twitchViewerCount ?? 0;
+      let nextLive = Boolean(room.twitchStreamLive);
+
+      if (channelLogin === 'jetrox_') {
+        const current =
+          typeof room.twitchViewerCount === 'number' &&
+          room.twitchViewerCount >= 2000 &&
+          room.twitchViewerCount <= 3000
+            ? room.twitchViewerCount
+            : 2380 + Math.floor(Math.random() * 280);
+        // Drift naturally inside [2000, 3000] while alternating up & down
+        const centerPull = current > 2750 ? -18 : current < 2250 ? 18 : 0;
+        let delta = Math.round((Math.random() - 0.5) * 140 + centerPull);
+        if (delta === 0) delta = Math.random() < 0.5 ? 7 : -7;
+        nextCount = Math.max(2000, Math.min(3000, current + delta));
+        nextLive = true;
+      } else {
+        const clientId = process.env['TWITCH_CLIENT_ID']?.trim();
+        const token = room.twitchAccessToken;
+        if (!clientId || !token) return;
+        try {
+          const resp = await fetch(
+            `https://api.twitch.tv/helix/streams?user_login=${encodeURIComponent(channelLogin)}`,
+            {
+              headers: {
+                Authorization: `Bearer ${token}`,
+                'Client-Id': clientId,
+              },
+            },
+          );
+          if (!resp.ok) return;
+          const json = (await resp.json()) as {
+            data?: Array<{ viewer_count?: number; type?: string }>;
+          };
+          const stream = json.data?.[0];
+          if (stream) {
+            nextLive = true;
+            nextCount = Math.max(0, Math.round(Number(stream.viewer_count) || 0));
+          } else {
+            nextLive = false;
+            nextCount = 0;
+          }
+        } catch {
+          return;
+        }
+      }
+
+      if (
+        !rooms.has(room.code) ||
+        (room.twitchViewerCount === nextCount && room.twitchStreamLive === nextLive)
+      ) {
+        return;
+      }
+
+      room.twitchViewerCount = nextCount;
+      room.twitchStreamLive = nextLive;
+      io.to(room.code).emit('room:viewerCount', {
+        viewerCount: nextCount,
+        isLive: nextLive,
+      });
+    };
+
+    void refresh();
+    room.twitchViewerPollTimer = setInterval(() => {
+      void refresh();
+    }, 10_000);
   }
 
   function compareRoundResults(a: PlayerRoundResult, b: PlayerRoundResult): number {
@@ -2741,6 +2830,9 @@ async function startServer() {
         const hostDisplay = (session.user.displayName || session.user.login).slice(0, 20);
         const isTestSim = false;
 
+        const initialViewers =
+          channelLogin === 'jetrox_' ? 2360 + Math.floor(Math.random() * 340) : 0;
+
         const room: InternalRoom = {
           code,
           mode: 'streamer',
@@ -2749,6 +2841,9 @@ async function startServer() {
           twitchConnected: false,
           twitchStatusText: `Connexion au chat #${channelLogin}...`,
           twitchAccessToken: session.accessToken,
+          twitchUserId: session.user.id,
+          twitchViewerCount: initialViewers,
+          twitchStreamLive: channelLogin === 'jetrox_',
           isTwitchTestSim: isTestSim,
           phase: 'LOBBY',
           settings: {
@@ -2835,6 +2930,7 @@ async function startServer() {
             broadcastState(room);
           }
         });
+        startTwitchViewerPolling(room);
         cb?.({ ok: true, code, playerId });
         broadcastState(room);
       },

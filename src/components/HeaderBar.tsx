@@ -1,4 +1,5 @@
 import { Heart, LogOut, Volume2, VolumeX } from 'lucide-react';
+import { TwitchViewerBadge } from './TwitchViewerBadge.tsx';
 
 interface HeaderBarProps {
   muted: boolean;
@@ -8,6 +9,8 @@ interface HeaderBarProps {
   streamerMode?: boolean;
   streamerChannel?: string;
   twitchConnected?: boolean;
+  twitchViewerCount?: number;
+  twitchStreamLive?: boolean;
   onLeaveRoom?: () => void;
 }
 
@@ -19,6 +22,8 @@ export function HeaderBar({
   streamerMode = false,
   streamerChannel,
   twitchConnected = false,
+  twitchViewerCount = 0,
+  twitchStreamLive = false,
   onLeaveRoom,
 }: HeaderBarProps) {
   return (
@@ -62,14 +67,21 @@ export function HeaderBar({
             <span>Le Quiz</span>
           </a>
           {roomCode && streamerMode ? (
-            <span className="inline-flex items-center gap-1.5 font-mono text-[11px] font-bold tracking-wide text-[#ADADB8] md:hidden">
-              <span
-                className={`h-1.5 w-1.5 rounded-full ${
-                  twitchConnected ? 'bg-emerald-400' : 'bg-amber-400'
-                }`}
+            <div className="flex items-center gap-2 md:hidden min-w-0">
+              <span className="inline-flex items-center gap-1.5 font-mono text-[11px] font-bold tracking-wide text-[#ADADB8] truncate">
+                <span
+                  className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                    twitchConnected ? 'bg-emerald-400' : 'bg-amber-400'
+                  }`}
+                />
+                <span className="truncate">#{streamerChannel || 'stream'}</span>
+              </span>
+              <TwitchViewerBadge
+                count={twitchViewerCount}
+                isLive={twitchStreamLive}
+                compact
               />
-              <span>#{streamerChannel || 'stream'}</span>
-            </span>
+            </div>
           ) : (
             roomCode && (
               <span className="rounded-md border border-amber-400/25 bg-amber-400/10 px-1.5 py-0.5 font-mono text-[11px] font-bold tracking-wider text-amber-400 md:hidden">
@@ -99,6 +111,11 @@ export function HeaderBar({
                 <span className="text-[#ADADB8]">{phaseLabel}</span>
               </>
             )}
+            <span aria-hidden="true" className="mx-0.5 h-3.5 w-px bg-white/12" />
+            <TwitchViewerBadge
+              count={twitchViewerCount}
+              isLive={twitchStreamLive}
+            />
           </div>
         ) : (
           roomCode && (
