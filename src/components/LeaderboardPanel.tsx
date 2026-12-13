@@ -36,10 +36,10 @@ export function LeaderboardPanel({
     const rowClass = `flex items-center justify-between gap-2.5 rounded-xl border px-3 py-2 sm:gap-3 sm:px-3.5 sm:py-2.5 ${
       isMe
         ? streamerMode
-          ? 'border-[#9146FF]/45 bg-[#1F1F23]'
+          ? 'border-[#9146FF]/55 bg-[#1B1630]'
           : 'border-sky-400/50 bg-sky-400/12'
         : streamerMode
-          ? 'border-white/[0.07] bg-[#0E0E10]'
+          ? 'border-[#9146FF]/22 bg-[#0F0D18]'
           : 'border-white/10 bg-[#070A10]/75'
     } ${player.connected ? '' : 'opacity-45'}`;
 
@@ -138,7 +138,11 @@ export function LeaderboardPanel({
 
   return (
     <aside className={`${streamerMode ? 'streamer-surface' : 'arcade-surface'} rounded-2xl p-4 sm:p-5`}>
-      <div className="flex items-center justify-between gap-2 border-b border-white/[0.08] pb-3 sm:pb-3.5">
+      <div
+        className={`flex items-center justify-between gap-2 border-b pb-3 sm:pb-3.5 ${
+          streamerMode ? 'border-[#9146FF]/20' : 'border-white/[0.08]'
+        }`}
+      >
         <div className="flex min-w-0 items-center gap-2">
           <Trophy className={`h-4 w-4 shrink-0 ${streamerMode ? 'text-[#A970FF]' : 'text-amber-400'}`} />
           <h2 className="truncate font-display text-sm font-bold text-[#EFEFF1] sm:text-base">

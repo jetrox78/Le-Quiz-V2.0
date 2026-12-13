@@ -144,7 +144,7 @@ export function PodiumView({ room, currentPlayerId, isHost, onPlayAgain }: Podiu
               transition={{ delay: 0.05, duration: 0.36, ease: [0.16, 1, 0.3, 1] }}
               className={`rounded-2xl p-5 text-center sm:p-6 sm:pb-9 ${
                 isStreamerMode
-                  ? 'streamer-surface border-amber-400/45 bg-[#1F1F23]'
+                  ? 'streamer-surface border-amber-400/55 bg-gradient-to-b from-[#231D35] to-[#171325]'
                   : 'arcade-surface border-amber-400/60 bg-amber-400/10 shadow-[0_0_50px_-14px_rgba(251,191,36,0.45)]'
               }`}
             >
@@ -186,7 +186,11 @@ export function PodiumView({ room, currentPlayerId, isHost, onPlayAgain }: Podiu
 
       {/* Complete Standings */}
       <section className={`${isStreamerMode ? 'streamer-surface' : 'arcade-surface'} mt-6 rounded-2xl p-4 sm:mt-8 sm:p-6`}>
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-3 sm:pb-3.5">
+        <div
+          className={`flex flex-wrap items-center justify-between gap-2 border-b pb-3 sm:pb-3.5 ${
+            isStreamerMode ? 'border-[#9146FF]/20' : 'border-white/10'
+          }`}
+        >
           <div className="flex items-center gap-2">
             <Trophy className={`h-4 w-4 ${isStreamerMode ? 'text-[#A970FF]' : 'text-amber-400'}`} />
             <h2 className="font-display text-base font-bold text-white">
@@ -215,10 +219,10 @@ export function PodiumView({ room, currentPlayerId, isHost, onPlayAgain }: Podiu
                 className={`flex items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 sm:px-4 sm:py-3 ${
                   isMe
                     ? isStreamerMode
-                      ? 'border-[#9146FF]/45 bg-[#1F1F23]'
+                      ? 'border-[#9146FF]/55 bg-[#1B1630]'
                       : 'border-sky-400/50 bg-sky-400/12'
                     : isStreamerMode
-                      ? 'border-white/8 bg-[#0E0E10]'
+                      ? 'border-[#9146FF]/22 bg-[#0F0D18]'
                       : 'border-white/10 bg-[#070A10]/75'
                 }`}
               >

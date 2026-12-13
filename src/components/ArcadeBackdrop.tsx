@@ -133,7 +133,7 @@ export function ArcadeBackdrop({
   return (
     <div
       className={`pointer-events-none fixed inset-0 z-0 overflow-hidden transition-colors duration-300 ${
-        streamerMode ? 'bg-[#0E0E10]' : 'bg-[#090C15]'
+        streamerMode ? 'bg-[#0B0A12]' : 'bg-[#090C15]'
       }`}
       aria-hidden="true"
     >
@@ -141,17 +141,17 @@ export function ArcadeBackdrop({
         <>
           {/* Restrained Twitch Studio ambient top light (no neon blobs) */}
           <div
-            className="absolute inset-x-0 top-0 h-[420px]"
+            className="absolute inset-x-0 top-0 h-[460px]"
             style={{
               background:
-                'radial-gradient(ellipse 75% 60% at 50% -10%, rgba(145, 70, 255, 0.12) 0%, rgba(145, 70, 255, 0.03) 55%, transparent 100%)',
+                'radial-gradient(ellipse 85% 58% at 50% -14%, rgba(145, 70, 255, 0.16) 0%, rgba(119, 44, 232, 0.05) 55%, transparent 100%)',
             }}
           />
           <div
-            className="absolute inset-0 opacity-30"
+            className="absolute inset-0 opacity-45"
             style={{
-              backgroundImage: 'radial-gradient(rgba(255, 255, 255, 0.08) 1px, transparent 1px)',
-              backgroundSize: '32px 32px',
+              backgroundImage: 'radial-gradient(rgba(169, 112, 255, 0.13) 1px, transparent 1px)',
+              backgroundSize: '30px 30px',
             }}
           />
         </>

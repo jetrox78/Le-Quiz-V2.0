@@ -42,7 +42,11 @@ export function LobbyChat({
         streamerMode ? 'streamer-surface' : 'arcade-surface'
       } flex h-[340px] flex-col rounded-2xl sm:h-[410px]`}
     >
-      <div className="flex items-center justify-between gap-2 border-b border-white/[0.08] px-4 py-3">
+      <div
+        className={`flex items-center justify-between gap-2 border-b px-4 py-3 ${
+          streamerMode ? 'border-[#9146FF]/22' : 'border-white/[0.08]'
+        }`}
+      >
         <div className="flex min-w-0 items-center gap-2">
           <h3 className="truncate font-display text-sm font-bold text-[#EFEFF1]">
             {streamerMode
@@ -113,7 +117,12 @@ export function LobbyChat({
         })}
       </div>
 
-      <form onSubmit={handleSubmit} className="flex items-center gap-2 border-t border-white/[0.08] p-3">
+      <form
+        onSubmit={handleSubmit}
+        className={`flex items-center gap-2 border-t p-3 ${
+          streamerMode ? 'border-[#9146FF]/22' : 'border-white/[0.08]'
+        }`}
+      >
         <input
           type="text"
           maxLength={280}
@@ -122,10 +131,10 @@ export function LobbyChat({
           placeholder={
             streamerMode ? 'Note locale dans le salon...' : 'Écrire un message...'
           }
-          className={`min-w-0 flex-1 rounded-xl border border-white/10 px-3.5 py-2.5 text-base text-white placeholder:text-slate-500 focus:outline-none sm:py-2 sm:text-sm ${
+          className={`min-w-0 flex-1 rounded-xl border px-3.5 py-2.5 text-base text-white placeholder:text-slate-500 focus:outline-none sm:py-2 sm:text-sm ${
             streamerMode
-              ? 'bg-[#0E0E10] focus:border-[#9146FF]'
-              : 'bg-[#070A10]/85 focus:border-amber-400'
+              ? 'border-[#9146FF]/28 bg-[#0F0D18] focus:border-[#A970FF]'
+              : 'border-white/10 bg-[#070A10]/85 focus:border-amber-400'
           }`}
         />
         <button

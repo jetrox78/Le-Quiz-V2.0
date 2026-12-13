@@ -542,7 +542,7 @@ export function LandingView({
               </button>
 
               <div className="mt-3 flex items-center gap-3.5 sm:mt-4">
-                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#9146FF]/15 text-[#A970FF] sm:h-12 sm:w-12">
+                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-[#9146FF]/35 bg-[#9146FF]/15 text-[#C49BFF] sm:h-12 sm:w-12">
                   <Radio className="h-5 w-5" />
                 </div>
                 <div className="min-w-0">
@@ -563,7 +563,7 @@ export function LandingView({
 
               {twitchAuth.connected && twitchAuth.user ? (
                 <div className="mt-5 space-y-4">
-                  <div className="flex items-center justify-between gap-3 rounded-xl border border-white/[0.08] bg-[#0E0E10] p-3.5">
+                  <div className="flex items-center justify-between gap-3 rounded-xl border border-[#9146FF]/28 bg-[#0F0D18] p-3.5">
                     <div className="flex min-w-0 items-center gap-3">
                       {twitchAuth.user.profileImageUrl ? (
                         <img
@@ -611,7 +611,7 @@ export function LandingView({
                 </div>
               ) : (
                 <div className="mt-5 space-y-4">
-                  <div className="rounded-xl border border-white/[0.08] bg-[#0E0E10] p-3.5 text-xs leading-relaxed text-[#ADADB8]">
+                  <div className="rounded-xl border border-[#9146FF]/28 bg-[#0F0D18] p-3.5 text-xs leading-relaxed text-[#B7B5C8]">
                     <p>
                       Connectez votre chaîne Twitch via OAuth pour relier automatiquement votre chat en direct au classement et aux questions.
                     </p>

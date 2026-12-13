@@ -143,8 +143,8 @@ export function CountdownView({ room }: CountdownViewProps) {
               cx="120"
               cy="120"
               r={radius}
-              fill={isStreamerMode ? '#18181B' : 'rgba(9, 12, 21, 0.72)'}
-              stroke="rgba(255, 255, 255, 0.08)"
+              fill={isStreamerMode ? '#151222' : 'rgba(9, 12, 21, 0.72)'}
+              stroke={isStreamerMode ? 'rgba(145, 70, 255, 0.22)' : 'rgba(255, 255, 255, 0.08)'}
               strokeWidth="8"
             />
             <circle

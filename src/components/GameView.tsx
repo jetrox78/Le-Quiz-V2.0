@@ -224,26 +224,26 @@ export function GameView({
     <main className="relative z-10 mx-auto w-full min-w-0 max-w-6xl flex-1 px-3.5 py-4 sm:px-6 sm:py-6 lg:py-8">
       {/* Streamer Studio Live Banner */}
       {isStreamerMode && (
-        <div className="streamer-surface mb-3.5 flex flex-col gap-2.5 rounded-2xl px-4 py-3 sm:mb-4 sm:flex-row sm:items-center sm:justify-between sm:px-5">
+        <div className="streamer-surface mb-3.5 flex flex-col gap-2.5 rounded-2xl border-l-[3px] border-l-[#9146FF] px-4 py-3 sm:mb-4 sm:flex-row sm:items-center sm:justify-between sm:px-5">
           <div className="min-w-0 space-y-1">
             <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
-              <span className="inline-flex items-center gap-1.5 font-mono font-bold tracking-wider text-[#A970FF]">
+              <span className="inline-flex items-center gap-1.5 font-mono font-bold tracking-wider text-[#C49BFF]">
                 <Radio className="h-3.5 w-3.5 text-[#A970FF]" />
                 <span>#{room.streamerChannel}</span>
               </span>
               {room.isTwitchTestSim && (
                 <>
-                  <span aria-hidden="true" className="text-white/20">·</span>
+                  <span aria-hidden="true" className="text-[#9146FF]/35">·</span>
                   <span className="font-mono font-semibold text-emerald-400">
                     Chat test (100 bots)
                   </span>
                 </>
               )}
-              <span aria-hidden="true" className="text-white/20">·</span>
-              <span className="inline-flex items-center gap-1 text-[#ADADB8]">
+              <span aria-hidden="true" className="text-[#9146FF]/35">·</span>
+              <span className="inline-flex items-center gap-1 text-[#B7B5C8]">
                 {hideChoiceLive ? (
                   <>
-                    <EyeOff className="h-3 w-3 shrink-0" />
+                    <EyeOff className="h-3 w-3 shrink-0 text-[#A970FF]" />
                     <span>Votre réponse est masquée à l’écran</span>
                   </>
                 ) : (
@@ -252,11 +252,11 @@ export function GameView({
               </span>
             </div>
 
-            <p className="text-xs font-medium text-[#EFEFF1] sm:text-sm">
+            <p className="text-xs font-medium text-[#F4F3F8] sm:text-sm">
               {question.answerMode === 'qcm' ? (
                 <>
                   Viewers : répondez dans le chat avec{' '}
-                  <strong className="font-mono text-[#A970FF]">A, B, C ou D</strong>
+                  <strong className="font-mono text-[#C49BFF]">A, B, C ou D</strong>
                 </>
               ) : (
                 <>Viewers : écrivez votre réponse directement dans le chat</>
@@ -264,8 +264,8 @@ export function GameView({
             </p>
           </div>
 
-          <div className="flex shrink-0 items-center justify-between gap-3 sm:justify-end">
-            <span className="font-mono text-xs font-bold tabular-nums text-[#ADADB8] whitespace-nowrap">
+          <div className="flex shrink-0 items-center justify-between gap-2.5 sm:justify-end">
+            <span className="rounded-lg border border-[#9146FF]/28 bg-[#0F0D18] px-2.5 py-1 font-mono text-xs font-bold tabular-nums text-[#D8D6E8] whitespace-nowrap">
               {answeredCount} réponse{answeredCount > 1 ? 's' : ''}
             </span>
             {isHost && room.phase === 'QUESTION' && (
@@ -274,7 +274,7 @@ export function GameView({
                 onClick={onCloseQuestion}
                 className="streamer-btn-secondary inline-flex min-h-[38px] items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer"
               >
-                <Lock className="h-3.5 w-3.5" />
+                <Lock className="h-3.5 w-3.5 text-[#C49BFF]" />
                 <span>Clôturer la manche</span>
               </button>
             )}
@@ -365,7 +365,7 @@ export function GameView({
                   cy="22"
                   r="18"
                   fill="none"
-                  stroke="rgba(255,255,255,0.1)"
+                  stroke={isStreamerMode ? 'rgba(145, 70, 255, 0.2)' : 'rgba(255,255,255,0.1)'}
                   strokeWidth="3.5"
                 />
                 <circle
@@ -377,7 +377,7 @@ export function GameView({
                     remainingSec <= 5
                       ? '#F43F5E'
                       : isStreamerMode
-                        ? '#9146FF'
+                        ? '#A970FF'
                         : '#FBBF24'
                   }
                   strokeWidth="3.5"
@@ -401,13 +401,17 @@ export function GameView({
 
       {/* Timer Bar */}
       {room.phase === 'QUESTION' && (
-        <div className="mb-4 h-1.5 w-full overflow-hidden rounded-full bg-white/10 sm:mb-6">
+        <div
+          className={`mb-4 h-2 w-full overflow-hidden rounded-full sm:mb-6 ${
+            isStreamerMode ? 'border border-[#9146FF]/22 bg-[#131020]' : 'h-1.5 bg-white/10'
+          }`}
+        >
           <div
             className={`h-full w-full origin-left transition-transform duration-100 ${
               remainingSec <= 5
                 ? 'bg-rose-500'
                 : isStreamerMode
-                  ? 'bg-[#9146FF]'
+                  ? 'bg-gradient-to-r from-[#772CE8] via-[#9146FF] to-[#C49BFF]'
                   : 'bg-amber-400'
             }`}
             style={{ transform: `scaleX(${timerRatio})` }}
@@ -481,9 +485,9 @@ export function GameView({
                       : 0;
 
                   let stateStyle = isStreamerMode
-                    ? `border-white/10 bg-[#0E0E10] text-[#EFEFF1] ${
+                    ? `border-[#9146FF]/28 bg-[#100E1B] text-[#EFEFF1] ${
                         !hasAnswered && room.phase === 'QUESTION'
-                          ? 'hover:border-[#9146FF]/60 hover:bg-[#1F1F23]'
+                          ? 'hover:border-[#9146FF]/75 hover:bg-[#19152B]'
                           : ''
                       }`
                     : `border-white/10 bg-[#070A10]/80 text-slate-100 shadow-[0_4px_0_rgba(255,255,255,0.06)] ${
@@ -492,7 +496,7 @@ export function GameView({
 
                   if (room.phase === 'QUESTION' && showSelectedLive) {
                     stateStyle = isStreamerMode
-                      ? 'border-[#9146FF] bg-[#1F1F23] text-white'
+                      ? 'border-[#A970FF] bg-[#1E1835] text-white'
                       : 'border-amber-400 bg-amber-400/20 text-amber-100 shadow-[0_4px_0_rgba(251,191,36,0.3)]';
                   } else if (isCorrect) {
                     stateStyle = isStreamerMode
@@ -502,7 +506,7 @@ export function GameView({
                     stateStyle = 'border-rose-500/75 bg-rose-500/15 text-rose-200';
                   } else if (room.phase === 'REVEAL') {
                     stateStyle = isStreamerMode
-                      ? 'border-white/6 bg-[#0E0E10]/70 text-[#ADADB8]'
+                      ? 'border-[#9146FF]/15 bg-[#0E0C17]/75 text-[#ADADB8]'
                       : 'border-white/5 bg-[#070A10]/45 text-slate-400';
                   }
 
@@ -522,7 +526,7 @@ export function GameView({
                         <div
                           aria-hidden="true"
                           className={`pointer-events-none absolute inset-y-0 left-0 transition-all duration-500 ${
-                            isCorrect ? 'bg-emerald-400/15' : 'bg-[#9146FF]/15'
+                            isCorrect ? 'bg-emerald-400/15' : 'bg-[#9146FF]/18'
                           }`}
                           style={{ width: `${optionPct}%` }}
                         />
@@ -541,7 +545,7 @@ export function GameView({
                                       ? 'bg-[#9146FF] text-white'
                                       : 'bg-amber-400 text-slate-950'
                                     : isStreamerMode
-                                      ? 'bg-[#1F1F23] text-[#EFEFF1]'
+                                      ? 'border border-[#9146FF]/35 bg-[#9146FF]/15 text-[#C4B5FD]'
                                       : 'bg-white/10 text-slate-200'
                             }`}
                           >
@@ -582,7 +586,7 @@ export function GameView({
                       placeholder="Tapez votre réponse ici..."
                       className={`min-h-[48px] min-w-0 flex-1 rounded-xl border px-4 py-3 text-base text-white placeholder:text-slate-500 focus:outline-none ${
                         isStreamerMode
-                          ? 'border-white/12 bg-[#0E0E10] focus:border-[#9146FF]'
+                          ? 'border-[#9146FF]/30 bg-[#0D0B16] focus:border-[#A970FF]'
                           : 'border-white/15 bg-[#070A10]/85 focus:border-amber-400'
                       }`}
                     />
@@ -601,7 +605,7 @@ export function GameView({
 
                 {room.phase === 'QUESTION' && hasAnswered && (
                   hideChoiceLive ? (
-                    <div className="flex items-center gap-2.5 rounded-xl border border-white/10 bg-[#0E0E10] px-4 py-3.5 text-sm text-[#ADADB8]">
+                    <div className="flex items-center gap-2.5 rounded-xl border border-[#9146FF]/30 bg-[#100E1B] px-4 py-3.5 text-sm text-[#D4D2E4]">
                       <EyeOff className="h-4 w-4 shrink-0 text-[#A970FF]" />
                       <span>
                         Réponse enregistrée et masquée pour le chat jusqu’à la révélation...
@@ -733,7 +737,7 @@ export function GameView({
                   transition={{ duration: 0.3, ease: [0.16, 1, 0.3, 1] }}
                   className={`relative overflow-hidden rounded-2xl border p-4 sm:p-5 ${
                     isStreamerMode
-                      ? 'border-white/12 bg-[#1F1F23]'
+                      ? 'border-[#9146FF]/42 bg-gradient-to-r from-[#1E1833] via-[#171326] to-[#1D1829]'
                       : 'border-purple-400/50 bg-gradient-to-r from-[#9146FF]/22 via-[#151029]/95 to-amber-500/15 shadow-[0_0_28px_rgba(145,70,255,0.18)]'
                   }`}
                 >
@@ -757,13 +761,13 @@ export function GameView({
                             e.currentTarget.src = getFallbackAvatarSrc(fastest.twitchLogin || fastest.nickname);
                           }}
                           className={`h-14 w-14 rounded-2xl border-2 object-cover shadow-lg sm:h-16 sm:w-16 ${
-                            isStreamerMode ? 'border-white/15' : 'border-purple-400/75'
+                            isStreamerMode ? 'border-[#9146FF]/55' : 'border-purple-400/75'
                           }`}
                         />
                         <span
                           aria-hidden="true"
                           className={`absolute -bottom-1.5 -right-1.5 flex h-6 w-6 items-center justify-center rounded-lg border bg-amber-400 text-slate-950 shadow ${
-                            isStreamerMode ? 'border-[#1F1F23]' : 'border-[#070A10]'
+                            isStreamerMode ? 'border-[#171326]' : 'border-[#070A10]'
                           }`}
                         >
                           <Crown className="h-3.5 w-3.5 fill-current" />
@@ -776,7 +780,7 @@ export function GameView({
                             {fastest.nickname}
                           </span>
                           {fastest.twitchLogin && (
-                            <span className="font-mono text-xs font-semibold text-[#A970FF]">
+                            <span className="font-mono text-xs font-semibold text-[#C49BFF]">
                               @{fastest.twitchLogin}
                             </span>
                           )}
@@ -798,8 +802,10 @@ export function GameView({
                     </div>
 
                     <div
-                      className={`flex shrink-0 items-center justify-between gap-4 rounded-xl border border-white/10 px-4 py-2.5 sm:flex-col sm:items-end sm:justify-center sm:gap-0.5 ${
-                        isStreamerMode ? 'bg-[#0E0E10]' : 'bg-[#070A10]/70'
+                      className={`flex shrink-0 items-center justify-between gap-4 rounded-xl border px-4 py-2.5 sm:flex-col sm:items-end sm:justify-center sm:gap-0.5 ${
+                        isStreamerMode
+                          ? 'border-[#9146FF]/28 bg-[#0F0D18]'
+                          : 'border-white/10 bg-[#070A10]/70'
                       }`}
                     >
                       <div className="flex items-center gap-1.5 font-mono text-xl font-black tabular-nums text-amber-300 sm:text-2xl">
@@ -837,10 +843,10 @@ export function GameView({
                         className={`flex items-center justify-between gap-2.5 rounded-xl border px-3 py-2.5 text-xs sm:px-3.5 sm:text-sm ${
                           isMe
                             ? isStreamerMode
-                              ? 'border-[#9146FF]/45 bg-[#1F1F23]'
+                              ? 'border-[#9146FF]/55 bg-[#1B1630]'
                               : 'border-sky-400/50 bg-sky-400/10'
                             : isStreamerMode
-                              ? 'border-white/8 bg-[#0E0E10]'
+                              ? 'border-[#9146FF]/20 bg-[#0F0D18]'
                               : 'border-white/10 bg-[#070A10]/75'
                         }`}
                       >

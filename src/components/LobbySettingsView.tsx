@@ -118,8 +118,8 @@ function StepperControl({
       </button>
 
       <div
-        className={`flex items-center overflow-hidden rounded-lg border border-white/12 ${
-          accent === 'purple' ? 'bg-[#0E0E10]' : 'bg-[#070A12]'
+        className={`flex items-center overflow-hidden rounded-lg border ${
+          accent === 'purple' ? 'border-[#9146FF]/30 bg-[#0F0D18]' : 'border-white/12 bg-[#070A12]'
         }`}
       >
         <span className="min-w-[38px] px-2 py-1.5 text-center font-mono text-sm font-extrabold tabular-nums text-white sm:min-w-[42px] sm:px-2.5">
@@ -342,10 +342,10 @@ export function LobbySettingsView({
                 className={`flex items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 transition-all ${
                   enabled
                     ? isStreamerMode
-                      ? 'border-white/12 bg-[#1F1F23]'
+                      ? 'border-[#9146FF]/45 bg-[#1B1630]'
                       : 'border-amber-400/35 bg-amber-400/[0.06]'
                     : isStreamerMode
-                      ? 'border-white/[0.06] bg-[#0E0E10] opacity-55'
+                      ? 'border-[#9146FF]/15 bg-[#0F0D18] opacity-55'
                       : 'border-white/10 bg-[#080B14]/70 opacity-60'
                 } ${
                   isHost
@@ -465,7 +465,13 @@ export function LobbySettingsView({
 
       {/* SECTION 1: Clean List Settings Card */}
       <section className={`${isStreamerMode ? 'streamer-surface' : 'arcade-surface'} rounded-2xl p-3 sm:p-5`}>
-        <div className={`divide-y divide-white/[0.07] rounded-xl border border-white/[0.08] ${isStreamerMode ? 'bg-[#0E0E10]' : 'bg-[#080B14]/55'}`}>
+        <div
+          className={`divide-y rounded-xl border ${
+            isStreamerMode
+              ? 'divide-[#9146FF]/15 border-[#9146FF]/26 bg-[#0F0D18]'
+              : 'divide-white/[0.07] border-white/[0.08] bg-[#080B14]/55'
+          }`}
+        >
           {/* Nombre de questions */}
           <div className="flex items-center justify-between gap-2.5 px-3 py-3 sm:px-4">
             <p className="min-w-0 flex-1 text-sm font-bold text-white">Nombre de questions</p>
@@ -541,7 +547,11 @@ export function LobbySettingsView({
                 Auto : 5 sec après la révélation
               </p>
             </div>
-            <div className={`grid w-full grid-cols-2 gap-1 rounded-xl border border-white/10 p-1 sm:w-auto sm:min-w-[220px] ${isStreamerMode ? 'bg-[#18181B]' : 'bg-[#070A12]'}`}>
+            <div
+              className={`grid w-full grid-cols-2 gap-1 rounded-xl border p-1 sm:w-auto sm:min-w-[220px] ${
+                isStreamerMode ? 'border-[#9146FF]/25 bg-[#171326]' : 'border-white/10 bg-[#070A12]'
+              }`}
+            >
               <button
                 type="button"
                 disabled={!isHost}
@@ -605,7 +615,11 @@ export function LobbySettingsView({
                 {TOLERANCE_INFO[localSettings.freeTextTolerance].description}
               </p>
             </div>
-            <div className={`grid w-full grid-cols-3 gap-1 rounded-xl border border-white/10 p-1 sm:w-auto sm:min-w-[260px] ${isStreamerMode ? 'bg-[#18181B]' : 'bg-[#070A12]'}`}>
+            <div
+              className={`grid w-full grid-cols-3 gap-1 rounded-xl border p-1 sm:w-auto sm:min-w-[260px] ${
+                isStreamerMode ? 'border-[#9146FF]/25 bg-[#171326]' : 'border-white/10 bg-[#070A12]'
+              }`}
+            >
               {(['strict', 'normal', 'permissive'] as FreeTextTolerance[]).map((mode) => {
                 const active = localSettings.freeTextTolerance === mode;
                 return (

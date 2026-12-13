@@ -25,7 +25,7 @@ export function HeaderBar({
     <header
       className={`sticky top-0 z-20 w-full border-b backdrop-blur-md transition-colors ${
         streamerMode
-          ? 'border-white/[0.08] bg-[#18181B]/95'
+          ? 'border-[#9146FF]/25 bg-[#12101C]/92'
           : 'border-white/10 bg-[#070A10]/35'
       }`}
     >

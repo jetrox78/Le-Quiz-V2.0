@@ -433,7 +433,7 @@ export function QuestionMedia({
       <div
         className={`relative overflow-hidden rounded-2xl border p-4 sm:p-5 ${
           streamerMode
-            ? 'border-white/[0.08] bg-[#0E0E10]'
+            ? 'border-[#9146FF]/32 bg-gradient-to-b from-[#171327] to-[#100E1B]'
             : 'border-amber-400/25 bg-gradient-to-br from-[#121826]/95 via-[#090C14] to-[#0E1320]'
         }`}
       >
@@ -466,9 +466,9 @@ export function QuestionMedia({
               type="button"
               onClick={togglePlay}
               aria-label={playing ? 'Mettre en pause' : 'Lire l’extrait audio'}
-              className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl transition-transform active:scale-95 cursor-pointer sm:h-12 sm:w-12 ${
+              className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl transition-all active:scale-95 cursor-pointer sm:h-12 sm:w-12 ${
                 streamerMode
-                  ? 'bg-[#9146FF] text-white hover:bg-[#772CE8]'
+                  ? 'bg-gradient-to-br from-[#9D5BFF] to-[#772CE8] text-white ring-1 ring-white/15 hover:brightness-110'
                   : 'bg-amber-400 text-slate-950 shadow-[0_0_20px_rgba(251,191,36,0.3)] hover:bg-amber-300'
               }`}
             >
@@ -504,7 +504,13 @@ export function QuestionMedia({
 
           {/* Right Controls: Volume + Replay */}
           <div className="flex flex-wrap items-center gap-2 sm:gap-3">
-            <div className="flex items-center gap-2 rounded-xl border border-white/10 bg-[#070A10]/75 px-2.5 py-1.5">
+            <div
+              className={`flex items-center gap-2 rounded-xl border px-2.5 py-1.5 ${
+                streamerMode
+                  ? 'border-[#9146FF]/25 bg-[#151223]'
+                  : 'border-white/10 bg-[#070A10]/75'
+              }`}
+            >
               <button
                 type="button"
                 onClick={toggleMute}
@@ -529,7 +535,7 @@ export function QuestionMedia({
                 onChange={(e) => handleVolumeChange(Number(e.target.value))}
                 aria-label="Volume audio"
                 className={`h-1.5 w-20 cursor-pointer appearance-none rounded-full bg-white/15 sm:w-24 ${
-                  streamerMode ? 'accent-purple-400' : 'accent-amber-400'
+                  streamerMode ? 'accent-[#A970FF]' : 'accent-amber-400'
                 }`}
               />
 
@@ -542,7 +548,11 @@ export function QuestionMedia({
               type="button"
               onClick={replay}
               title="Rejouer depuis le début"
-              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-white/12 bg-[#070A10]/75 px-3 py-1.5 text-xs font-semibold text-slate-200 hover:border-white/25 hover:text-white transition-colors cursor-pointer"
+              className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                streamerMode
+                  ? 'border-[#9146FF]/30 bg-[#151223] text-[#EFEFF1] hover:border-[#9146FF]/60 hover:bg-[#1E1932]'
+                  : 'border-white/12 bg-[#070A10]/75 text-slate-200 hover:border-white/25 hover:text-white'
+              }`}
             >
               <RotateCcw className="h-3.5 w-3.5" />
               <span>Rejouer</span>
@@ -551,7 +561,13 @@ export function QuestionMedia({
         </div>
 
         {/* Live Frequency Spectrum Canvas (click to seek) */}
-        <div className="mt-4 rounded-xl border border-white/8 bg-[#06080F]/85 px-2.5 py-2">
+        <div
+          className={`mt-4 rounded-xl border px-2.5 py-2 ${
+            streamerMode
+              ? 'border-[#9146FF]/22 bg-[#0B0914]'
+              : 'border-white/8 bg-[#06080F]/85'
+          }`}
+        >
           <canvas
             ref={canvasRef}
             onClick={handleCanvasClick}
@@ -571,7 +587,7 @@ export function QuestionMedia({
               <div
                 className={`h-full rounded-full transition-[width] duration-75 ${
                   streamerMode
-                    ? 'bg-[#9146FF]'
+                    ? 'bg-gradient-to-r from-[#772CE8] to-[#B78BFF]'
                     : 'bg-gradient-to-r from-amber-400 to-sky-400'
                 }`}
                 style={{ width: `${progressPct}%` }}
@@ -598,8 +614,8 @@ export function QuestionMedia({
             {duration > 0 && (
               <span
                 aria-hidden="true"
-                className={`pointer-events-none absolute top-1/2 h-3.5 w-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-[#0E0E10] shadow ${
-                  streamerMode ? 'bg-[#C4B5FD]' : 'bg-amber-300'
+                className={`pointer-events-none absolute top-1/2 h-3.5 w-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 shadow ${
+                  streamerMode ? 'border-[#100E1B] bg-[#C4B5FD]' : 'border-[#0E0E10] bg-amber-300'
                 }`}
                 style={{ left: `${progressPct}%` }}
               />
