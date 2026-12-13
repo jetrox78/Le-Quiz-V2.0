@@ -47,11 +47,11 @@ export function LobbyChat({
     <div
       className={`${
         streamerMode ? 'streamer-surface' : 'arcade-surface'
-      } flex h-[340px] flex-col rounded-2xl sm:h-[410px]`}
+      } flex h-[360px] flex-col rounded-2xl sm:h-[420px]`}
     >
       <div
-        className={`flex items-center justify-between gap-2 border-b px-4 py-3 ${
-          streamerMode ? 'border-[#9146FF]/22' : 'border-white/[0.08]'
+        className={`flex items-center justify-between gap-2 border-b px-4 py-3.5 sm:px-5 ${
+          streamerMode ? 'border-white/[0.08]' : 'border-white/[0.08]'
         }`}
       >
         <div className="flex min-w-0 items-center gap-2">

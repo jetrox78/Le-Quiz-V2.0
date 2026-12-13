@@ -2,6 +2,7 @@ import {
   Bot,
   Check,
   Copy,
+  Crown,
   Eye,
   EyeOff,
   Link2,
@@ -11,6 +12,7 @@ import {
   Plus,
   Radio,
   SlidersHorizontal,
+  Trophy,
   Tv,
   UserMinus,
   Users,
@@ -18,7 +20,12 @@ import {
 import { AnimatePresence, motion } from 'motion/react';
 import { useEffect, useRef, useState } from 'react';
 import { ALL_CATEGORIES, ALL_DIFFICULTIES, THEME_GROUPS } from '../shared/types.ts';
-import type { QuestionDifficulty, RoomSettings, RoomStatePayload } from '../shared/types.ts';
+import type {
+  QuestionDifficulty,
+  RoomSettings,
+  RoomStatePayload,
+  StreamerWinnerEntry,
+} from '../shared/types.ts';
 import { LobbyChat } from './LobbyChat.tsx';
 import { LobbySettingsView } from './LobbySettingsView.tsx';
 
@@ -49,6 +56,70 @@ function getAvatarGradient(name: string): string {
     hash = (hash * 31 + name.charCodeAt(i)) >>> 0;
   }
   return AVATAR_GRADIENTS[hash % AVATAR_GRADIENTS.length];
+}
+
+function getFallbackAvatarSrc(seed: string): string {
+  return `/api/media/avatar/${encodeURIComponent(seed.trim().toLowerCase() || 'viewer')}.svg`;
+}
+
+function formatRelativeEndedAt(timestamp: number): string {
+  const diffSec = Math.max(0, Math.floor((Date.now() - timestamp) / 1000));
+  if (diffSec < 60) return "À l'instant";
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `Il y a ${diffMin} min`;
+  const diffHours = Math.floor(diffMin / 60);
+  if (diffHours < 24) return `Il y a ${diffHours} h`;
+  return new Intl.DateTimeFormat('fr-FR', {
+    day: '2-digit',
+    month: 'short',
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(timestamp);
+}
+
+function WinnerAvatar({
+  entry,
+  highlight = false,
+}: {
+  entry: StreamerWinnerEntry;
+  highlight?: boolean;
+}) {
+  const [imgFailed, setImgFailed] = useState(false);
+  const seed = entry.winnerTwitchLogin || entry.winnerNickname;
+  const src = entry.winnerAvatarUrl || getFallbackAvatarSrc(seed);
+  const ringClass = highlight
+    ? 'ring-2 ring-amber-400/75 ring-offset-2 ring-offset-[#151223]'
+    : 'ring-1 ring-[#9146FF]/35';
+
+  if (src && !imgFailed) {
+    return (
+      <img
+        src={src}
+        alt={entry.winnerNickname}
+        referrerPolicy="no-referrer"
+        onError={(e) => {
+          const fallback = getFallbackAvatarSrc(seed);
+          if (e.currentTarget.dataset.fallback) {
+            setImgFailed(true);
+            return;
+          }
+          e.currentTarget.dataset.fallback = '1';
+          e.currentTarget.src = fallback;
+        }}
+        className={`h-10 w-10 shrink-0 rounded-full object-cover ${ringClass}`}
+      />
+    );
+  }
+
+  const initials = entry.winnerNickname.trim().slice(0, 2).toUpperCase() || '?';
+  return (
+    <div
+      className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-gradient-to-br font-display text-xs font-extrabold ${getAvatarGradient(entry.winnerNickname)} ${ringClass}`}
+      aria-hidden="true"
+    >
+      {initials}
+    </div>
+  );
 }
 
 export function LobbyView({
@@ -178,7 +249,7 @@ export function LobbyView({
   const connectedCount =
     room.connectedPlayersCount ?? room.players.filter((p) => p.connected).length;
   const userMessagesCount = room.chat.filter((m) => !m.system).length;
-  const twitchViewerCount = room.players.filter((p) => p.isTwitchViewer).length;
+  const winnerHistory = room.winnerHistory ?? [];
   const hideChoiceLive = localSettings.hideStreamerChoice !== false;
 
   return (
@@ -195,28 +266,37 @@ export function LobbyView({
           >
             {/* FULL-WIDTH BANNER: STREAMER STUDIO OR NORMAL TICKET */}
             {isStreamerMode ? (
-              <div className="space-y-4">
-                {/* 1. STUDIO CONTROL HEADER + QUICK SETTINGS */}
-                <section className="streamer-surface relative w-full overflow-hidden rounded-2xl p-4 sm:p-6">
-                  <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+              <div className="space-y-4 sm:space-y-5">
+                {/* 1. STUDIO CONTROL HEADER + SEAMLESS QUICK CONTROLS STRIP */}
+                <section className="streamer-surface relative w-full overflow-hidden rounded-2xl">
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute -left-16 -top-24 h-64 w-80 rounded-full opacity-60 blur-3xl"
+                    style={{
+                      background:
+                        'radial-gradient(circle, rgba(145,70,255,0.24) 0%, rgba(145,70,255,0) 70%)',
+                    }}
+                  />
+
+                  <div className="relative flex flex-col gap-5 p-4 sm:p-6 lg:flex-row lg:items-center lg:justify-between">
                     {/* Streamer Identity & Live IRC Status */}
-                    <div className="flex min-w-0 items-center gap-3.5 sm:gap-4">
+                    <div className="flex min-w-0 items-center gap-4">
                       {room.streamerAvatarUrl ? (
                         <img
                           src={room.streamerAvatarUrl}
                           alt={room.streamerChannel || 'Streamer'}
                           referrerPolicy="no-referrer"
-                          className="h-14 w-14 shrink-0 rounded-full border border-white/15 object-cover sm:h-16 sm:w-16"
+                          className="h-14 w-14 shrink-0 rounded-full object-cover ring-2 ring-[#9146FF]/65 ring-offset-2 ring-offset-[#171326] sm:h-16 sm:w-16"
                         />
                       ) : (
-                        <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full bg-[#9146FF] font-display text-xl font-extrabold text-white sm:h-16 sm:w-16">
+                        <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full bg-[#9146FF] font-display text-xl font-extrabold text-white ring-2 ring-[#C49BFF]/45 ring-offset-2 ring-offset-[#171326] sm:h-16 sm:w-16">
                           {(room.streamerChannel || 'TW').slice(0, 2).toUpperCase()}
                         </div>
                       )}
 
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[#ADADB8]">
-                          <span className="inline-flex items-center gap-1.5 font-semibold text-[#A970FF]">
+                          <span className="inline-flex items-center gap-1.5 font-semibold text-[#B98CFF]">
                             <Tv className="h-3.5 w-3.5 shrink-0" />
                             <span>Studio Streamer</span>
                           </span>
@@ -237,7 +317,7 @@ export function LobbyView({
                           #{room.streamerChannel}
                         </h1>
 
-                        <p className="mt-0.5 truncate text-xs text-[#ADADB8] tabular-nums">
+                        <p className="mt-1 truncate text-xs text-[#ADADB8] tabular-nums">
                           {loadedQuestionCount} questions prêtes
                           <span aria-hidden="true" className="mx-1.5 text-white/20">·</span>
                           {selectedSet.size}/{totalKnownCategories} catégories
@@ -246,15 +326,21 @@ export function LobbyView({
                           {localSettings.ravusMode && (
                             <>
                               <span aria-hidden="true" className="mx-1.5 text-white/20">·</span>
-                              <span className="font-semibold text-[#C49BFF]">Mode Ravus actif</span>
+                              <span className="font-semibold text-[#C49BFF]">Mode Ravus</span>
                             </>
                           )}
-                          <span aria-hidden="true" className="mx-1.5 text-white/20">·</span>
-                          {saveStatus === 'saving'
-                            ? 'Enregistrement...'
-                            : saveStatus === 'saved'
-                              ? 'Réglages enregistrés'
-                              : room.twitchStatusText || 'Prêt pour le direct'}
+                          {(saveStatus !== 'idle' || room.twitchStatusText) && (
+                            <>
+                              <span aria-hidden="true" className="mx-1.5 text-white/20">·</span>
+                              <span className="text-[#9E9EAD]">
+                                {saveStatus === 'saving'
+                                  ? 'Enregistrement...'
+                                  : saveStatus === 'saved'
+                                    ? 'Réglages enregistrés'
+                                    : room.twitchStatusText}
+                              </span>
+                            </>
+                          )}
                         </p>
                       </div>
                     </div>
@@ -267,7 +353,7 @@ export function LobbyView({
                           onClick={onToggleTwitchSim}
                           aria-pressed={Boolean(room.isTwitchTestSim)}
                           title="Simuler des viewers Twitch dans le chat pour tester votre partie"
-                          className={`inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border px-4 py-2.5 text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer sm:w-auto ${
+                          className={`inline-flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl border px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer sm:w-auto sm:text-sm ${
                             room.isTwitchTestSim
                               ? 'border-emerald-400/40 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/20'
                               : 'streamer-btn-secondary'
@@ -283,7 +369,7 @@ export function LobbyView({
                       <button
                         type="button"
                         onClick={() => setViewMode('settings')}
-                        className="streamer-btn-secondary inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold whitespace-nowrap shrink-0 cursor-pointer sm:w-auto"
+                        className="streamer-btn-secondary inline-flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer sm:w-auto sm:text-sm"
                       >
                         <SlidersHorizontal className="h-4 w-4 shrink-0 text-[#ADADB8]" />
                         <span>Catégories & réglages</span>
@@ -305,13 +391,13 @@ export function LobbyView({
                     </div>
                   </div>
 
-                  {/* Inline Quick Controls Strip */}
-                  <div className="mt-5 grid grid-cols-1 gap-3 border-t border-[#9146FF]/20 pt-4 sm:grid-cols-2 lg:grid-cols-4">
+                  {/* Seamless 4-Column Quick Controls Strip (No Nested Card Boxes) */}
+                  <div className="relative grid grid-cols-1 divide-y divide-white/[0.07] border-t border-white/[0.08] bg-[#0F0D18]/45 sm:grid-cols-2 lg:grid-cols-4 lg:divide-x lg:divide-y-0">
                     {/* Question count */}
-                    <div className="flex items-center justify-between gap-2 rounded-xl border border-[#9146FF]/24 bg-[#0F0D18] px-3.5 py-2.5">
+                    <div className="flex items-center justify-between gap-3 px-4 py-3.5 sm:px-5">
                       <div className="min-w-0">
                         <span className="block text-xs font-semibold text-[#EFEFF1]">Questions</span>
-                        <span className="font-mono text-xs tabular-nums text-[#ADADB8]">
+                        <span className="font-mono text-[11px] tabular-nums text-[#9E9EAD]">
                           {liveAvailableCount} dispo
                         </span>
                       </div>
@@ -325,7 +411,7 @@ export function LobbyView({
                             })
                           }
                           aria-label="Diminuer le nombre de questions"
-                          className="flex h-8 w-8 items-center justify-center rounded-lg border border-[#9146FF]/28 bg-[#191529] text-[#EFEFF1] hover:border-[#9146FF]/55 hover:bg-[#231D38] disabled:opacity-35 cursor-pointer"
+                          className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/10 bg-white/[0.04] text-[#EFEFF1] transition-colors hover:border-[#9146FF]/60 hover:bg-[#9146FF]/20 disabled:opacity-35 cursor-pointer"
                         >
                           <Minus className="h-3.5 w-3.5" />
                         </button>
@@ -341,7 +427,7 @@ export function LobbyView({
                             })
                           }
                           aria-label="Augmenter le nombre de questions"
-                          className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#9146FF] text-white hover:bg-[#772CE8] disabled:opacity-35 cursor-pointer"
+                          className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#9146FF] text-white transition-colors hover:bg-[#772CE8] disabled:opacity-35 cursor-pointer"
                         >
                           <Plus className="h-3.5 w-3.5" />
                         </button>
@@ -349,10 +435,10 @@ export function LobbyView({
                     </div>
 
                     {/* Time per question */}
-                    <div className="flex items-center justify-between gap-2 rounded-xl border border-[#9146FF]/24 bg-[#0F0D18] px-3.5 py-2.5">
+                    <div className="flex items-center justify-between gap-3 px-4 py-3.5 sm:px-5">
                       <div className="min-w-0">
                         <span className="block text-xs font-semibold text-[#EFEFF1]">Chrono</span>
-                        <span className="font-mono text-xs tabular-nums text-[#ADADB8]">
+                        <span className="font-mono text-[11px] tabular-nums text-[#9E9EAD]">
                           Média {localSettings.mediaTimeSec}s
                         </span>
                       </div>
@@ -366,7 +452,7 @@ export function LobbyView({
                             })
                           }
                           aria-label="Réduire le temps par question"
-                          className="flex h-8 w-8 items-center justify-center rounded-lg border border-[#9146FF]/28 bg-[#191529] text-[#EFEFF1] hover:border-[#9146FF]/55 hover:bg-[#231D38] disabled:opacity-35 cursor-pointer"
+                          className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/10 bg-white/[0.04] text-[#EFEFF1] transition-colors hover:border-[#9146FF]/60 hover:bg-[#9146FF]/20 disabled:opacity-35 cursor-pointer"
                         >
                           <Minus className="h-3.5 w-3.5" />
                         </button>
@@ -382,7 +468,7 @@ export function LobbyView({
                             })
                           }
                           aria-label="Augmenter le temps par question"
-                          className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#9146FF] text-white hover:bg-[#772CE8] disabled:opacity-35 cursor-pointer"
+                          className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#9146FF] text-white transition-colors hover:bg-[#772CE8] disabled:opacity-35 cursor-pointer"
                         >
                           <Plus className="h-3.5 w-3.5" />
                         </button>
@@ -390,11 +476,11 @@ export function LobbyView({
                     </div>
 
                     {/* Advance mode */}
-                    <div className="flex items-center justify-between gap-2 rounded-xl border border-[#9146FF]/24 bg-[#0F0D18] px-3.5 py-2.5">
+                    <div className="flex items-center justify-between gap-3 px-4 py-3.5 sm:px-5">
                       <span className="text-xs font-semibold text-[#EFEFF1] whitespace-nowrap">
                         Enchaînement
                       </span>
-                      <div className="grid grid-cols-2 gap-1 rounded-lg border border-[#9146FF]/20 bg-[#171326] p-0.5">
+                      <div className="grid grid-cols-2 gap-1 rounded-lg border border-white/10 bg-[#171326] p-0.5">
                         <button
                           type="button"
                           onClick={() => queueSettingsUpdate({ advanceMode: 'auto' })}
@@ -429,32 +515,36 @@ export function LobbyView({
                         })
                       }
                       aria-pressed={hideChoiceLive}
-                      className={`flex items-center justify-between gap-2.5 rounded-xl border px-3.5 py-2.5 text-left transition-colors cursor-pointer ${
-                        hideChoiceLive
-                          ? 'border-[#9146FF]/55 bg-[#1B1630] text-[#EFEFF1]'
-                          : 'border-[#9146FF]/24 bg-[#0F0D18] text-[#ADADB8] hover:border-[#9146FF]/50'
-                      }`}
+                      className="flex items-center justify-between gap-2.5 px-4 py-3.5 text-left transition-colors hover:bg-white/[0.03] cursor-pointer sm:px-5"
                     >
                       <div className="min-w-0">
                         <span className="block truncate text-xs font-semibold text-[#EFEFF1]">
                           {hideChoiceLive ? 'Votre choix : Masqué' : 'Votre choix : Visible'}
                         </span>
-                        <span className="block truncate text-[11px] text-[#ADADB8]">
+                        <span className="block truncate text-[11px] text-[#9E9EAD]">
                           {hideChoiceLive ? 'Anti-spoil OBS activé' : 'Visible sur le stream'}
                         </span>
                       </div>
-                      {hideChoiceLive ? (
-                        <EyeOff className="h-4 w-4 shrink-0 text-[#C49BFF]" />
-                      ) : (
-                        <Eye className="h-4 w-4 shrink-0 text-[#ADADB8]" />
-                      )}
+                      <span
+                        className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border transition-colors ${
+                          hideChoiceLive
+                            ? 'border-[#9146FF]/45 bg-[#9146FF]/18 text-[#C49BFF]'
+                            : 'border-white/10 bg-white/[0.04] text-[#ADADB8]'
+                        }`}
+                      >
+                        {hideChoiceLive ? (
+                          <EyeOff className="h-4 w-4" />
+                        ) : (
+                          <Eye className="h-4 w-4" />
+                        )}
+                      </span>
                     </button>
                   </div>
                 </section>
 
-                {/* 2. VIEWER ON-STREAM GUIDE & CHAT COPY MESSAGE */}
-                <section className="streamer-surface rounded-2xl p-4 sm:p-6">
-                  <div className="flex flex-col gap-3 border-b border-[#9146FF]/20 pb-4 sm:flex-row sm:items-center sm:justify-between">
+                {/* 2. VIEWER ON-STREAM GUIDE (Clean Editorial Columns, No Nested Boxes) */}
+                <section className="streamer-surface overflow-hidden rounded-2xl">
+                  <div className="flex flex-col gap-3 px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
                     <div className="min-w-0">
                       <h2 className="font-display text-base font-bold text-[#EFEFF1] sm:text-lg">
                         Comment vos viewers participent depuis le chat Twitch
@@ -467,7 +557,7 @@ export function LobbyView({
                     <button
                       type="button"
                       onClick={handleCopyViewerGuide}
-                      className={`inline-flex min-h-[40px] items-center justify-center gap-2 rounded-xl border px-4 py-2 text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                      className={`inline-flex min-h-[38px] items-center justify-center gap-2 rounded-xl border px-3.5 py-2 text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                         copiedViewerGuide
                           ? 'border-emerald-400/40 bg-emerald-500/15 text-emerald-300'
                           : 'streamer-btn-secondary'
@@ -486,31 +576,31 @@ export function LobbyView({
                     </button>
                   </div>
 
-                  <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-3">
-                    <div className="rounded-xl border border-[#9146FF]/24 bg-[#0F0D18] p-4">
+                  <div className="grid grid-cols-1 divide-y divide-white/[0.07] border-t border-white/[0.08] bg-[#0F0D18]/35 md:grid-cols-3 md:divide-x md:divide-y-0">
+                    <div className="px-4 py-4 sm:px-6">
                       <div className="flex items-baseline justify-between gap-2">
                         <span className="font-display text-sm font-bold text-[#EFEFF1]">
-                          1. Rejoindre
+                          01. Rejoindre
                         </span>
-                        <span className="font-mono text-[11px] font-medium text-[#C49BFF]">
+                        <span className="font-mono text-[11px] font-medium text-[#B98CFF]">
                           Automatique
                         </span>
                       </div>
-                      <p className="mt-2 text-xs leading-relaxed text-[#ADADB8]">
-                        Aucune commande nécessaire : vous rejoignez automatiquement la partie dès votre première réponse envoyée dans le chat.
+                      <p className="mt-1.5 text-xs leading-relaxed text-[#ADADB8]">
+                        Aucune commande requise : chaque viewer entre dans la partie dès sa première réponse dans le chat.
                       </p>
                     </div>
 
-                    <div className="rounded-xl border border-[#9146FF]/24 bg-[#0F0D18] p-4">
+                    <div className="px-4 py-4 sm:px-6">
                       <div className="flex items-baseline justify-between gap-2">
                         <span className="font-display text-sm font-bold text-[#EFEFF1]">
-                          2. Questions QCM
+                          02. Questions QCM
                         </span>
-                        <code className="font-mono text-[11px] font-bold text-[#C49BFF]">
+                        <code className="font-mono text-[11px] font-bold text-[#B98CFF]">
                           A · B · C · D
                         </code>
                       </div>
-                      <p className="mt-2 text-xs leading-relaxed text-[#ADADB8]">
+                      <p className="mt-1.5 text-xs leading-relaxed text-[#ADADB8]">
                         Envoyez simplement la lettre correspondante dans le chat :{' '}
                         <strong className="font-mono text-[#EFEFF1]">A</strong>,{' '}
                         <strong className="font-mono text-[#EFEFF1]">B</strong>,{' '}
@@ -519,16 +609,16 @@ export function LobbyView({
                       </p>
                     </div>
 
-                    <div className="rounded-xl border border-[#9146FF]/24 bg-[#0F0D18] p-4">
+                    <div className="px-4 py-4 sm:px-6">
                       <div className="flex items-baseline justify-between gap-2">
                         <span className="font-display text-sm font-bold text-[#EFEFF1]">
-                          3. Réponse libre
+                          03. Réponse libre
                         </span>
-                        <span className="font-mono text-[11px] font-medium text-[#C49BFF]">
+                        <span className="font-mono text-[11px] font-medium text-[#B98CFF]">
                           Chat direct
                         </span>
                       </div>
-                      <p className="mt-2 text-xs leading-relaxed text-[#ADADB8]">
+                      <p className="mt-1.5 text-xs leading-relaxed text-[#ADADB8]">
                         Écrivez directement votre réponse dans le chat Twitch pendant le chrono.
                       </p>
                     </div>
@@ -676,7 +766,7 @@ export function LobbyView({
               </div>
             )}
 
-            {/* Mobile Tab Switcher (Joueurs / Chat) so mobile never double-scrolls */}
+            {/* Mobile Tab Switcher (Gagnants / Joueurs vs Chat) */}
             <div className={`grid grid-cols-2 gap-1.5 rounded-xl border p-1 lg:hidden ${
               isStreamerMode
                 ? 'border-[#9146FF]/30 bg-[#151223]'
@@ -693,10 +783,17 @@ export function LobbyView({
                     : 'text-slate-300 hover:text-white'
                 }`}
               >
-                <Users className="h-4 w-4" />
-                <span>
-                  {isStreamerMode ? `Viewers (${connectedCount})` : `Joueurs (${connectedCount})`}
-                </span>
+                {isStreamerMode ? (
+                  <>
+                    <Trophy className="h-4 w-4" />
+                    <span>Gagnants ({winnerHistory.length})</span>
+                  </>
+                ) : (
+                  <>
+                    <Users className="h-4 w-4" />
+                    <span>Joueurs ({connectedCount})</span>
+                  </>
+                )}
               </button>
               <button
                 type="button"
@@ -719,159 +816,222 @@ export function LobbyView({
             </div>
 
             {/* SPACIOUS 2-COLUMN SALON (DESKTOP) / TABBED (MOBILE) */}
-            <div className="grid grid-cols-1 gap-4 sm:gap-6 lg:grid-cols-12">
-              {/* Players Roster */}
-              <section
-                className={`${
-                  isStreamerMode ? 'streamer-surface' : 'arcade-surface'
-                } min-w-0 flex-col rounded-2xl p-4 sm:p-6 lg:col-span-7 ${
-                  mobileTab === 'players' ? 'flex' : 'hidden lg:flex'
-                }`}
-              >
-                <div
-                  className={`flex flex-wrap items-center justify-between gap-3 border-b pb-3.5 sm:gap-4 sm:pb-4 ${
-                    isStreamerMode ? 'border-[#9146FF]/20' : 'border-white/[0.08]'
+            <div className="grid grid-cols-1 gap-4 sm:gap-6 lg:grid-cols-12 lg:items-stretch">
+              {isStreamerMode ? (
+                /* Streamer Mode: Sober & Refined Winner History Panel */
+                <section
+                  className={`streamer-surface min-w-0 flex-col rounded-2xl lg:col-span-7 lg:h-[420px] ${
+                    mobileTab === 'players' ? 'flex' : 'hidden lg:flex'
                   }`}
                 >
-                  <div className="flex items-center gap-3 min-w-0">
-                    <div
-                      className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl sm:h-11 sm:w-11 ${
-                        isStreamerMode
-                          ? 'border border-[#9146FF]/35 bg-[#9146FF]/15 text-[#C49BFF]'
-                          : 'border border-sky-400/35 bg-sky-400/15 text-sky-400'
-                      }`}
-                    >
-                      <Users className="h-5 w-5" />
+                  <div className="flex items-center justify-between gap-3 border-b border-white/[0.08] px-4 py-3.5 sm:px-6 sm:py-4">
+                    <div className="flex min-w-0 items-center gap-3">
+                      <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-amber-400/25 bg-amber-400/10 text-amber-300">
+                        <Trophy className="h-4 w-4" />
+                      </div>
+                      <div className="min-w-0">
+                        <h2 className="font-display text-base font-bold text-[#EFEFF1]">
+                          Historique des gagnants
+                        </h2>
+                        <p className="truncate text-xs text-[#9E9EAD]">
+                          Palmarès récent sur #{room.streamerChannel}
+                        </p>
+                      </div>
                     </div>
-                    <div className="min-w-0">
-                      <h1 className="font-display text-base font-bold text-[#EFEFF1] sm:text-lg">
-                        {isStreamerMode ? 'Viewers inscrits' : 'Salon d’attente'}
-                      </h1>
-                      <p className="truncate text-xs text-[#ADADB8]">
-                        {isStreamerMode
-                          ? 'Inscrits automatiquement dès leur 1re réponse'
-                          : 'Connectés en direct'}
-                      </p>
-                    </div>
-                  </div>
 
-                  <div
-                    className={`flex shrink-0 items-center gap-2 rounded-xl border px-3 py-1.5 sm:gap-2.5 sm:px-4 sm:py-2 ${
-                      isStreamerMode
-                        ? 'border-[#9146FF]/28 bg-[#0F0D18]'
-                        : 'border-amber-400/30 bg-[#070A10]/85'
-                    }`}
-                  >
-                    <AnimatePresence mode="popLayout" initial={false}>
-                      <motion.span
-                        key={connectedCount}
-                        initial={{ y: -12, opacity: 0, scale: 0.8 }}
-                        animate={{ y: 0, opacity: 1, scale: 1 }}
-                        exit={{ y: 12, opacity: 0, scale: 0.8 }}
-                        transition={{ type: 'spring', stiffness: 420, damping: 24 }}
-                        className={`font-mono text-xl font-extrabold tabular-nums sm:text-2xl ${
-                          isStreamerMode ? 'text-[#C49BFF]' : 'text-amber-400'
-                        }`}
-                      >
-                        {connectedCount}
-                      </motion.span>
-                    </AnimatePresence>
-                    <span className="text-xs font-semibold text-[#ADADB8]">
-                      {isStreamerMode
-                        ? `participant${connectedCount > 1 ? 's' : ''}`
-                        : `joueur${connectedCount > 1 ? 's' : ''}`}
+                    <span className="shrink-0 font-mono text-xs font-medium tabular-nums text-[#ADADB8]">
+                      {winnerHistory.length === 0
+                        ? 'Aucune partie'
+                        : `${winnerHistory.length} partie${winnerHistory.length > 1 ? 's' : ''}`}
                     </span>
                   </div>
-                </div>
 
-                <ul className="mt-4 grid grid-cols-1 gap-2.5 sm:mt-5 sm:grid-cols-2 sm:gap-3 max-h-[340px] overflow-y-auto pr-1">
-                  {room.players.map((p) => {
-                    const isMe = p.id === currentPlayerId;
-                    const initials = p.nickname.trim().slice(0, 2).toUpperCase();
-                    const gradient = getAvatarGradient(p.nickname);
-
-                    return (
-                      <li
-                        key={p.id}
-                        className={`group flex min-w-0 items-center justify-between gap-2.5 rounded-xl border p-3 transition-colors hover:border-[#9146FF]/55 sm:gap-3 sm:p-3.5 ${
-                          isStreamerMode ? 'bg-[#0F0D18]' : 'bg-[#070A10]/75'
-                        } ${
-                          isMe
-                            ? isStreamerMode
-                              ? 'border-[#9146FF]/55 bg-[#1B1630]'
-                              : 'border-sky-400/50'
-                            : isStreamerMode
-                              ? 'border-[#9146FF]/22'
-                              : 'border-white/[0.08]'
-                        } ${p.connected ? 'opacity-100' : 'opacity-45'}`}
-                      >
-                        <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
-                          <span
-                            className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br font-display text-xs font-extrabold shadow-sm sm:h-10 sm:w-10 sm:text-sm ${gradient}`}
+                  {winnerHistory.length === 0 ? (
+                    <div className="flex flex-1 flex-col items-center justify-center px-6 py-10 text-center">
+                      <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-[#9146FF]/25 bg-[#9146FF]/10 text-[#B98CFF]">
+                        <Crown className="h-5 w-5" />
+                      </div>
+                      <p className="mt-3.5 font-display text-sm font-bold text-[#EFEFF1]">
+                        Aucun gagnant enregistré pour le moment
+                      </p>
+                      <p className="mt-1 max-w-sm text-xs leading-relaxed text-[#9E9EAD]">
+                        À la fin de chaque partie, le vainqueur et son score s’afficheront ici automatiquement.
+                      </p>
+                    </div>
+                  ) : (
+                    <ol className="flex-1 divide-y divide-white/[0.06] overflow-y-auto px-2 py-1 sm:px-3">
+                      {winnerHistory.map((entry, idx) => {
+                        const isLatest = idx === 0;
+                        return (
+                          <li
+                            key={entry.id}
+                            className={`flex items-center justify-between gap-3 rounded-xl px-3 py-3 transition-colors ${
+                              isLatest ? 'bg-amber-400/[0.05]' : 'hover:bg-white/[0.025]'
+                            }`}
                           >
-                            {initials}
-                          </span>
-                          <div className="min-w-0">
-                            <p className="truncate text-sm font-bold text-[#EFEFF1]">
-                              {p.nickname}
-                            </p>
-                            <div className="mt-0.5 flex items-center gap-1.5 text-[11px]">
-                              {p.isHost && (
-                                <span
-                                  className={`font-semibold ${
-                                    isStreamerMode
-                                      ? 'text-[#A970FF]'
-                                      : 'rounded bg-amber-400/20 px-1.5 py-0.5 font-bold uppercase tracking-wide text-amber-300'
-                                  }`}
-                                >
-                                  {isStreamerMode ? 'Streamer' : 'Hôte'}
-                                </span>
-                              )}
-                              {p.isTwitchViewer && (
-                                <span className="font-medium text-[#ADADB8]">
-                                  Chat Twitch
-                                </span>
-                              )}
-                              {isMe && !p.isHost && (
-                                <span className="font-semibold text-sky-400">Vous</span>
-                              )}
-                              {!p.isHost && !p.isTwitchViewer && !isMe && p.connected && (
-                                <span className="text-slate-400">Prêt</span>
-                              )}
-                              {!p.connected && (
-                                <span className="text-slate-500">Hors ligne</span>
+                            <div className="flex min-w-0 items-center gap-3">
+                              <span
+                                className={`flex w-6 shrink-0 items-center justify-center font-mono text-xs font-bold tabular-nums ${
+                                  isLatest ? 'text-amber-300' : 'text-[#848496]'
+                                }`}
+                                title={isLatest ? 'Dernier vainqueur' : `Partie #${idx + 1}`}
+                              >
+                                {isLatest ? (
+                                  <Crown className="h-4 w-4 text-amber-400" />
+                                ) : (
+                                  `#${idx + 1}`
+                                )}
+                              </span>
+
+                              <WinnerAvatar entry={entry} highlight={isLatest} />
+
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-2">
+                                  <p className="truncate font-display text-sm font-bold text-[#EFEFF1]">
+                                    {entry.winnerNickname}
+                                  </p>
+                                  {isLatest && (
+                                    <span className="shrink-0 font-mono text-[10px] font-semibold uppercase tracking-wider text-amber-300/90">
+                                      Dernier
+                                    </span>
+                                  )}
+                                </div>
+
+                                <p className="mt-0.5 truncate text-xs text-[#9E9EAD] tabular-nums">
+                                  {entry.playedQuestionsCount} q.
+                                  <span aria-hidden="true" className="mx-1.5 text-white/20">·</span>
+                                  {entry.totalParticipants} participant{entry.totalParticipants > 1 ? 's' : ''}
+                                  <span aria-hidden="true" className="mx-1.5 text-white/20">·</span>
+                                  {formatRelativeEndedAt(entry.endedAt)}
+                                </p>
+                              </div>
+                            </div>
+
+                            <div className="shrink-0 text-right">
+                              <p
+                                className={`font-mono text-sm font-extrabold tabular-nums ${
+                                  isLatest ? 'text-amber-300' : 'text-[#D8C8FF]'
+                                }`}
+                              >
+                                {entry.winnerScore.toLocaleString('fr-FR')} pts
+                              </p>
+                              {entry.runnerUpNickname && (
+                                <p className="mt-0.5 max-w-[140px] truncate text-[11px] text-[#848496] tabular-nums">
+                                  2e · {entry.runnerUpNickname}
+                                </p>
                               )}
                             </div>
-                          </div>
-                        </div>
+                          </li>
+                        );
+                      })}
+                    </ol>
+                  )}
+                </section>
+              ) : (
+                /* Normal Mode: Connected Players Roster */
+                <section
+                  className={`arcade-surface min-w-0 flex-col rounded-2xl p-4 sm:p-6 lg:col-span-7 ${
+                    mobileTab === 'players' ? 'flex' : 'hidden lg:flex'
+                  }`}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.08] pb-3.5 sm:gap-4 sm:pb-4">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-sky-400/35 bg-sky-400/15 text-sky-400 sm:h-11 sm:w-11">
+                        <Users className="h-5 w-5" />
+                      </div>
+                      <div className="min-w-0">
+                        <h1 className="font-display text-base font-bold text-[#EFEFF1] sm:text-lg">
+                          Salon d’attente
+                        </h1>
+                        <p className="truncate text-xs text-[#ADADB8]">
+                          Connectés en direct
+                        </p>
+                      </div>
+                    </div>
 
-                        {isHost && !p.isHost && (
-                          <button
-                            type="button"
-                            onClick={() => onKickPlayer(p.id)}
-                            title={`Exclure ${p.nickname}`}
-                            className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-white/10 bg-white/5 px-2.5 py-1.5 text-xs font-medium text-slate-300 hover:border-rose-500/50 hover:bg-rose-500/15 hover:text-rose-300 transition-colors shrink-0 cursor-pointer"
-                          >
-                            <UserMinus className="h-3.5 w-3.5" />
-                            <span>Exclure</span>
-                          </button>
-                        )}
-                      </li>
-                    );
-                  })}
-                </ul>
-                {isStreamerMode && twitchViewerCount === 0 && (
-                  <div className="mt-4 rounded-xl border border-dashed border-[#9146FF]/35 bg-[#0F0D18] px-4 py-4 text-center text-xs leading-relaxed text-[#ADADB8]">
-                    Aucun viewer classé pour le moment : vos viewers rejoindront automatiquement la partie dès leur première réponse envoyée dans le chat.
+                    <div className="flex shrink-0 items-center gap-2 rounded-xl border border-amber-400/30 bg-[#070A10]/85 px-3 py-1.5 sm:gap-2.5 sm:px-4 sm:py-2">
+                      <AnimatePresence mode="popLayout" initial={false}>
+                        <motion.span
+                          key={connectedCount}
+                          initial={{ y: -12, opacity: 0, scale: 0.8 }}
+                          animate={{ y: 0, opacity: 1, scale: 1 }}
+                          exit={{ y: 12, opacity: 0, scale: 0.8 }}
+                          transition={{ type: 'spring', stiffness: 420, damping: 24 }}
+                          className="font-mono text-xl font-extrabold tabular-nums text-amber-400 sm:text-2xl"
+                        >
+                          {connectedCount}
+                        </motion.span>
+                      </AnimatePresence>
+                      <span className="text-xs font-semibold text-[#ADADB8]">
+                        joueur{connectedCount > 1 ? 's' : ''}
+                      </span>
+                    </div>
                   </div>
-                )}
-                {room.totalPlayersCount > room.players.length && (
-                  <p className="mt-3 text-center text-xs text-slate-400 tabular-nums">
-                    + {room.totalPlayersCount - room.players.length} autres{' '}
-                    {isStreamerMode ? 'viewers prêts' : 'joueurs prêts dans le salon'}
-                  </p>
-                )}
-              </section>
+
+                  <ul className="mt-4 grid grid-cols-1 gap-2.5 sm:mt-5 sm:grid-cols-2 sm:gap-3 max-h-[340px] overflow-y-auto pr-1">
+                    {room.players.map((p) => {
+                      const isMe = p.id === currentPlayerId;
+                      const initials = p.nickname.trim().slice(0, 2).toUpperCase();
+                      const gradient = getAvatarGradient(p.nickname);
+
+                      return (
+                        <li
+                          key={p.id}
+                          className={`group flex min-w-0 items-center justify-between gap-2.5 rounded-xl border bg-[#070A10]/75 p-3 transition-colors hover:border-white/20 sm:gap-3 sm:p-3.5 ${
+                            isMe ? 'border-sky-400/50' : 'border-white/[0.08]'
+                          } ${p.connected ? 'opacity-100' : 'opacity-45'}`}
+                        >
+                          <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
+                            <span
+                              className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br font-display text-xs font-extrabold shadow-sm sm:h-10 sm:w-10 sm:text-sm ${gradient}`}
+                            >
+                              {initials}
+                            </span>
+                            <div className="min-w-0">
+                              <p className="truncate text-sm font-bold text-[#EFEFF1]">
+                                {p.nickname}
+                              </p>
+                              <div className="mt-0.5 flex items-center gap-1.5 text-[11px]">
+                                {p.isHost && (
+                                  <span className="rounded bg-amber-400/20 px-1.5 py-0.5 font-bold uppercase tracking-wide text-amber-300">
+                                    Hôte
+                                  </span>
+                                )}
+                                {isMe && !p.isHost && (
+                                  <span className="font-semibold text-sky-400">Vous</span>
+                                )}
+                                {!p.isHost && !isMe && p.connected && (
+                                  <span className="text-slate-400">Prêt</span>
+                                )}
+                                {!p.connected && (
+                                  <span className="text-slate-500">Hors ligne</span>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+
+                          {isHost && !p.isHost && (
+                            <button
+                              type="button"
+                              onClick={() => onKickPlayer(p.id)}
+                              title={`Exclure ${p.nickname}`}
+                              className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-white/10 bg-white/5 px-2.5 py-1.5 text-xs font-medium text-slate-300 hover:border-rose-500/50 hover:bg-rose-500/15 hover:text-rose-300 transition-colors shrink-0 cursor-pointer"
+                            >
+                              <UserMinus className="h-3.5 w-3.5" />
+                              <span>Exclure</span>
+                            </button>
+                          )}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                  {room.totalPlayersCount > room.players.length && (
+                    <p className="mt-3 text-center text-xs text-slate-400 tabular-nums">
+                      + {room.totalPlayersCount - room.players.length} autres joueurs prêts dans le salon
+                    </p>
+                  )}
+                </section>
+              )}
 
               {/* Live Chat */}
               <div

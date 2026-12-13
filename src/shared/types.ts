@@ -225,12 +225,27 @@ export interface RoomStatePayload {
   currentQuestion: SanitizedQuestion | null;
   canSkipQuestion?: boolean;
   reveal: RevealPayload | null;
+  winnerHistory?: StreamerWinnerEntry[];
   serverTime: number;
+}
+
+export interface StreamerWinnerEntry {
+  id: string;
+  winnerNickname: string;
+  winnerTwitchLogin?: string;
+  winnerAvatarUrl?: string;
+  winnerScore: number;
+  runnerUpNickname?: string;
+  runnerUpScore?: number;
+  totalParticipants: number;
+  playedQuestionsCount: number;
+  endedAt: number;
 }
 
 export interface GameHistoryPlayerEntry {
   nickname: string;
   twitchLogin?: string;
+  avatarUrl?: string;
   score: number;
   rank: number;
   isHost: boolean;

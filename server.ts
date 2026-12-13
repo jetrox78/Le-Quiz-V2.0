@@ -49,6 +49,7 @@ import {
   getAdminAuthStatus,
   initAdminSchema,
   isValidAdminToken,
+  listChannelWinnerHistory,
   listGameHistoryRecords,
   recordLoginFailure,
   revokeAdminToken,
@@ -74,6 +75,7 @@ import type {
   RoomSettings,
   RoomStatePayload,
   SanitizedQuestion,
+  StreamerWinnerEntry,
 } from './src/shared/types.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -258,6 +260,7 @@ interface InternalRoom {
   gameStartedAt?: number;
   playedQuestionsCount?: number;
   historySaved?: boolean;
+  winnerHistory?: StreamerWinnerEntry[];
   twitchSimLobbyTimer?: ReturnType<typeof setInterval>;
   testAutoStartTimer?: ReturnType<typeof setTimeout>;
   testAutoNoticeTimer?: ReturnType<typeof setTimeout>;
@@ -693,6 +696,7 @@ function buildRoomState(room: InternalRoom): RoomStatePayload {
     currentQuestion: activeQuestion,
     canSkipQuestion,
     reveal: room.reveal,
+    winnerHistory: isLobby && room.mode === 'streamer' ? (room.winnerHistory ?? []) : undefined,
     serverTime: Date.now(),
   };
 }
@@ -2127,12 +2131,33 @@ async function startServer() {
       .map((p, idx) => ({
         nickname: p.nickname,
         twitchLogin: p.twitchLogin,
+        avatarUrl: p.avatarUrl,
         score: p.score,
         rank: idx + 1,
         isHost: p.isHost,
         isBot: p.isBot,
         isTwitchViewer: p.isTwitchViewer,
       }));
+
+    const endedAt = Date.now();
+    if (room.mode === 'streamer' && sortedPlayers[0] && sortedPlayers[0].score > 0) {
+      const winner = sortedPlayers[0];
+      const runnerUp = sortedPlayers[1] && sortedPlayers[1].score > 0 ? sortedPlayers[1] : undefined;
+      const entry: StreamerWinnerEntry = {
+        id: room.gameRunId,
+        winnerNickname: winner.nickname,
+        winnerTwitchLogin: winner.twitchLogin,
+        winnerAvatarUrl: winner.avatarUrl,
+        winnerScore: winner.score,
+        runnerUpNickname: runnerUp?.nickname,
+        runnerUpScore: runnerUp?.score,
+        totalParticipants,
+        playedQuestionsCount: room.playedQuestionsCount ?? 0,
+        endedAt,
+      };
+      const existing = room.winnerHistory ?? [];
+      room.winnerHistory = [entry, ...existing.filter((item) => item.id !== entry.id)].slice(0, 12);
+    }
 
     const playedCategories = Array.from(
       new Set(room.deck.map((q) => q.category).filter(Boolean)),
@@ -2148,8 +2173,8 @@ async function startServer() {
       playedQuestionsCount: room.playedQuestionsCount ?? 0,
       categories: playedCategories,
       difficulties: room.settings.selectedDifficulties ?? [...ALL_DIFFICULTIES],
-      startedAt: room.gameStartedAt ?? Date.now(),
-      endedAt: Date.now(),
+      startedAt: room.gameStartedAt ?? endedAt,
+      endedAt,
       players,
       totalParticipants,
     });
@@ -2731,6 +2756,18 @@ async function startServer() {
         if (isTestSim) {
           startSimulatedTwitchLobbyChat(room);
         }
+        void listChannelWinnerHistory(channelLogin, 12).then((loadedHistory) => {
+          if (!rooms.has(room.code) || loadedHistory.length === 0) return;
+          const localEntries = room.winnerHistory ?? [];
+          const merged = [
+            ...localEntries,
+            ...loadedHistory.filter((item) => !localEntries.some((l) => l.id === item.id)),
+          ].slice(0, 12);
+          room.winnerHistory = merged;
+          if (room.phase === 'LOBBY') {
+            broadcastState(room);
+          }
+        });
         cb?.({ ok: true, code, playerId });
         broadcastState(room);
       },

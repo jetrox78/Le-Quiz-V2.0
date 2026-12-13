@@ -206,6 +206,7 @@ function QuizClientApp() {
         categoryCounts: nextState.categoryCounts ?? prev?.categoryCounts ?? {},
         difficultyCounts: nextState.difficultyCounts ?? prev?.difficultyCounts,
         ravusQuestionsCount: nextState.ravusQuestionsCount ?? prev?.ravusQuestionsCount,
+        winnerHistory: nextState.winnerHistory ?? prev?.winnerHistory,
       }));
     });
 

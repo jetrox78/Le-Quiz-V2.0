@@ -7,6 +7,7 @@ import type {
   MediaType,
   QuestionDifficulty,
   QuizQuestion,
+  StreamerWinnerEntry,
 } from '../src/shared/types.ts';
 
 const ADMIN_SESSION_TTL_MS = 12 * 60 * 60 * 1000;
@@ -1025,5 +1026,107 @@ export async function deleteGameHistoryRecord(id: string): Promise<boolean> {
   } catch (err) {
     console.error('[admin] Failed to delete game history entry:', err);
     return false;
+  }
+}
+
+function toStreamerWinnerEntry(
+  id: string,
+  players: GameHistoryRecord['players'],
+  totalParticipants: number,
+  playedQuestionsCount: number,
+  endedAt: number,
+): StreamerWinnerEntry | null {
+  if (!Array.isArray(players) || players.length === 0) return null;
+  const sorted = [...players].sort((a, b) => a.rank - b.rank || b.score - a.score);
+  const winner = sorted[0];
+  if (!winner || winner.score <= 0) return null;
+  const runnerUp = sorted[1] && sorted[1].score > 0 ? sorted[1] : undefined;
+  return {
+    id,
+    winnerNickname: winner.nickname,
+    winnerTwitchLogin: winner.twitchLogin,
+    winnerAvatarUrl: winner.avatarUrl,
+    winnerScore: winner.score,
+    runnerUpNickname: runnerUp?.nickname,
+    runnerUpScore: runnerUp?.score,
+    totalParticipants,
+    playedQuestionsCount,
+    endedAt,
+  };
+}
+
+export async function listChannelWinnerHistory(
+  channelLogin: string,
+  limit = 12,
+): Promise<StreamerWinnerEntry[]> {
+  const cleanChannel = channelLogin.trim().toLowerCase();
+  if (!cleanChannel) return [];
+  const safeLimit = Math.max(1, Math.min(30, Math.trunc(limit)));
+
+  const pool = getPool();
+  if (!pool) {
+    const results: StreamerWinnerEntry[] = [];
+    for (const r of fallbackHistory) {
+      if (
+        r.mode === 'streamer' &&
+        (r.streamerChannel || '').toLowerCase() === cleanChannel &&
+        r.playedQuestionsCount > 0
+      ) {
+        const entry = toStreamerWinnerEntry(
+          r.id,
+          r.players,
+          r.totalParticipants,
+          r.playedQuestionsCount,
+          r.endedAt,
+        );
+        if (entry) {
+          results.push(entry);
+          if (results.length >= safeLimit) break;
+        }
+      }
+    }
+    return results;
+  }
+
+  try {
+    await initAdminSchema();
+    const res = await pool.query<{
+      id: string;
+      players: unknown;
+      total_participants: number;
+      played_questions_count: number;
+      ended_at: string;
+    }>(
+      `SELECT id, players, total_participants, played_questions_count, ended_at
+       FROM public.quiz_admin_history
+       WHERE mode = 'streamer'
+         AND LOWER(streamer_channel) = $1
+         AND played_questions_count > 0
+       ORDER BY ended_at DESC
+       LIMIT $2`,
+      [cleanChannel, safeLimit * 2],
+    );
+
+    const results: StreamerWinnerEntry[] = [];
+    for (const r of res.rows) {
+      const players = Array.isArray(r.players)
+        ? (r.players as GameHistoryRecord['players'])
+        : [];
+      const entry = toStreamerWinnerEntry(
+        r.id,
+        players,
+        Number(r.total_participants),
+        Number(r.played_questions_count),
+        Number(r.ended_at),
+      );
+      if (entry) {
+        results.push(entry);
+        if (results.length >= safeLimit) break;
+      }
+    }
+    return results;
+  } catch (err) {
+    console.error('[admin] Failed to load channel winner history:', err);
+    return [];
   }
 }
