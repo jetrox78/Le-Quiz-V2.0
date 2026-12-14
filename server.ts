@@ -1,6 +1,7 @@
 import 'dotenv/config';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import zlib from 'node:zlib';
 import compression from 'compression';
 import express from 'express';
 import cookieParser from 'cookie-parser';
@@ -97,12 +98,15 @@ import type {
   GameHistoryPlayerEntry,
   LobbyPresencePayload,
   OrderRevealResult,
+  PlayerDeltaPatch,
   PlayerInfo,
   PlayerMePayload,
   PlayerRoundResult,
+  PlayersDeltaPayload,
   QuestionDifficulty,
   QuizQuestion,
   RevealPayload,
+  RoomDeltaPayload,
   RoomMode,
   RoomPhase,
   RoomSettings,
@@ -270,6 +274,7 @@ interface InternalPlayer extends PlayerInfo {
   pendingFreeDraft?: { questionId: string; text: string };
   pendingOrderDraft?: { questionId: string; orderedIds: string[] };
   disconnectTimer?: ReturnType<typeof setTimeout>;
+  lastSentMeSnapshot?: PlayerInfo;
 }
 
 interface InternalRoom {
@@ -318,8 +323,27 @@ interface InternalRoom {
   lobbyPresenceTimer?: ReturnType<typeof setTimeout>;
   lastLobbyPresenceAt?: number;
   lastLobbyPreviewSig?: string;
+  lastLobbyCountsSig?: string;
   questionProgressTimer?: ReturnType<typeof setTimeout>;
   lastQuestionProgressAt?: number;
+  lastProgressCounts?: {
+    questionIndex: number;
+    connected: number;
+    answered: number;
+    top10Key: string;
+  };
+  stateRev: number;
+  playersRev: number;
+  lastBroadcastPlayers?: Map<string, PlayerInfo>;
+  lastBroadcastPlayerOrder?: string[];
+  lastBroadcastSettings?: RoomSettings;
+  lastBroadcastSettingsMeta?: {
+    customBankCount: number;
+    useCustomBankOnly: boolean;
+    availableQuestionsCount: number;
+    ravusQuestionsCount: number;
+    countsSig: string;
+  };
   avatarBatchQueue?: Map<string, string>;
   avatarBatchTimer?: ReturnType<typeof setTimeout>;
   avatarRateLimitedUntil?: number;
@@ -783,6 +807,167 @@ function toCompactPlayerInfo(
   return info;
 }
 
+function cloneRoomSettings(settings: RoomSettings): RoomSettings {
+  return {
+    ...settings,
+    selectedCategories: [...settings.selectedCategories],
+    selectedDifficulties: settings.selectedDifficulties ? [...settings.selectedDifficulties] : undefined,
+    blindtestV2Genres: settings.blindtestV2Genres ? [...settings.blindtestV2Genres] : undefined,
+  };
+}
+
+function arraysEqual(a?: unknown[], b?: unknown[]): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+function diffPlayerInfo(prev: PlayerInfo, next: PlayerInfo): PlayerDeltaPatch | null {
+  const patch: PlayerDeltaPatch = { id: next.id };
+  let changed = false;
+
+  if (prev.nickname !== next.nickname) {
+    patch.nickname = next.nickname;
+    changed = true;
+  }
+  if (prev.twitchLogin !== next.twitchLogin) {
+    patch.twitchLogin = next.twitchLogin;
+    changed = true;
+  }
+  if (prev.avatarUrl !== next.avatarUrl) {
+    patch.avatarUrl = next.avatarUrl;
+    changed = true;
+  }
+  if (prev.isHost !== next.isHost) {
+    patch.isHost = next.isHost;
+    changed = true;
+  }
+  if (Boolean(prev.isBot) !== Boolean(next.isBot)) {
+    patch.isBot = Boolean(next.isBot);
+    changed = true;
+  }
+  if (Boolean(prev.isTwitchViewer) !== Boolean(next.isTwitchViewer)) {
+    patch.isTwitchViewer = Boolean(next.isTwitchViewer);
+    changed = true;
+  }
+  if (prev.connected !== next.connected) {
+    patch.connected = next.connected;
+    changed = true;
+  }
+  if (prev.score !== next.score) {
+    patch.score = next.score;
+    changed = true;
+  }
+  if (prev.streak !== next.streak) {
+    patch.streak = next.streak;
+    changed = true;
+  }
+  if (prev.lastDelta !== next.lastDelta) {
+    patch.lastDelta = next.lastDelta;
+    changed = true;
+  }
+  if (prev.hasAnsweredCurrent !== next.hasAnsweredCurrent) {
+    patch.hasAnsweredCurrent = next.hasAnsweredCurrent;
+    changed = true;
+  }
+  if (prev.lastAnswerCorrect !== next.lastAnswerCorrect) {
+    patch.lastAnswerCorrect = next.lastAnswerCorrect;
+    changed = true;
+  }
+  if (prev.rank !== next.rank) {
+    patch.rank = next.rank;
+    changed = true;
+  }
+
+  return changed ? patch : null;
+}
+
+function getTargetPreviewPlayers(
+  room: InternalRoom,
+  sortedAll: InternalPlayer[],
+): PlayerInfo[] {
+  const limit =
+    room.phase === 'QUESTION' || room.phase === 'REVEAL'
+      ? 10
+      : room.phase === 'FINISHED'
+        ? 30
+        : 24;
+  if (room.phase === 'LOBBY') {
+    return getLobbyPreviewPlayers(room, sortedAll, limit);
+  }
+  return sortedAll
+    .slice(0, limit)
+    .map((p, idx) => toCompactPlayerInfo(p, idx + 1, room.submissions.has(p.id)));
+}
+
+function setBroadcastPlayersSnapshot(room: InternalRoom, players: PlayerInfo[]) {
+  const map = new Map<string, PlayerInfo>();
+  const order: string[] = [];
+  for (const p of players) {
+    map.set(p.id, { ...p });
+    order.push(p.id);
+  }
+  room.lastBroadcastPlayers = map;
+  room.lastBroadcastPlayerOrder = order;
+}
+
+function computePlayersDelta(
+  room: InternalRoom,
+  targetPlayers: PlayerInfo[],
+  opts?: { resetAll?: boolean; resetRoundFlags?: boolean },
+): PlayersDeltaPayload | undefined {
+  if (!room.lastBroadcastPlayers) {
+    room.lastBroadcastPlayers = new Map();
+    room.lastBroadcastPlayerOrder = [];
+  } else if (opts?.resetAll) {
+    for (const cached of room.lastBroadcastPlayers.values()) {
+      cached.score = 0;
+      cached.streak = 0;
+      cached.lastDelta = 0;
+      cached.hasAnsweredCurrent = false;
+      cached.lastAnswerCorrect = null;
+    }
+  } else if (opts?.resetRoundFlags) {
+    for (const cached of room.lastBroadcastPlayers.values()) {
+      cached.hasAnsweredCurrent = false;
+      cached.lastDelta = 0;
+      cached.lastAnswerCorrect = null;
+    }
+  }
+
+  const nextOrder = targetPlayers.map((p) => p.id);
+  const orderChanged = !arraysEqual(room.lastBroadcastPlayerOrder, nextOrder);
+  const upserts: PlayerDeltaPatch[] = [];
+
+  for (const nextP of targetPlayers) {
+    const prevP = room.lastBroadcastPlayers.get(nextP.id);
+    if (!prevP) {
+      upserts.push({ ...nextP });
+    } else {
+      const patch = diffPlayerInfo(prevP, nextP);
+      if (patch) upserts.push(patch);
+    }
+  }
+
+  if (!orderChanged && upserts.length === 0) {
+    return undefined;
+  }
+
+  const prevPlayersRev = room.playersRev;
+  room.playersRev += 1;
+  setBroadcastPlayersSnapshot(room, targetPlayers);
+
+  return {
+    prevPlayersRev,
+    playersRev: room.playersRev,
+    order: nextOrder,
+    ...(upserts.length > 0 ? { upserts } : {}),
+  };
+}
+
 function getLobbyPreviewPlayers(
   room: InternalRoom,
   sortedAll: InternalPlayer[],
@@ -847,18 +1032,16 @@ function buildRoomState(
     }
   }
 
-  const limit =
-    room.phase === 'QUESTION' || room.phase === 'REVEAL'
-      ? 10
-      : room.phase === 'FINISHED'
-        ? 30
-        : 24;
-
-  const players: PlayerInfo[] = isLobby
-    ? getLobbyPreviewPlayers(room, sortedAll, limit)
-    : sortedAll
-        .slice(0, limit)
-        .map((p, idx) => toCompactPlayerInfo(p, idx + 1, room.submissions.has(p.id)));
+  let players: PlayerInfo[];
+  if (options?.forPlayerId && room.lastBroadcastPlayers && room.lastBroadcastPlayerOrder) {
+    players = room.lastBroadcastPlayerOrder
+      .map((id) => room.lastBroadcastPlayers!.get(id))
+      .filter((p): p is PlayerInfo => Boolean(p))
+      .map((p) => ({ ...p }));
+  } else {
+    players = getTargetPreviewPlayers(room, sortedAll);
+    setBroadcastPlayersSnapshot(room, players);
+  }
 
   const myRevealResult =
     options?.forPlayerId && room.phase === 'REVEAL' && room.fullRevealResults
@@ -866,6 +1049,8 @@ function buildRoomState(
       : undefined;
 
   const payload: RoomStatePayload = {
+    rev: room.stateRev,
+    playersRev: room.playersRev,
     code: room.code,
     mode: room.mode,
     phase: room.phase,
@@ -920,6 +1105,20 @@ function buildRoomState(
         payload.categoryCounts = stats.categoryCounts;
         payload.blindtestV2GenreCounts = stats.blindtestV2GenreCounts;
         payload.difficultyCounts = stats.difficultyCounts;
+      }
+      if (!room.lastBroadcastSettings) {
+        room.lastBroadcastSettings = cloneRoomSettings(room.settings);
+        room.lastBroadcastSettingsMeta = {
+          customBankCount: room.customQuestions.length,
+          useCustomBankOnly: room.useCustomBankOnly,
+          availableQuestionsCount: stats.matchingCount,
+          ravusQuestionsCount: stats.ravusQuestionsCount,
+          countsSig: JSON.stringify([
+            stats.categoryCounts,
+            stats.blindtestV2GenreCounts,
+            stats.difficultyCounts,
+          ]),
+        };
       }
     }
     if (full && isLobby) {
@@ -1098,28 +1297,66 @@ async function startServer() {
     );
   }
 
+  const WS_DEFLATE_THRESHOLD = 128;
+  const DELTA_EVENTS = new Set([
+    'room:delta',
+    'lobby:presence',
+    'round:progress',
+    'room:settings',
+    'player:me',
+    'player:answered',
+    'room:viewerCount',
+    'room:twitchStatus',
+    'room:hostChanged',
+    'room:winnerHistory',
+    'chat:batch',
+    'chat:message',
+  ]);
+
   const bandwidthStats = {
     startedAt: Date.now(),
     wsBytesOutRaw: 0,
+    wsBytesOutCompressed: 0,
     wsMessagesOut: 0,
+    wsDeltaMessagesOut: 0,
+    wsFullMessagesOut: 0,
     httpBytesOut: 0,
-    wsByEvent: {} as Record<string, { messages: number; bytesRaw: number }>,
+    wsByEvent: {} as Record<string, { messages: number; bytesRaw: number; bytesCompressed: number }>,
   };
 
   function recordWsOutbound(event: string, payload: unknown, recipients: number) {
     if (recipients <= 0) return;
     let payloadBytes = 0;
+    let compressedPayloadBytes = 0;
     try {
-      payloadBytes = Buffer.byteLength(JSON.stringify(payload));
+      const jsonBuf = Buffer.from(JSON.stringify(payload));
+      payloadBytes = jsonBuf.length;
+      compressedPayloadBytes =
+        payloadBytes >= WS_DEFLATE_THRESHOLD
+          ? zlib.deflateRawSync(jsonBuf, { level: 4 }).length
+          : payloadBytes;
     } catch {
       payloadBytes = 0;
+      compressedPayloadBytes = 0;
     }
     const totalBytes = payloadBytes * recipients;
+    const totalCompressedBytes = compressedPayloadBytes * recipients;
     bandwidthStats.wsBytesOutRaw += totalBytes;
+    bandwidthStats.wsBytesOutCompressed += totalCompressedBytes;
     bandwidthStats.wsMessagesOut += recipients;
-    const entry = bandwidthStats.wsByEvent[event] ?? { messages: 0, bytesRaw: 0 };
+    if (DELTA_EVENTS.has(event)) {
+      bandwidthStats.wsDeltaMessagesOut += recipients;
+    } else if (event === 'room:state') {
+      bandwidthStats.wsFullMessagesOut += recipients;
+    }
+    const entry = bandwidthStats.wsByEvent[event] ?? {
+      messages: 0,
+      bytesRaw: 0,
+      bytesCompressed: 0,
+    };
     entry.messages += recipients;
     entry.bytesRaw += totalBytes;
+    entry.bytesCompressed += totalCompressedBytes;
     bandwidthStats.wsByEvent[event] = entry;
   }
 
@@ -1162,7 +1399,22 @@ async function startServer() {
     cors: { origin: true, credentials: true },
     maxHttpBufferSize: 5e6,
     perMessageDeflate: {
-      threshold: 512,
+      threshold: WS_DEFLATE_THRESHOLD,
+      zlibDeflateOptions: {
+        chunkSize: 1024,
+        memLevel: 7,
+        level: 4,
+      },
+      zlibInflateOptions: {
+        chunkSize: 10 * 1024,
+      },
+      clientNoContextTakeover: false,
+      serverNoContextTakeover: false,
+      serverMaxWindowBits: 15,
+      concurrencyLimit: 16,
+    },
+    httpCompression: {
+      threshold: 256,
     },
   });
 
@@ -1985,6 +2237,38 @@ async function startServer() {
     res.send(svg);
   });
 
+  function broadcastDelta(
+    room: InternalRoom,
+    buildDelta: (prevRev: number, nextRev: number) => RoomDeltaPayload,
+  ) {
+    if (room.broadcastThrottleTimer) {
+      clearTimeout(room.broadcastThrottleTimer);
+      room.broadcastThrottleTimer = undefined;
+    }
+    if (room.lobbyPresenceTimer) {
+      clearTimeout(room.lobbyPresenceTimer);
+      room.lobbyPresenceTimer = undefined;
+    }
+    if (room.questionProgressTimer) {
+      clearTimeout(room.questionProgressTimer);
+      room.questionProgressTimer = undefined;
+    }
+    room.lastBroadcastAt = Date.now();
+    const prevRev = room.stateRev;
+    const nextRev = prevRev + 1;
+    room.stateRev = nextRev;
+    const delta = buildDelta(prevRev, nextRev);
+    if (room.phase === 'LOBBY') {
+      room.lastLobbyPreviewSig = (room.lastBroadcastPlayerOrder ?? [])
+        .map((id) => {
+          const p = room.lastBroadcastPlayers?.get(id);
+          return p ? `${p.id}:${p.connected ? 1 : 0}:${p.isHost ? 1 : 0}` : id;
+        })
+        .join(',');
+    }
+    emitToRoom(room.code, 'room:delta', delta);
+  }
+
   function broadcastState(room: InternalRoom, options?: { full?: boolean }) {
     if (room.broadcastThrottleTimer) {
       clearTimeout(room.broadcastThrottleTimer);
@@ -1999,6 +2283,8 @@ async function startServer() {
       room.questionProgressTimer = undefined;
     }
     room.lastBroadcastAt = Date.now();
+    room.stateRev += 1;
+    room.playersRev += 1;
     const state = buildRoomState(room, { full: options?.full });
     if (room.phase === 'LOBBY') {
       room.lastLobbyPreviewSig = state.players
@@ -2021,15 +2307,38 @@ async function startServer() {
     const now = Date.now();
     const elapsed = now - (room.lastBroadcastAt ?? 0);
     if (elapsed >= intervalMs) {
-      broadcastState(room);
+      emitRevealOrFinishedPlayersDelta(room);
       return;
     }
     if (!room.broadcastThrottleTimer) {
       room.broadcastThrottleTimer = setTimeout(() => {
         room.broadcastThrottleTimer = undefined;
-        broadcastState(room);
+        emitRevealOrFinishedPlayersDelta(room);
       }, intervalMs - elapsed);
     }
+  }
+
+  function emitRevealOrFinishedPlayersDelta(room: InternalRoom) {
+    if (!rooms.has(room.code) || (room.phase !== 'REVEAL' && room.phase !== 'FINISHED')) return;
+    const sortedAll = getSortedRoomPlayers(room);
+    const targetPlayers = getTargetPreviewPlayers(room, sortedAll);
+    const playersDelta = computePlayersDelta(room, targetPlayers);
+    if (!playersDelta) return;
+    broadcastDelta(room, (prevRev, rev) => ({
+      rev,
+      prevRev,
+      serverTime: Date.now(),
+      playersDelta,
+      ...(room.phase === 'REVEAL' && room.reveal
+        ? {
+            revealPatch: {
+              questionId: room.reveal.questionId,
+              playerResults: room.reveal.playerResults,
+              fastestResponder: room.reveal.fastestResponder,
+            },
+          }
+        : {}),
+    }));
   }
 
   function emitLobbyPresenceNow(room: InternalRoom, forcePlayers = false) {
@@ -2042,22 +2351,39 @@ async function startServer() {
       if (p.connected) connectedPlayersCount += 1;
       if (p.isHost && !hostPlayer) hostPlayer = p;
     }
+    const totalPlayersCount = sortedAll.length;
+    const countsSig = `${totalPlayersCount}:${connectedPlayersCount}:${hostPlayer?.id ?? ''}`;
+    const countsChanged = countsSig !== room.lastLobbyCountsSig;
+    room.lastLobbyCountsSig = countsSig;
+
     const previewPlayers = getLobbyPreviewPlayers(room, sortedAll, 24);
     const sig = previewPlayers
-      .map((p) => `${p.id}:${p.connected ? 1 : 0}:${p.isHost ? 1 : 0}`)
+      .map((p) => `${p.id}:${p.connected ? 1 : 0}:${p.isHost ? 1 : 0}:${p.avatarUrl ?? ''}`)
       .join(',');
-    const includePlayers = forcePlayers || sig !== room.lastLobbyPreviewSig;
+    const playersChanged = forcePlayers || sig !== room.lastLobbyPreviewSig;
     room.lastLobbyPreviewSig = sig;
 
+    const playersDelta = playersChanged
+      ? computePlayersDelta(room, previewPlayers)
+      : undefined;
+
+    if (!countsChanged && !playersDelta) {
+      return;
+    }
+
     const payload: LobbyPresencePayload = {
-      totalPlayersCount: sortedAll.length,
-      connectedPlayersCount,
       serverTime: Date.now(),
     };
-    if (includePlayers) {
-      payload.players = previewPlayers;
-      payload.hostPlayerId = hostPlayer?.id;
-      payload.hostNickname = hostPlayer?.nickname;
+    if (countsChanged) {
+      payload.totalPlayersCount = totalPlayersCount;
+      payload.connectedPlayersCount = connectedPlayersCount;
+      if (hostPlayer) {
+        payload.hostPlayerId = hostPlayer.id;
+        payload.hostNickname = hostPlayer.nickname;
+      }
+    }
+    if (playersDelta) {
+      payload.playersDelta = playersDelta;
     }
     emitToRoom(room.code, 'lobby:presence', payload);
   }
@@ -2072,7 +2398,7 @@ async function startServer() {
       emitLobbyPresenceNow(room, true);
       return;
     }
-    const intervalMs = 500;
+    const intervalMs = room.players.size >= 150 ? 700 : 500;
     const now = Date.now();
     const elapsed = now - (room.lastLobbyPresenceAt ?? 0);
     if (elapsed >= intervalMs) {
@@ -2108,18 +2434,40 @@ async function startServer() {
       const p = sortedAll[i];
       if (room.submissions.has(p.id)) top10AnsweredIds.push(p.id);
     }
+    const top10Key = top10AnsweredIds.join(',');
+    const prev = room.lastProgressCounts;
+    const sameQuestion = prev?.questionIndex === room.currentQuestionIndex;
+    if (
+      sameQuestion &&
+      prev.connected === connectedPlayersCount &&
+      prev.answered === answeredPlayersCount &&
+      prev.top10Key === top10Key
+    ) {
+      return;
+    }
+
     const payload: RoundProgressPayload = {
       questionIndex: room.currentQuestionIndex,
-      connectedPlayersCount,
       answeredPlayersCount,
-      top10AnsweredIds,
+    };
+    if (!sameQuestion || prev?.connected !== connectedPlayersCount) {
+      payload.connectedPlayersCount = connectedPlayersCount;
+    }
+    if (!sameQuestion || prev?.top10Key !== top10Key) {
+      payload.top10AnsweredIds = top10AnsweredIds;
+    }
+    room.lastProgressCounts = {
+      questionIndex: room.currentQuestionIndex,
+      connected: connectedPlayersCount,
+      answered: answeredPlayersCount,
+      top10Key,
     };
     emitToRoom(room.code, 'round:progress', payload);
   }
 
   function scheduleQuestionProgressBroadcast(room: InternalRoom) {
     if (room.phase !== 'QUESTION') return;
-    const intervalMs = 600;
+    const intervalMs = room.players.size >= 150 ? 750 : 600;
     const now = Date.now();
     const elapsed = now - (room.lastQuestionProgressAt ?? 0);
     if (elapsed >= intervalMs) {
@@ -2138,20 +2486,117 @@ async function startServer() {
     }
   }
 
+  function diffRoomSettings(
+    prev: RoomSettings | undefined,
+    next: RoomSettings,
+  ): Partial<RoomSettings> | null {
+    if (!prev) return cloneRoomSettings(next);
+    const patch: Partial<RoomSettings> = {};
+    let changed = false;
+    if (prev.questionCount !== next.questionCount) {
+      patch.questionCount = next.questionCount;
+      changed = true;
+    }
+    if (prev.timePerQuestion !== next.timePerQuestion) {
+      patch.timePerQuestion = next.timePerQuestion;
+      changed = true;
+    }
+    if (prev.mediaTimeSec !== next.mediaTimeSec) {
+      patch.mediaTimeSec = next.mediaTimeSec;
+      changed = true;
+    }
+    if (prev.speedBonus !== next.speedBonus) {
+      patch.speedBonus = next.speedBonus;
+      changed = true;
+    }
+    if (prev.advanceMode !== next.advanceMode) {
+      patch.advanceMode = next.advanceMode;
+      changed = true;
+    }
+    if (prev.freeTextTolerance !== next.freeTextTolerance) {
+      patch.freeTextTolerance = next.freeTextTolerance;
+      changed = true;
+    }
+    if (!arraysEqual(prev.selectedCategories, next.selectedCategories)) {
+      patch.selectedCategories = [...next.selectedCategories];
+      changed = true;
+    }
+    if (!arraysEqual(prev.selectedDifficulties, next.selectedDifficulties)) {
+      patch.selectedDifficulties = next.selectedDifficulties ? [...next.selectedDifficulties] : undefined;
+      changed = true;
+    }
+    if (!arraysEqual(prev.blindtestV2Genres, next.blindtestV2Genres)) {
+      patch.blindtestV2Genres = next.blindtestV2Genres ? [...next.blindtestV2Genres] : undefined;
+      changed = true;
+    }
+    if (prev.blindtestV2AnswerMode !== next.blindtestV2AnswerMode) {
+      patch.blindtestV2AnswerMode = next.blindtestV2AnswerMode;
+      changed = true;
+    }
+    if (prev.blindtestV2GuessTarget !== next.blindtestV2GuessTarget) {
+      patch.blindtestV2GuessTarget = next.blindtestV2GuessTarget;
+      changed = true;
+    }
+    if (prev.hideStreamerChoice !== next.hideStreamerChoice) {
+      patch.hideStreamerChoice = next.hideStreamerChoice;
+      changed = true;
+    }
+    if (prev.ravusMode !== next.ravusMode) {
+      patch.ravusMode = next.ravusMode;
+      changed = true;
+    }
+    return changed ? patch : null;
+  }
+
   function broadcastSettingsUpdate(room: InternalRoom, includeCounts = true) {
     const stats = getCachedQuestionStats(room);
-    const payload: RoomSettingsUpdatePayload = {
-      settings: room.settings,
+    const settingsPatch = diffRoomSettings(room.lastBroadcastSettings, room.settings);
+    const prevMeta = room.lastBroadcastSettingsMeta;
+    const nextCountsSig = includeCounts
+      ? JSON.stringify([stats.categoryCounts, stats.blindtestV2GenreCounts, stats.difficultyCounts])
+      : (prevMeta?.countsSig ?? '');
+
+    const payload: RoomSettingsUpdatePayload = {};
+    let hasChanges = false;
+
+    if (settingsPatch) {
+      payload.settingsPatch = settingsPatch;
+      hasChanges = true;
+    }
+    if (!prevMeta || prevMeta.customBankCount !== room.customQuestions.length) {
+      payload.customBankCount = room.customQuestions.length;
+      hasChanges = true;
+    }
+    if (!prevMeta || prevMeta.useCustomBankOnly !== room.useCustomBankOnly) {
+      payload.useCustomBankOnly = room.useCustomBankOnly;
+      hasChanges = true;
+    }
+    if (!prevMeta || prevMeta.availableQuestionsCount !== stats.matchingCount) {
+      payload.availableQuestionsCount = stats.matchingCount;
+      hasChanges = true;
+    }
+    if (!prevMeta || prevMeta.ravusQuestionsCount !== stats.ravusQuestionsCount) {
+      payload.ravusQuestionsCount = stats.ravusQuestionsCount;
+      hasChanges = true;
+    }
+    if (includeCounts && (!prevMeta || prevMeta.countsSig !== nextCountsSig)) {
+      payload.categoryCounts = stats.categoryCounts;
+      payload.blindtestV2GenreCounts = stats.blindtestV2GenreCounts;
+      payload.difficultyCounts = stats.difficultyCounts;
+      hasChanges = true;
+    }
+
+    if (!hasChanges) return;
+
+    room.lastBroadcastSettings = cloneRoomSettings(room.settings);
+    room.lastBroadcastSettingsMeta = {
       customBankCount: room.customQuestions.length,
       useCustomBankOnly: room.useCustomBankOnly,
       availableQuestionsCount: stats.matchingCount,
       ravusQuestionsCount: stats.ravusQuestionsCount,
+      countsSig: nextCountsSig,
     };
-    if (includeCounts) {
-      payload.categoryCounts = stats.categoryCounts;
-      payload.blindtestV2GenreCounts = stats.blindtestV2GenreCounts;
-      payload.difficultyCounts = stats.difficultyCounts;
-    }
+
     emitToRoom(room.code, 'room:settings', payload);
   }
 
@@ -2169,12 +2614,22 @@ async function startServer() {
       if (!p.connected || !p.socketId || p.isBot || p.isTwitchViewer) continue;
       const targetSocket = io.sockets.sockets.get(p.socketId);
       if (!targetSocket) continue;
-      const payload: PlayerMePayload = {
-        me: toCompactPlayerInfo(p, idx + 1, room.submissions.has(p.id)),
-      };
-      if (opts?.includeReveal && revealById) {
-        payload.revealResult = revealById.get(p.id) ?? null;
+      const compactMe = toCompactPlayerInfo(p, idx + 1, room.submissions.has(p.id));
+      const mePatch = p.lastSentMeSnapshot ? diffPlayerInfo(p.lastSentMeSnapshot, compactMe) : null;
+      const revealResult = opts?.includeReveal && revealById ? (revealById.get(p.id) ?? null) : undefined;
+      if (p.lastSentMeSnapshot && !mePatch && revealResult === undefined) {
+        continue;
       }
+      const payload: PlayerMePayload = {};
+      if (!p.lastSentMeSnapshot) {
+        payload.me = compactMe;
+      } else if (mePatch) {
+        payload.mePatch = mePatch;
+      }
+      if (revealResult !== undefined) {
+        payload.revealResult = revealResult;
+      }
+      p.lastSentMeSnapshot = { ...compactMe };
       emitToSocket(targetSocket, 'player:me', payload);
     }
   }
@@ -2783,7 +3238,7 @@ async function startServer() {
         const batch = room.pendingChatBatch.slice(-40);
         room.pendingChatBatch = [];
         emitToRoom(room.code, 'chat:batch', batch);
-      }, 220);
+      }, room.players.size >= 150 ? 320 : 220);
     }
   }
 
@@ -3144,7 +3599,38 @@ async function startServer() {
     room.fullRevealResults = undefined;
     room.submissions.clear();
     room.countdownEndsAt = Date.now() + START_COUNTDOWN_MS;
-    broadcastState(room, { full: false });
+    for (const p of room.players.values()) {
+      if (p.lastSentMeSnapshot) {
+        p.lastSentMeSnapshot.score = 0;
+        p.lastSentMeSnapshot.streak = 0;
+        p.lastSentMeSnapshot.lastDelta = 0;
+        p.lastSentMeSnapshot.hasAnsweredCurrent = false;
+        p.lastSentMeSnapshot.lastAnswerCorrect = null;
+      }
+    }
+    const sortedAll = getSortedRoomPlayers(room);
+    const connectedPlayersCount = sortedAll.filter((p) => p.connected).length;
+    const playersDelta = computePlayersDelta(
+      room,
+      getTargetPreviewPlayers(room, sortedAll),
+      { resetAll: true },
+    );
+    broadcastDelta(room, (prevRev, rev) => ({
+      rev,
+      prevRev,
+      serverTime: Date.now(),
+      phase: 'COUNTDOWN',
+      countdownEndsAt: room.countdownEndsAt,
+      currentQuestionIndex: 0,
+      totalQuestions: room.deck.length,
+      currentQuestion: null,
+      reveal: null,
+      answeredPlayersCount: 0,
+      totalPlayersCount: sortedAll.length,
+      connectedPlayersCount,
+      playersReset: true,
+      ...(playersDelta ? { playersDelta } : {}),
+    }));
 
     room.countdownTimer = setTimeout(() => {
       startQuestion(room, 0);
@@ -3161,7 +3647,26 @@ async function startServer() {
       room.reveal = null;
       room.fullRevealResults = undefined;
       persistGameHistory(room);
-      broadcastState(room, { full: false });
+      const sortedAll = getSortedRoomPlayers(room);
+      const connectedPlayersCount = sortedAll.filter((p) => p.connected).length;
+      const playersDelta = computePlayersDelta(
+        room,
+        getTargetPreviewPlayers(room, sortedAll),
+      );
+      broadcastDelta(room, (prevRev, rev) => ({
+        rev,
+        prevRev,
+        serverTime: Date.now(),
+        phase: 'FINISHED',
+        questionStartedAt: null,
+        questionEndsAt: null,
+        currentQuestion: null,
+        reveal: null,
+        totalPlayersCount: sortedAll.length,
+        connectedPlayersCount,
+        ...(playersDelta ? { playersDelta } : {}),
+        ...(room.mode === 'streamer' && room.winnerHistory ? { winnerHistory: room.winnerHistory } : {}),
+      }));
       emitPersonalStateToRoom(room);
       return;
     }
@@ -3171,12 +3676,18 @@ async function startServer() {
     room.submissions.clear();
     room.reveal = null;
     room.fullRevealResults = undefined;
+    room.lastProgressCounts = undefined;
 
     for (const player of room.players.values()) {
       player.lastDelta = 0;
       player.lastAnswerCorrect = null;
       player.pendingFreeDraft = undefined;
       player.pendingOrderDraft = undefined;
+      if (player.lastSentMeSnapshot) {
+        player.lastSentMeSnapshot.hasAnsweredCurrent = false;
+        player.lastSentMeSnapshot.lastDelta = 0;
+        player.lastSentMeSnapshot.lastAnswerCorrect = null;
+      }
     }
 
     const rawActiveQ = room.deck[index];
@@ -3197,7 +3708,41 @@ async function startServer() {
     room.questionStartedAt = now;
     room.questionEndsAt = now + durationMs;
 
-    broadcastState(room, { full: false });
+    const stats = getCachedQuestionStats(room);
+    let canSkipQuestion = false;
+    for (let i = 0; i < stats.matchingQuestionIds.length; i++) {
+      if (!room.usedQuestionIds.has(stats.matchingQuestionIds[i])) {
+        canSkipQuestion = true;
+        break;
+      }
+    }
+
+    const sortedAll = getSortedRoomPlayers(room);
+    const connectedPlayersCount = sortedAll.filter((p) => p.connected).length;
+    const playersDelta = computePlayersDelta(
+      room,
+      getTargetPreviewPlayers(room, sortedAll),
+      { resetRoundFlags: true },
+    );
+
+    broadcastDelta(room, (prevRev, rev) => ({
+      rev,
+      prevRev,
+      serverTime: now,
+      phase: 'QUESTION',
+      currentQuestionIndex: index,
+      countdownEndsAt: null,
+      questionStartedAt: room.questionStartedAt,
+      questionEndsAt: room.questionEndsAt,
+      currentQuestion: sanitizeQuestion(activeQ),
+      canSkipQuestion,
+      reveal: null,
+      answeredPlayersCount: 0,
+      totalPlayersCount: sortedAll.length,
+      connectedPlayersCount,
+      resetRoundFlags: true,
+      ...(playersDelta ? { playersDelta } : {}),
+    }));
 
     scheduleBotWaves(room, activeQ, durationMs);
     scheduleSimulatedTwitchQuestionWaves(room, activeQ, durationMs);
@@ -3413,7 +3958,6 @@ async function startServer() {
       questionId: question.id,
       correctIndex: question.correctIndex,
       correctAnswerDisplay,
-      acceptedAnswers: question.acceptedAnswers,
       explanation: question.explanation,
       explanationMediaType: question.explanationMediaType ?? 'none',
       explanationMediaUrl: question.explanationMediaUrl,
@@ -3427,7 +3971,22 @@ async function startServer() {
     };
 
     room.leaderboardDirty = true;
-    broadcastState(room, { full: false });
+    const sortedAll = getSortedRoomPlayers(room);
+    const connectedPlayersCount = sortedAll.filter((p) => p.connected).length;
+    const playersDelta = computePlayersDelta(
+      room,
+      getTargetPreviewPlayers(room, sortedAll),
+    );
+    broadcastDelta(room, (prevRev, rev) => ({
+      rev,
+      prevRev,
+      serverTime: Date.now(),
+      phase: 'REVEAL',
+      reveal: room.reveal,
+      totalPlayersCount: sortedAll.length,
+      connectedPlayersCount,
+      ...(playersDelta ? { playersDelta } : {}),
+    }));
     emitPersonalStateToRoom(room, { includeReveal: true });
 
     if (room.settings.advanceMode === 'auto') {
@@ -3519,6 +4078,8 @@ async function startServer() {
       questionEndsAt: null,
       submissions: new Map(),
       reveal: null,
+      stateRev: 1,
+      playersRev: 1,
       isTestRoom: true,
       botTimers: [],
       createdAt: Date.now(),
@@ -3660,17 +4221,26 @@ async function startServer() {
         if (hostSock) {
           const sortedAll = getSortedRoomPlayers(room);
           const idx = sortedAll.indexOf(nextCandidate);
-          emitToSocket(hostSock, 'player:me', {
-            me: toCompactPlayerInfo(
-              nextCandidate,
-              idx >= 0 ? idx + 1 : 1,
-              room.submissions.has(nextCandidate.id),
-            ),
-          });
+          const compactMe = toCompactPlayerInfo(
+            nextCandidate,
+            idx >= 0 ? idx + 1 : 1,
+            room.submissions.has(nextCandidate.id),
+          );
+          const mePatch = nextCandidate.lastSentMeSnapshot
+            ? diffPlayerInfo(nextCandidate.lastSentMeSnapshot, compactMe)
+            : null;
+          nextCandidate.lastSentMeSnapshot = { ...compactMe };
+          if (!mePatch) {
+            emitToSocket(hostSock, 'player:me', { me: compactMe });
+          } else {
+            emitToSocket(hostSock, 'player:me', { mePatch });
+          }
         }
       }
       if (room.phase === 'LOBBY') {
-        scheduleLobbyPresenceBroadcast(room, { forcePlayers: true });
+        scheduleLobbyPresenceBroadcast(room);
+      } else {
+        emitRevealOrFinishedPlayersDelta(room);
       }
     }
   }
@@ -3723,6 +4293,19 @@ async function startServer() {
     let currentRoomCode: string | null = null;
     let currentPlayerId: string | null = null;
     let lastChatAt = 0;
+
+    socket.on('room:sync', () => {
+      if (!currentRoomCode || !currentPlayerId) return;
+      const room = rooms.get(currentRoomCode);
+      if (!room) return;
+      const player = room.players.get(currentPlayerId);
+      if (!player) return;
+      const state = buildRoomState(room, { full: true, forPlayerId: player.id });
+      if (state.myPlayer) {
+        player.lastSentMeSnapshot = { ...state.myPlayer };
+      }
+      emitToSocket(socket, 'room:state', state);
+    });
 
     socket.on(
       'lobby:listPlayers',
@@ -3863,6 +4446,8 @@ async function startServer() {
           questionEndsAt: null,
           submissions: new Map(),
           reveal: null,
+          stateRev: 1,
+          playersRev: 1,
           botTimers: [],
           createdAt: Date.now(),
         };
@@ -3887,11 +4472,12 @@ async function startServer() {
 
         appendSystemChat(room, `${cleanNick} a créé le salon ${code}.`);
         cb?.({ ok: true, code, playerId });
-        emitToSocket(
-          socket,
-          'room:state',
-          buildRoomState(room, { full: true, forPlayerId: playerId }),
-        );
+        const initialState = buildRoomState(room, { full: true, forPlayerId: playerId });
+        const creator = room.players.get(playerId);
+        if (creator && initialState.myPlayer) {
+          creator.lastSentMeSnapshot = { ...initialState.myPlayer };
+        }
+        emitToSocket(socket, 'room:state', initialState);
       },
     );
 
@@ -3968,6 +4554,8 @@ async function startServer() {
           questionEndsAt: null,
           submissions: new Map(),
           reveal: null,
+          stateRev: 1,
+          playersRev: 1,
           botTimers: [],
           createdAt: Date.now(),
         };
@@ -4033,11 +4621,12 @@ async function startServer() {
         });
         startTwitchViewerPolling(room);
         cb?.({ ok: true, code, playerId });
-        emitToSocket(
-          socket,
-          'room:state',
-          buildRoomState(room, { full: true, forPlayerId: playerId }),
-        );
+        const initialStreamerState = buildRoomState(room, { full: true, forPlayerId: playerId });
+        const streamerHost = room.players.get(playerId);
+        if (streamerHost && initialStreamerState.myPlayer) {
+          streamerHost.lastSentMeSnapshot = { ...initialStreamerState.myPlayer };
+        }
+        emitToSocket(socket, 'room:state', initialStreamerState);
       },
     );
 
@@ -4071,7 +4660,21 @@ async function startServer() {
         room.leaderboardDirty = true;
         appendSystemChat(room, 'Simulation de chat Twitch désactivée.');
       }
-      broadcastState(room);
+      const sortedAll = getSortedRoomPlayers(room);
+      const connectedPlayersCount = sortedAll.filter((p) => p.connected).length;
+      const playersDelta = computePlayersDelta(
+        room,
+        getTargetPreviewPlayers(room, sortedAll),
+      );
+      broadcastDelta(room, (prevRev, rev) => ({
+        rev,
+        prevRev,
+        serverTime: Date.now(),
+        isTwitchTestSim: next,
+        totalPlayersCount: sortedAll.length,
+        connectedPlayersCount,
+        ...(playersDelta ? { playersDelta } : {}),
+      }));
     });
 
     socket.on(
@@ -4120,11 +4723,11 @@ async function startServer() {
           socket.join(room.code);
           scheduleCleanupIfEmpty(room);
           cb?.({ ok: true, code: room.code, playerId: existing.id });
-          emitToSocket(
-            socket,
-            'room:state',
-            buildRoomState(room, { full: true, forPlayerId: existing.id }),
-          );
+          const reconnectState = buildRoomState(room, { full: true, forPlayerId: existing.id });
+          if (reconnectState.myPlayer) {
+            existing.lastSentMeSnapshot = { ...reconnectState.myPlayer };
+          }
+          emitToSocket(socket, 'room:state', reconnectState);
           if (room.phase === 'LOBBY') {
             scheduleLobbyPresenceBroadcast(room);
           } else if (room.phase === 'QUESTION') {
@@ -4173,11 +4776,12 @@ async function startServer() {
           appendSystemChat(room, `${cleanNick} a rejoint la partie.`);
         }
         cb?.({ ok: true, code: room.code, playerId });
-        emitToSocket(
-          socket,
-          'room:state',
-          buildRoomState(room, { full: true, forPlayerId: playerId }),
-        );
+        const joinedState = buildRoomState(room, { full: true, forPlayerId: playerId });
+        const joinedPlayer = room.players.get(playerId);
+        if (joinedPlayer && joinedState.myPlayer) {
+          joinedPlayer.lastSentMeSnapshot = { ...joinedState.myPlayer };
+        }
+        emitToSocket(socket, 'room:state', joinedState);
         if (room.phase === 'LOBBY') {
           scheduleLobbyPresenceBroadcast(room);
         } else if (room.phase === 'QUESTION') {
@@ -4711,6 +5315,9 @@ async function startServer() {
           });
         }
 
+        if (player.lastSentMeSnapshot) {
+          player.lastSentMeSnapshot.hasAnsweredCurrent = true;
+        }
         emitToSocket(socket, 'player:answered', { questionIndex: room.currentQuestionIndex });
         scheduleQuestionProgressBroadcast(room);
 
@@ -4848,18 +5455,37 @@ async function startServer() {
         room.reveal.playerResults = allResults.slice(0, 25);
         room.reveal.fastestResponder = computeFastestResponder(allResults);
         room.leaderboardDirty = true;
-        broadcastState(room, { full: false });
+        const sortedAll = getSortedRoomPlayers(room);
+        const playersDelta = computePlayersDelta(
+          room,
+          getTargetPreviewPlayers(room, sortedAll),
+        );
+        broadcastDelta(room, (prevRev, rev) => ({
+          rev,
+          prevRev,
+          serverTime: Date.now(),
+          revealPatch: {
+            questionId: room.reveal!.questionId,
+            playerResults: room.reveal!.playerResults,
+            fastestResponder: room.reveal!.fastestResponder,
+          },
+          ...(playersDelta ? { playersDelta } : {}),
+        }));
         if (target.connected && target.socketId) {
           const targetSock = io.sockets.sockets.get(target.socketId);
           if (targetSock) {
-            const sortedAll = getSortedRoomPlayers(room);
             const idx = sortedAll.indexOf(target);
+            const compactMe = toCompactPlayerInfo(
+              target,
+              idx >= 0 ? idx + 1 : 1,
+              room.submissions.has(target.id),
+            );
+            const mePatch = target.lastSentMeSnapshot
+              ? diffPlayerInfo(target.lastSentMeSnapshot, compactMe)
+              : null;
+            target.lastSentMeSnapshot = { ...compactMe };
             emitToSocket(targetSock, 'player:me', {
-              me: toCompactPlayerInfo(
-                target,
-                idx >= 0 ? idx + 1 : 1,
-                room.submissions.has(target.id),
-              ),
+              ...(mePatch ? { mePatch } : { me: compactMe }),
               revealResult: resultItem,
             });
           }
@@ -4898,12 +5524,20 @@ async function startServer() {
       room.submissions.clear();
       room.reveal = null;
       room.fullRevealResults = undefined;
+      room.lastProgressCounts = undefined;
 
       for (const p of room.players.values()) {
         p.score = 0;
         p.streak = 0;
         p.lastDelta = 0;
         p.lastAnswerCorrect = null;
+        if (p.lastSentMeSnapshot) {
+          p.lastSentMeSnapshot.score = 0;
+          p.lastSentMeSnapshot.streak = 0;
+          p.lastSentMeSnapshot.lastDelta = 0;
+          p.lastSentMeSnapshot.hasAnsweredCurrent = false;
+          p.lastSentMeSnapshot.lastAnswerCorrect = null;
+        }
       }
       room.leaderboardDirty = true;
 
@@ -4911,7 +5545,31 @@ async function startServer() {
       if (room.mode === 'streamer' && room.isTwitchTestSim) {
         startSimulatedTwitchLobbyChat(room);
       }
-      broadcastState(room, { full: false });
+      const sortedAll = getSortedRoomPlayers(room);
+      const connectedPlayersCount = sortedAll.filter((p) => p.connected).length;
+      const playersDelta = computePlayersDelta(
+        room,
+        getTargetPreviewPlayers(room, sortedAll),
+        { resetAll: true },
+      );
+      broadcastDelta(room, (prevRev, rev) => ({
+        rev,
+        prevRev,
+        serverTime: Date.now(),
+        phase: 'LOBBY',
+        currentQuestionIndex: 0,
+        totalQuestions: 0,
+        countdownEndsAt: null,
+        questionStartedAt: null,
+        questionEndsAt: null,
+        currentQuestion: null,
+        reveal: null,
+        answeredPlayersCount: 0,
+        totalPlayersCount: sortedAll.length,
+        connectedPlayersCount,
+        playersReset: true,
+        ...(playersDelta ? { playersDelta } : {}),
+      }));
       emitPersonalStateToRoom(room);
     });
 

@@ -136,28 +136,6 @@ const BLINDTEST_V2_SOURCES: Record<string, GenrePlaylistSource> = {
     fallbackQuery: 'classiques pop rock francais',
     targetTopCount: 60,
   },
-
-  // Écrans & Cultures
-  screen_cinema: {
-    playlistIds: ['3251545986'],
-    fallbackQuery: 'musiques de films cultes',
-    targetTopCount: 60,
-    allowInstrumental: true,
-    preferTitleGuess: true,
-  },
-  screen_anime: {
-    playlistIds: ['12564358403'],
-    fallbackQuery: 'generique manga dessin anime',
-    targetTopCount: 60,
-    preferTitleGuess: true,
-  },
-  screen_games: {
-    playlistIds: ['2221238426', '11891397541'],
-    fallbackQuery: 'musique jeux video culte',
-    targetTopCount: 60,
-    allowInstrumental: true,
-    preferTitleGuess: true,
-  },
 };
 
 const GENRE_META_BY_ID = new Map(BLINDTEST_V2_GENRES.map((g) => [g.id, g]));

@@ -127,14 +127,14 @@ export type BlindtestV2GuessTarget = 'mixed' | 'title' | 'artist';
 
 export interface BlindtestV2GenreMeta {
   id: string;
-  groupId: 'international' | 'francais' | 'ecrans';
+  groupId: 'international' | 'francais';
   label: string;
   emoji: string;
   description: string;
 }
 
 export interface BlindtestV2GenreGroup {
-  id: 'international' | 'francais' | 'ecrans';
+  id: 'international' | 'francais';
   label: string;
   emoji: string;
   description: string;
@@ -274,35 +274,6 @@ export const BLINDTEST_V2_GENRE_GROUPS: BlindtestV2GenreGroup[] = [
         label: 'Pop & Rock FR',
         emoji: '⚡',
         description: 'Scène pop-rock française',
-      },
-    ],
-  },
-  {
-    id: 'ecrans',
-    label: 'Écrans & Cultures',
-    emoji: '🎬',
-    description: 'Bandes originales de films, animés et jeux vidéo',
-    genres: [
-      {
-        id: 'screen_cinema',
-        groupId: 'ecrans',
-        label: 'Cinéma & Séries',
-        emoji: '🎬',
-        description: 'BO de films & séries cultes',
-      },
-      {
-        id: 'screen_anime',
-        groupId: 'ecrans',
-        label: 'Animés & Dessins animés',
-        emoji: '⛩️',
-        description: 'Génériques manga & jeunesse',
-      },
-      {
-        id: 'screen_games',
-        groupId: 'ecrans',
-        label: 'Jeux Vidéo',
-        emoji: '🎮',
-        description: 'Thèmes & musiques de jeux',
       },
     ],
   },
@@ -478,7 +449,72 @@ export interface RevealPayload {
   autoAdvanceAt?: number | null;
 }
 
+export interface PlayerDeltaPatch {
+  id: string;
+  nickname?: string;
+  twitchLogin?: string;
+  avatarUrl?: string;
+  isHost?: boolean;
+  isBot?: boolean;
+  isTwitchViewer?: boolean;
+  connected?: boolean;
+  score?: number;
+  streak?: number;
+  lastDelta?: number;
+  hasAnsweredCurrent?: boolean;
+  lastAnswerCorrect?: boolean | null;
+  rank?: number;
+}
+
+export interface PlayersDeltaPayload {
+  prevPlayersRev: number;
+  playersRev: number;
+  order: string[];
+  upserts?: PlayerDeltaPatch[];
+}
+
+export interface RevealDeltaPatch {
+  questionId: string;
+  playerResults?: PlayerRoundResult[];
+  fastestResponder?: FastestResponderInfo | null;
+  totalResultsCount?: number;
+  answeredChronosCount?: number;
+  autoAdvanceAt?: number | null;
+}
+
+export interface RoomDeltaPayload {
+  rev: number;
+  prevRev: number;
+  serverTime: number;
+  phase?: RoomPhase;
+  totalPlayersCount?: number;
+  connectedPlayersCount?: number;
+  answeredPlayersCount?: number;
+  currentQuestionIndex?: number;
+  totalQuestions?: number;
+  countdownEndsAt?: number | null;
+  questionStartedAt?: number | null;
+  questionEndsAt?: number | null;
+  currentQuestion?: SanitizedQuestion | null;
+  canSkipQuestion?: boolean;
+  reveal?: RevealPayload | null;
+  revealPatch?: RevealDeltaPatch;
+  playersDelta?: PlayersDeltaPayload;
+  playersReset?: boolean;
+  resetRoundFlags?: boolean;
+  hostPlayerId?: string;
+  hostNickname?: string;
+  winnerHistory?: StreamerWinnerEntry[];
+  isTwitchTestSim?: boolean;
+  twitchConnected?: boolean;
+  twitchStatusText?: string;
+  twitchViewerCount?: number;
+  twitchStreamLive?: boolean;
+}
+
 export interface RoomStatePayload {
+  rev?: number;
+  playersRev?: number;
   code: string;
   mode: RoomMode;
   streamerChannel?: string;
@@ -519,9 +555,10 @@ export interface RoomStatePayload {
 }
 
 export interface LobbyPresencePayload {
-  totalPlayersCount: number;
-  connectedPlayersCount: number;
+  totalPlayersCount?: number;
+  connectedPlayersCount?: number;
   players?: PlayerInfo[];
+  playersDelta?: PlayersDeltaPayload;
   hostPlayerId?: string;
   hostNickname?: string;
   serverTime: number;
@@ -529,21 +566,23 @@ export interface LobbyPresencePayload {
 
 export interface RoundProgressPayload {
   questionIndex: number;
-  connectedPlayersCount: number;
+  connectedPlayersCount?: number;
   answeredPlayersCount: number;
-  top10AnsweredIds: string[];
+  top10AnsweredIds?: string[];
 }
 
 export interface PlayerMePayload {
-  me: PlayerInfo;
+  me?: PlayerInfo;
+  mePatch?: PlayerDeltaPatch;
   revealResult?: PlayerRoundResult | null;
 }
 
 export interface RoomSettingsUpdatePayload {
-  settings: RoomSettings;
-  customBankCount: number;
-  useCustomBankOnly: boolean;
-  availableQuestionsCount: number;
+  settings?: RoomSettings;
+  settingsPatch?: Partial<RoomSettings>;
+  customBankCount?: number;
+  useCustomBankOnly?: boolean;
+  availableQuestionsCount?: number;
   ravusQuestionsCount?: number;
   categoryCounts?: Record<string, number>;
   blindtestV2GenreCounts?: Record<string, number>;

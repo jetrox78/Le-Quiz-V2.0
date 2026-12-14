@@ -16,9 +16,12 @@ import { LobbyView } from './components/LobbyView.tsx';
 import type {
   ChatMessage,
   LobbyPresencePayload,
+  PlayerDeltaPatch,
   PlayerInfo,
   PlayerMePayload,
   PlayerRoundResult,
+  PlayersDeltaPayload,
+  RoomDeltaPayload,
   RoomSettings,
   RoomSettingsUpdatePayload,
   RoomStatePayload,
@@ -48,6 +51,50 @@ function extractInviteCodeFromUrl(): string | null {
 const SESSION_KEY = 'lequiz_session';
 const ADMIN_PATH = '/atelier-jetrox-gestion-quiz';
 const HUMOGRAPH_PATH = '/humograph';
+
+function applyPlayersDelta(
+  prevPlayers: PlayerInfo[],
+  delta: PlayersDeltaPayload,
+): PlayerInfo[] {
+  const prevById = new Map<string, PlayerInfo>();
+  for (const p of prevPlayers) {
+    prevById.set(p.id, p);
+  }
+  const patchById = new Map<string, PlayerDeltaPatch>();
+  if (delta.upserts) {
+    for (const u of delta.upserts) {
+      patchById.set(u.id, u);
+    }
+  }
+  const next: PlayerInfo[] = [];
+  for (const id of delta.order) {
+    const prevP = prevById.get(id);
+    const patch = patchById.get(id);
+    if (prevP && patch) {
+      next.push({ ...prevP, ...patch });
+    } else if (prevP) {
+      next.push(prevP);
+    } else if (patch) {
+      next.push({
+        id: patch.id,
+        nickname: patch.nickname ?? 'Joueur',
+        ...(patch.twitchLogin !== undefined ? { twitchLogin: patch.twitchLogin } : {}),
+        ...(patch.avatarUrl !== undefined ? { avatarUrl: patch.avatarUrl } : {}),
+        isHost: Boolean(patch.isHost),
+        ...(patch.isBot !== undefined ? { isBot: patch.isBot } : {}),
+        ...(patch.isTwitchViewer !== undefined ? { isTwitchViewer: patch.isTwitchViewer } : {}),
+        connected: patch.connected ?? true,
+        score: patch.score ?? 0,
+        streak: patch.streak ?? 0,
+        lastDelta: patch.lastDelta ?? 0,
+        hasAnsweredCurrent: Boolean(patch.hasAnsweredCurrent),
+        lastAnswerCorrect: patch.lastAnswerCorrect ?? null,
+        ...(patch.rank !== undefined ? { rank: patch.rank } : {}),
+      });
+    }
+  }
+  return next;
+}
 
 const HumographPage = lazy(() => import('./humograph/HumographPage.tsx'));
 const AdminDashboardView = lazy(() =>
@@ -113,6 +160,9 @@ function QuizClientApp() {
   const flashTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const playerIdRef = useRef<string | null>(null);
   playerIdRef.current = playerId;
+  const lastRevRef = useRef(0);
+  const lastPlayersRevRef = useRef(0);
+  const syncRequestedAtRef = useRef(0);
 
   const refreshTwitchAuth = useCallback(async (): Promise<TwitchAuthStatus | null> => {
     try {
@@ -237,7 +287,20 @@ function QuizClientApp() {
       }
     });
 
+    const requestFullSync = () => {
+      const now = Date.now();
+      if (now - syncRequestedAtRef.current < 1000) return;
+      syncRequestedAtRef.current = now;
+      socket.emit('room:sync');
+    };
+
     socket.on('room:state', (nextState: RoomStatePayload) => {
+      if (typeof nextState.rev === 'number') {
+        lastRevRef.current = nextState.rev;
+      }
+      if (typeof nextState.playersRev === 'number') {
+        lastPlayersRevRef.current = nextState.playersRev;
+      }
       const pid = playerIdRef.current;
       setRoom((prev) => {
         const nextCurrentQuestion =
@@ -312,14 +375,181 @@ function QuizClientApp() {
       }
     });
 
-    socket.on('lobby:presence', (payload: LobbyPresencePayload) => {
+    socket.on('room:delta', (delta: RoomDeltaPayload) => {
+      if (delta.rev <= lastRevRef.current) return;
+      if (lastRevRef.current > 0 && delta.prevRev !== lastRevRef.current) {
+        requestFullSync();
+        return;
+      }
+      if (
+        delta.playersDelta &&
+        lastPlayersRevRef.current > 0 &&
+        delta.playersDelta.prevPlayersRev !== lastPlayersRevRef.current
+      ) {
+        requestFullSync();
+        return;
+      }
+      lastRevRef.current = delta.rev;
+      if (delta.playersDelta) {
+        lastPlayersRevRef.current = delta.playersDelta.playersRev;
+      }
+
       setRoom((prev) => {
-        if (!prev || prev.phase !== 'LOBBY') return prev;
+        if (!prev) return prev;
+        let nextPlayers = prev.players;
+        if (delta.playersReset) {
+          nextPlayers = nextPlayers.map((p) => ({
+            ...p,
+            score: 0,
+            streak: 0,
+            lastDelta: 0,
+            hasAnsweredCurrent: false,
+            lastAnswerCorrect: null,
+          }));
+        } else if (delta.resetRoundFlags) {
+          nextPlayers = nextPlayers.map((p) => ({
+            ...p,
+            hasAnsweredCurrent: false,
+            lastDelta: 0,
+            lastAnswerCorrect: null,
+          }));
+        }
+        if (delta.playersDelta) {
+          nextPlayers = applyPlayersDelta(nextPlayers, delta.playersDelta);
+        }
+
+        const nextPhase = delta.phase ?? prev.phase;
+        const nextCurrentQuestion =
+          delta.currentQuestion !== undefined
+            ? delta.currentQuestion
+            : nextPhase === 'QUESTION' || nextPhase === 'REVEAL'
+              ? (prev.currentQuestion ?? null)
+              : null;
+
+        let nextReveal = delta.reveal !== undefined ? delta.reveal : prev.reveal;
+        if (
+          delta.revealPatch &&
+          nextReveal &&
+          nextReveal.questionId === delta.revealPatch.questionId
+        ) {
+          nextReveal = {
+            ...nextReveal,
+            ...(delta.revealPatch.playerResults !== undefined
+              ? { playerResults: delta.revealPatch.playerResults }
+              : {}),
+            ...(delta.revealPatch.fastestResponder !== undefined
+              ? { fastestResponder: delta.revealPatch.fastestResponder }
+              : {}),
+            ...(delta.revealPatch.totalResultsCount !== undefined
+              ? { totalResultsCount: delta.revealPatch.totalResultsCount }
+              : {}),
+            ...(delta.revealPatch.answeredChronosCount !== undefined
+              ? { answeredChronosCount: delta.revealPatch.answeredChronosCount }
+              : {}),
+            ...(delta.revealPatch.autoAdvanceAt !== undefined
+              ? { autoAdvanceAt: delta.revealPatch.autoAdvanceAt }
+              : {}),
+          };
+        }
+
         return {
           ...prev,
-          totalPlayersCount: payload.totalPlayersCount,
-          connectedPlayersCount: payload.connectedPlayersCount,
-          players: payload.players ?? prev.players,
+          rev: delta.rev,
+          playersRev: delta.playersDelta ? delta.playersDelta.playersRev : prev.playersRev,
+          serverTime: delta.serverTime,
+          phase: nextPhase,
+          totalPlayersCount: delta.totalPlayersCount ?? prev.totalPlayersCount,
+          connectedPlayersCount: delta.connectedPlayersCount ?? prev.connectedPlayersCount,
+          answeredPlayersCount: delta.answeredPlayersCount ?? prev.answeredPlayersCount,
+          currentQuestionIndex: delta.currentQuestionIndex ?? prev.currentQuestionIndex,
+          totalQuestions: delta.totalQuestions ?? prev.totalQuestions,
+          countdownEndsAt:
+            delta.countdownEndsAt !== undefined ? delta.countdownEndsAt : prev.countdownEndsAt,
+          questionStartedAt:
+            delta.questionStartedAt !== undefined
+              ? delta.questionStartedAt
+              : prev.questionStartedAt,
+          questionEndsAt:
+            delta.questionEndsAt !== undefined ? delta.questionEndsAt : prev.questionEndsAt,
+          currentQuestion: nextCurrentQuestion,
+          canSkipQuestion:
+            delta.canSkipQuestion !== undefined ? delta.canSkipQuestion : prev.canSkipQuestion,
+          reveal: nextReveal,
+          players: nextPlayers,
+          hostPlayerId: delta.hostPlayerId ?? prev.hostPlayerId,
+          hostNickname: delta.hostNickname ?? prev.hostNickname,
+          winnerHistory: delta.winnerHistory ?? prev.winnerHistory,
+          isTwitchTestSim:
+            delta.isTwitchTestSim !== undefined ? delta.isTwitchTestSim : prev.isTwitchTestSim,
+          twitchConnected:
+            delta.twitchConnected !== undefined ? delta.twitchConnected : prev.twitchConnected,
+          twitchStatusText: delta.twitchStatusText ?? prev.twitchStatusText,
+          twitchViewerCount: delta.twitchViewerCount ?? prev.twitchViewerCount,
+          twitchStreamLive:
+            delta.twitchStreamLive !== undefined ? delta.twitchStreamLive : prev.twitchStreamLive,
+        };
+      });
+
+      const pid = playerIdRef.current;
+      if (pid) {
+        const updatedFromDelta = delta.playersDelta?.upserts?.find((u) => u.id === pid);
+        if (delta.playersReset) {
+          setMyPlayer((mp) =>
+            mp
+              ? {
+                  ...mp,
+                  score: 0,
+                  streak: 0,
+                  lastDelta: 0,
+                  hasAnsweredCurrent: false,
+                  lastAnswerCorrect: null,
+                  ...(updatedFromDelta ?? {}),
+                }
+              : mp,
+          );
+        } else if (delta.resetRoundFlags) {
+          setMyPlayer((mp) =>
+            mp
+              ? {
+                  ...mp,
+                  hasAnsweredCurrent: false,
+                  lastDelta: 0,
+                  lastAnswerCorrect: null,
+                  ...(updatedFromDelta ?? {}),
+                }
+              : mp,
+          );
+        } else if (updatedFromDelta) {
+          setMyPlayer((mp) => (mp ? { ...mp, ...updatedFromDelta } : mp));
+        }
+      }
+      if (delta.phase !== undefined && delta.phase !== 'REVEAL') {
+        setMyRevealResult(null);
+      }
+    });
+
+    socket.on('lobby:presence', (payload: LobbyPresencePayload) => {
+      if (payload.playersDelta) {
+        if (
+          lastPlayersRevRef.current > 0 &&
+          payload.playersDelta.prevPlayersRev !== lastPlayersRevRef.current
+        ) {
+          requestFullSync();
+          return;
+        }
+        lastPlayersRevRef.current = payload.playersDelta.playersRev;
+      }
+      setRoom((prev) => {
+        if (!prev || prev.phase !== 'LOBBY') return prev;
+        const nextPlayers = payload.playersDelta
+          ? applyPlayersDelta(prev.players, payload.playersDelta)
+          : (payload.players ?? prev.players);
+        return {
+          ...prev,
+          playersRev: payload.playersDelta ? payload.playersDelta.playersRev : prev.playersRev,
+          totalPlayersCount: payload.totalPlayersCount ?? prev.totalPlayersCount,
+          connectedPlayersCount: payload.connectedPlayersCount ?? prev.connectedPlayersCount,
+          players: nextPlayers,
           hostPlayerId: payload.hostPlayerId ?? prev.hostPlayerId,
           hostNickname: payload.hostNickname ?? prev.hostNickname,
           serverTime: payload.serverTime,
@@ -336,15 +566,23 @@ function QuizClientApp() {
         ) {
           return prev;
         }
-        const topSet = new Set(payload.top10AnsweredIds);
+        let nextPlayers = prev.players;
+        if (payload.top10AnsweredIds !== undefined) {
+          const topSet = new Set(payload.top10AnsweredIds);
+          let anyChanged = false;
+          const mapped = prev.players.map((p) => {
+            const answered = topSet.has(p.id);
+            if (p.hasAnsweredCurrent === answered) return p;
+            anyChanged = true;
+            return { ...p, hasAnsweredCurrent: answered };
+          });
+          if (anyChanged) nextPlayers = mapped;
+        }
         return {
           ...prev,
-          connectedPlayersCount: payload.connectedPlayersCount,
+          connectedPlayersCount: payload.connectedPlayersCount ?? prev.connectedPlayersCount,
           answeredPlayersCount: payload.answeredPlayersCount,
-          players: prev.players.map((p) => {
-            const answered = topSet.has(p.id);
-            return p.hasAnsweredCurrent === answered ? p : { ...p, hasAnsweredCurrent: answered };
-          }),
+          players: nextPlayers,
         };
       });
     });
@@ -352,12 +590,17 @@ function QuizClientApp() {
     socket.on('room:settings', (payload: RoomSettingsUpdatePayload) => {
       setRoom((prev) => {
         if (!prev) return prev;
+        const nextSettings = payload.settings
+          ? payload.settings
+          : payload.settingsPatch && prev.settings
+            ? { ...prev.settings, ...payload.settingsPatch }
+            : prev.settings;
         return {
           ...prev,
-          settings: payload.settings,
-          customBankCount: payload.customBankCount,
-          useCustomBankOnly: payload.useCustomBankOnly,
-          availableQuestionsCount: payload.availableQuestionsCount,
+          settings: nextSettings,
+          customBankCount: payload.customBankCount ?? prev.customBankCount,
+          useCustomBankOnly: payload.useCustomBankOnly ?? prev.useCustomBankOnly,
+          availableQuestionsCount: payload.availableQuestionsCount ?? prev.availableQuestionsCount,
           ravusQuestionsCount: payload.ravusQuestionsCount ?? prev.ravusQuestionsCount,
           categoryCounts: payload.categoryCounts ?? prev.categoryCounts,
           blindtestV2GenreCounts:
@@ -408,7 +651,11 @@ function QuizClientApp() {
     );
 
     socket.on('player:me', (payload: PlayerMePayload) => {
-      setMyPlayer(payload.me);
+      if (payload.me) {
+        setMyPlayer(payload.me);
+      } else if (payload.mePatch) {
+        setMyPlayer((mp) => (mp ? { ...mp, ...payload.mePatch } : mp));
+      }
       if (payload.revealResult !== undefined) {
         setMyRevealResult(payload.revealResult ?? null);
       }
@@ -460,6 +707,9 @@ function QuizClientApp() {
     });
 
     socket.on('room:kicked', ({ reason }: { reason?: string }) => {
+      lastRevRef.current = 0;
+      lastPlayersRevRef.current = 0;
+      syncRequestedAtRef.current = 0;
       clearSession();
       setRoom(null);
       setPlayerId(null);
@@ -639,6 +889,9 @@ function QuizClientApp() {
 
   const handleLeaveRoom = () => {
     socketRef.current?.emit('room:leave');
+    lastRevRef.current = 0;
+    lastPlayersRevRef.current = 0;
+    syncRequestedAtRef.current = 0;
     clearSession();
     setRoom(null);
     setPlayerId(null);
