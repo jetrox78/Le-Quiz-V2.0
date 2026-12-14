@@ -28,6 +28,7 @@ export interface ThemeGroup {
 }
 
 export const ORDER_MUSIC_CATEGORY = "Range dans l'ordre (Musique) (Bêta)";
+export const ORDER_GENERAL_CATEGORY = "Range dans l'ordre";
 
 export const STREAMER_DISABLED_CATEGORIES = new Set<string>();
 
@@ -58,7 +59,7 @@ export const THEME_GROUPS: ThemeGroup[] = [
   {
     id: 'Thématiques',
     label: 'Thématiques',
-    categories: ['Cuisine', 'Animaux', 'Drapeaux'],
+    categories: ['Cuisine', 'Animaux', 'Drapeaux', ORDER_GENERAL_CATEGORY],
   },
   {
     id: 'Internet',
@@ -89,6 +90,7 @@ export const CATEGORY_EMOJIS: Record<string, string> = {
   Cuisine: '🍽️',
   Animaux: '🐾',
   Drapeaux: '🚩',
+  [ORDER_GENERAL_CATEGORY]: '📊',
   RAVUS: '⚡',
   Meme: '😂',
   'Twitch / Youtube': '📲',
@@ -312,25 +314,39 @@ export const BLINDTEST_V2_GENRES: BlindtestV2GenreMeta[] = BLINDTEST_V2_GENRE_GR
 
 export const ALL_BLINDTEST_V2_GENRE_IDS: string[] = BLINDTEST_V2_GENRES.map((g) => g.id);
 
+export type OrderItemKind = 'music' | 'country' | 'generic';
+
 export interface OrderMusicItem {
   id: string;
   title: string;
   artist: string;
+  subtitle?: string;
   coverUrl?: string;
-  previewUrl: string;
-  genreLabel: string;
+  previewUrl?: string;
+  genreLabel?: string;
   rank?: number;
+  itemKind?: OrderItemKind;
+  countryCode?: string;
+  flagColors?: string[];
+  metricValue?: number;
+  metricDisplay?: string;
 }
 
 export interface OrderRevealResult {
   id: string;
   title: string;
   artist: string;
+  subtitle?: string;
   coverUrl?: string;
-  previewUrl: string;
-  genreLabel: string;
+  previewUrl?: string;
+  genreLabel?: string;
   rank: number;
   correctPosition: number;
+  itemKind?: OrderItemKind;
+  countryCode?: string;
+  flagColors?: string[];
+  metricValue?: number;
+  metricDisplay?: string;
 }
 
 export interface QuizQuestion {
@@ -411,7 +427,7 @@ export interface SanitizedQuestion {
   mediaType: MediaType;
   mediaUrl?: string;
   options?: string[];
-  orderItems?: Omit<OrderMusicItem, 'rank'>[];
+  orderItems?: Omit<OrderMusicItem, 'rank' | 'metricValue' | 'metricDisplay'>[];
   orderGenreLabel?: string;
   author?: string;
 }
@@ -456,6 +472,8 @@ export interface RevealPayload {
   optionCounts?: number[];
   orderResults?: OrderRevealResult[];
   playerResults: PlayerRoundResult[];
+  totalResultsCount?: number;
+  answeredChronosCount?: number;
   fastestResponder?: FastestResponderInfo | null;
   autoAdvanceAt?: number | null;
 }
@@ -471,17 +489,21 @@ export interface RoomStatePayload {
   twitchStreamLive?: boolean;
   isTwitchTestSim?: boolean;
   phase: RoomPhase;
-  settings: RoomSettings;
+  settings?: RoomSettings;
   players: PlayerInfo[];
+  hostPlayerId?: string;
+  hostNickname?: string;
+  myPlayer?: PlayerInfo;
+  myRevealResult?: PlayerRoundResult | null;
   totalPlayersCount: number;
   connectedPlayersCount: number;
   answeredPlayersCount: number;
-  chat: ChatMessage[];
-  customBankCount: number;
-  useCustomBankOnly: boolean;
-  availableQuestionsCount: number;
+  chat?: ChatMessage[];
+  customBankCount?: number;
+  useCustomBankOnly?: boolean;
+  availableQuestionsCount?: number;
   ravusQuestionsCount?: number;
-  categoryCounts: Record<string, number>;
+  categoryCounts?: Record<string, number>;
   blindtestV2GenreCounts?: Record<string, number>;
   difficultyCounts?: Record<QuestionDifficulty, number>;
   currentQuestionIndex: number;
@@ -489,11 +511,43 @@ export interface RoomStatePayload {
   countdownEndsAt: number | null;
   questionStartedAt: number | null;
   questionEndsAt: number | null;
-  currentQuestion: SanitizedQuestion | null;
+  currentQuestion?: SanitizedQuestion | null;
   canSkipQuestion?: boolean;
   reveal: RevealPayload | null;
   winnerHistory?: StreamerWinnerEntry[];
   serverTime: number;
+}
+
+export interface LobbyPresencePayload {
+  totalPlayersCount: number;
+  connectedPlayersCount: number;
+  players?: PlayerInfo[];
+  hostPlayerId?: string;
+  hostNickname?: string;
+  serverTime: number;
+}
+
+export interface RoundProgressPayload {
+  questionIndex: number;
+  connectedPlayersCount: number;
+  answeredPlayersCount: number;
+  top10AnsweredIds: string[];
+}
+
+export interface PlayerMePayload {
+  me: PlayerInfo;
+  revealResult?: PlayerRoundResult | null;
+}
+
+export interface RoomSettingsUpdatePayload {
+  settings: RoomSettings;
+  customBankCount: number;
+  useCustomBankOnly: boolean;
+  availableQuestionsCount: number;
+  ravusQuestionsCount?: number;
+  categoryCounts?: Record<string, number>;
+  blindtestV2GenreCounts?: Record<string, number>;
+  difficultyCounts?: Record<QuestionDifficulty, number>;
 }
 
 export interface StreamerWinnerEntry {

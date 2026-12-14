@@ -1,16 +1,24 @@
-import { ArrowRight, Check, CheckCircle2, Crown, Eye, EyeOff, Flame, Lock, Radio, Send, SkipForward, Timer, X, XCircle, Zap } from 'lucide-react';
+import { ArrowRight, Check, CheckCircle2, Crown, Eye, EyeOff, Flame, Lock, Radio, Search, Send, SkipForward, Timer, X, XCircle, Zap } from 'lucide-react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { CATEGORY_EMOJIS, isBetaCategory, ORDER_MUSIC_CATEGORY } from '../shared/types.ts';
-import type { RoomStatePayload } from '../shared/types.ts';
+import type { PlayerInfo, PlayerRoundResult, RoomStatePayload } from '../shared/types.ts';
 import { soundFx } from '../utils/soundFx.ts';
 import { LeaderboardPanel } from './LeaderboardPanel.tsx';
-import { OrderMusicStage } from './OrderMusicStage.tsx';
 import { QuestionMedia } from './QuestionMedia.tsx';
+
+const OrderMusicStage = lazy(() =>
+  import('./OrderMusicStage.tsx').then((m) => ({ default: m.OrderMusicStage })),
+);
+const OrderGeneralStage = lazy(() =>
+  import('./OrderGeneralStage.tsx').then((m) => ({ default: m.OrderGeneralStage })),
+);
 
 interface GameViewProps {
   room: RoomStatePayload;
   currentPlayerId: string;
+  myPlayer?: PlayerInfo | null;
+  myRevealResult?: PlayerRoundResult | null;
   isHost: boolean;
   onSubmitAnswer: (payload: { optionIndex?: number; freeText?: string; orderedIds?: string[] }) => void;
   onUpdateDraft: (questionId: string, text: string) => void;
@@ -19,6 +27,11 @@ interface GameViewProps {
   onCloseQuestion: () => void;
   onSkipQuestion: () => void;
   onOverrideAnswer: (targetPlayerId: string, isCorrect: boolean) => void;
+  onListRevealResults?: (params: {
+    search?: string;
+    offset?: number;
+    limit?: number;
+  }) => Promise<{ ok: boolean; results: PlayerRoundResult[]; total: number }>;
 }
 
 const OPTION_LABELS = ['A', 'B', 'C', 'D'];
@@ -41,6 +54,8 @@ function getFallbackAvatarSrc(seed: string): string {
 export function GameView({
   room,
   currentPlayerId,
+  myPlayer: myPlayerProp,
+  myRevealResult: myRevealResultProp,
   isHost,
   onSubmitAnswer,
   onUpdateDraft,
@@ -49,10 +64,11 @@ export function GameView({
   onCloseQuestion,
   onSkipQuestion,
   onOverrideAnswer,
+  onListRevealResults,
 }: GameViewProps) {
   const question = room.currentQuestion;
   const reveal = room.reveal;
-  const me = room.players.find((p) => p.id === currentPlayerId);
+  const me = myPlayerProp ?? room.players.find((p) => p.id === currentPlayerId) ?? null;
   const prefersReducedMotion = Boolean(useReducedMotion());
 
   const [selectedOption, setSelectedOption] = useState<number | null>(null);
@@ -61,6 +77,11 @@ export function GameView({
   const [submittedOrderIds, setSubmittedOrderIds] = useState<string[] | null>(null);
   const [skipping, setSkipping] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [allRevealOpen, setAllRevealOpen] = useState(false);
+  const [revealSearch, setRevealSearch] = useState('');
+  const [revealExtraResults, setRevealExtraResults] = useState<PlayerRoundResult[] | null>(null);
+  const [revealExtraTotal, setRevealExtraTotal] = useState<number | null>(null);
+  const [loadingRevealExtra, setLoadingRevealExtra] = useState(false);
   const clockOffsetRef = useRef(0);
   const lastSecondTickRef = useRef<number | null>(null);
   const revealedQuestionIdRef = useRef<string | null>(null);
@@ -76,23 +97,36 @@ export function GameView({
     setSubmittedFreeText(null);
     setSubmittedOrderIds(null);
     setSkipping(false);
+    setAllRevealOpen(false);
+    setRevealSearch('');
+    setRevealExtraResults(null);
+    setRevealExtraTotal(null);
     lastSecondTickRef.current = null;
     if (room.phase === 'QUESTION') {
       soundFx.playQuestionStart();
     }
   }, [question?.id]);
 
+  const myRevealResult =
+    myRevealResultProp ??
+    reveal?.playerResults.find((r) => r.playerId === currentPlayerId) ??
+    null;
+
   useEffect(() => {
-    if (room.phase === 'REVEAL' && reveal && revealedQuestionIdRef.current !== reveal.questionId) {
+    if (
+      room.phase === 'REVEAL' &&
+      reveal &&
+      myRevealResult &&
+      revealedQuestionIdRef.current !== reveal.questionId
+    ) {
       revealedQuestionIdRef.current = reveal.questionId;
-      const myRes = reveal.playerResults.find((r) => r.playerId === currentPlayerId);
-      if (myRes?.isCorrect) {
+      if (myRevealResult.isCorrect) {
         soundFx.playCorrect();
       } else {
         soundFx.playWrong();
       }
     }
-  }, [room.phase, reveal, currentPlayerId]);
+  }, [room.phase, reveal, myRevealResult]);
 
   useEffect(() => {
     const interval = setInterval(() => {
@@ -115,7 +149,7 @@ export function GameView({
   const totalQuestionMs =
     room.questionEndsAt && room.questionStartedAt
       ? Math.max(1000, room.questionEndsAt - room.questionStartedAt)
-      : room.settings.timePerQuestion * 1000;
+      : (room.settings?.timePerQuestion ?? 20) * 1000;
   const timerRatio =
     room.phase === 'QUESTION' && totalQuestionMs > 0
       ? Math.max(0, Math.min(1, remainingMs / totalQuestionMs))
@@ -157,7 +191,7 @@ export function GameView({
   if (!question) return null;
 
   const isStreamerMode = room.mode === 'streamer';
-  const hideChoiceLive = isStreamerMode && room.settings.hideStreamerChoice !== false;
+  const hideChoiceLive = isStreamerMode && room.settings?.hideStreamerChoice !== false;
   const hasAnswered =
     Boolean(me?.hasAnsweredCurrent) ||
     selectedOption !== null ||
@@ -176,15 +210,15 @@ export function GameView({
     ) {
       return;
     }
-    if (remainingMs <= 450) {
+    if (remainingMs <= 600) {
       onUpdateDraft(question.id, freeDraft);
       return;
     }
     const timer = setTimeout(() => {
       onUpdateDraft(question.id, freeDraft);
-    }, 110);
+    }, 700);
     return () => clearTimeout(timer);
-  }, [room.phase, question.id, question.answerMode, hasAnswered, freeDraft, remainingMs <= 450, onUpdateDraft]);
+  }, [room.phase, question.id, question.answerMode, hasAnswered, freeDraft, remainingMs <= 600, onUpdateDraft]);
 
   const handleChooseOption = (idx: number) => {
     if (room.phase !== 'QUESTION' || hasAnswered) return;
@@ -227,7 +261,38 @@ export function GameView({
     onSkipQuestion();
   };
 
-  const myRevealResult = reveal?.playerResults.find((r) => r.playerId === currentPlayerId);
+  const fetchRevealResultsPage = async (opts: {
+    search?: string;
+    offset?: number;
+    append?: boolean;
+  }) => {
+    if (!onListRevealResults) return;
+    setLoadingRevealExtra(true);
+    try {
+      const res = await onListRevealResults({
+        search: opts.search ?? revealSearch,
+        offset: opts.offset ?? 0,
+        limit: 50,
+      });
+      if (res.ok) {
+        setRevealExtraResults((prev) =>
+          opts.append && prev ? [...prev, ...res.results] : res.results,
+        );
+        setRevealExtraTotal(res.total);
+        setAllRevealOpen(true);
+      }
+    } finally {
+      setLoadingRevealExtra(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!allRevealOpen || !isHost || room.phase !== 'REVEAL' || !onListRevealResults) return;
+    const timer = setTimeout(() => {
+      void fetchRevealResultsPage({ search: revealSearch, offset: 0, append: false });
+    }, 220);
+    return () => clearTimeout(timer);
+  }, [revealSearch, allRevealOpen, reveal?.playerResults]);
 
   const { sortedRevealResults, speedRankMap } = useMemo(() => {
     if (!reveal) {
@@ -247,7 +312,18 @@ export function GameView({
       return b.totalScore - a.totalScore;
     };
 
-    const globallyRanked = [...reveal.playerResults].sort(compareBySpeed);
+    const baseList =
+      allRevealOpen && revealExtraResults !== null ? revealExtraResults : reveal.playerResults;
+    const deduped = [...baseList];
+    if (
+      !allRevealOpen &&
+      myRevealResult &&
+      !deduped.some((r) => r.playerId === currentPlayerId)
+    ) {
+      deduped.push(myRevealResult);
+    }
+
+    const globallyRanked = deduped.sort(compareBySpeed);
     const rankMap = new Map<string, number>();
     let speedCounter = 0;
     for (const item of globallyRanked) {
@@ -263,7 +339,7 @@ export function GameView({
       sortedRevealResults: [...mine, ...others],
       speedRankMap: rankMap,
     };
-  }, [reveal, currentPlayerId]);
+  }, [reveal, myRevealResult, currentPlayerId, allRevealOpen, revealExtraResults]);
 
   const fastest = reveal?.fastestResponder ?? null;
   const ringCircumference = 2 * Math.PI * 18;
@@ -629,6 +705,7 @@ export function GameView({
             {question.mediaType !== 'none' && question.mediaUrl && (
               <div className="mt-4 sm:mt-5">
                 <QuestionMedia
+                  key={question.id}
                   questionId={question.id}
                   mediaType={question.mediaType}
                   mediaUrl={question.mediaUrl}
@@ -822,23 +899,48 @@ export function GameView({
               </div>
             )}
 
-            {/* Range dans l'ordre (Musique) */}
+            {/* Range dans l'ordre (Musique ou Général / Pays) */}
             {question.answerMode === 'order' && question.orderItems && (
-              <OrderMusicStage
-                questionId={question.id}
-                genreLabel={question.orderGenreLabel}
-                items={question.orderItems}
-                phase={room.phase}
-                hasAnswered={hasAnswered}
-                streamerMode={isStreamerMode}
-                hideChoiceLive={hideChoiceLive}
-                revealOrderResults={reveal?.orderResults}
-                mySubmittedOrderIds={
-                  myRevealResult?.submittedOrderIds ?? submittedOrderIds ?? undefined
+              <Suspense
+                fallback={
+                  <div className="mt-5 h-64 rounded-xl border border-white/10 bg-[#0A0E17]/70" />
                 }
-                onUpdateDraft={onUpdateOrderDraft}
-                onSubmitOrder={handleSubmitOrder}
-              />
+              >
+                {question.category === ORDER_MUSIC_CATEGORY ||
+                question.orderItems.some((item) => Boolean(item.previewUrl)) ? (
+                  <OrderMusicStage
+                    questionId={question.id}
+                    genreLabel={question.orderGenreLabel}
+                    items={question.orderItems}
+                    phase={room.phase}
+                    hasAnswered={hasAnswered}
+                    streamerMode={isStreamerMode}
+                    hideChoiceLive={hideChoiceLive}
+                    revealOrderResults={reveal?.orderResults}
+                    mySubmittedOrderIds={
+                      myRevealResult?.submittedOrderIds ?? submittedOrderIds ?? undefined
+                    }
+                    onUpdateDraft={onUpdateOrderDraft}
+                    onSubmitOrder={handleSubmitOrder}
+                  />
+                ) : (
+                  <OrderGeneralStage
+                    questionId={question.id}
+                    genreLabel={question.orderGenreLabel}
+                    items={question.orderItems}
+                    phase={room.phase}
+                    hasAnswered={hasAnswered}
+                    streamerMode={isStreamerMode}
+                    hideChoiceLive={hideChoiceLive}
+                    revealOrderResults={reveal?.orderResults}
+                    mySubmittedOrderIds={
+                      myRevealResult?.submittedOrderIds ?? submittedOrderIds ?? undefined
+                    }
+                    onUpdateDraft={onUpdateOrderDraft}
+                    onSubmitOrder={handleSubmitOrder}
+                  />
+                )}
+              </Suspense>
             )}
 
             {room.phase === 'QUESTION' && question.answerMode === 'qcm' && hasAnswered && (
@@ -867,28 +969,38 @@ export function GameView({
                 <div>
                   <div className="flex flex-wrap items-center gap-2">
                     {question.answerMode === 'order' ? (
-                      myRevealResult && (myRevealResult.orderCorrectCount ?? 0) > 0 ? (
-                        <>
-                          <span className="inline-flex items-center gap-1.5 font-display text-base font-bold text-emerald-400 sm:text-lg">
-                            <CheckCircle2 className="h-5 w-5 shrink-0" />
-                            {(myRevealResult.orderCorrectCount ?? 0) >=
-                            (myRevealResult.orderTotalCount ?? 5)
-                              ? `Parfait ! ${myRevealResult.orderCorrectCount}/${myRevealResult.orderTotalCount ?? 5} bien placées (+${myRevealResult.pointsEarned} pts)`
-                              : `${myRevealResult.orderCorrectCount}/${myRevealResult.orderTotalCount ?? 5} bien placées (+${myRevealResult.pointsEarned} pts)`}
-                          </span>
-                          {myRevealResult.streak >= 2 && (
-                            <span className="inline-flex items-center gap-1 rounded-lg border border-amber-400/35 bg-amber-400/15 px-2 py-0.5 font-mono text-xs font-bold text-amber-300">
-                              <Flame className="h-3.5 w-3.5" />
-                              Série ×{myRevealResult.streak}
+                      (() => {
+                        const isMusicOrder =
+                          question.category === ORDER_MUSIC_CATEGORY ||
+                          Boolean(question.orderItems?.some((item) => Boolean(item.previewUrl)));
+                        const placedSingular = isMusicOrder ? 'bien placée' : 'bien placé';
+                        const placedPlural = isMusicOrder ? 'bien placées' : 'bien placés';
+                        const correctCount = myRevealResult?.orderCorrectCount ?? 0;
+                        const totalCount = myRevealResult?.orderTotalCount ?? 5;
+                        const placedWord = correctCount > 1 ? placedPlural : placedSingular;
+
+                        return myRevealResult && correctCount > 0 ? (
+                          <>
+                            <span className="inline-flex items-center gap-1.5 font-display text-base font-bold text-emerald-400 sm:text-lg">
+                              <CheckCircle2 className="h-5 w-5 shrink-0" />
+                              {correctCount >= totalCount
+                                ? `Parfait ! ${correctCount}/${totalCount} ${placedWord} (+${myRevealResult.pointsEarned} pts)`
+                                : `${correctCount}/${totalCount} ${placedWord} (+${myRevealResult.pointsEarned} pts)`}
                             </span>
-                          )}
-                        </>
-                      ) : (
-                        <span className="inline-flex items-center gap-1.5 font-display text-base font-bold text-rose-400 sm:text-lg">
-                          <XCircle className="h-5 w-5 shrink-0" />
-                          0 / {myRevealResult?.orderTotalCount ?? 5} bien placée cette manche
-                        </span>
-                      )
+                            {myRevealResult.streak >= 2 && (
+                              <span className="inline-flex items-center gap-1 rounded-lg border border-amber-400/35 bg-amber-400/15 px-2 py-0.5 font-mono text-xs font-bold text-amber-300">
+                                <Flame className="h-3.5 w-3.5" />
+                                Série ×{myRevealResult.streak}
+                              </span>
+                            )}
+                          </>
+                        ) : (
+                          <span className="inline-flex items-center gap-1.5 font-display text-base font-bold text-rose-400 sm:text-lg">
+                            <XCircle className="h-5 w-5 shrink-0" />
+                            0 / {totalCount} {placedSingular} cette manche
+                          </span>
+                        );
+                      })()
                     ) : myRevealResult?.isCorrect ? (
                       <>
                         <span className="inline-flex items-center gap-1.5 font-display text-base font-bold text-emerald-400 sm:text-lg">
@@ -916,7 +1028,7 @@ export function GameView({
                   )}
                 </div>
 
-                {room.settings.advanceMode === 'manual' ? (
+                {room.settings?.advanceMode === 'manual' ? (
                   isHost ? (
                     <button
                       type="button"
@@ -952,6 +1064,7 @@ export function GameView({
                       Média explicatif de la réponse
                     </p>
                     <QuestionMedia
+                      key={`${reveal.questionId}-reveal`}
                       questionId={`${reveal.questionId}-reveal`}
                       mediaType={reveal.explanationMediaType}
                       mediaUrl={reveal.explanationMediaUrl}
@@ -1063,14 +1176,90 @@ export function GameView({
               })()}
 
               <div>
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
                     {isStreamerMode ? 'Top du chat Twitch & vos réponses' : 'Réponses des joueurs'}
                   </h3>
                   <span className="font-mono text-[11px] text-slate-400 tabular-nums">
-                    Trié par rapidité · {reveal.playerResults.filter((r) => typeof r.responseTimeMs === 'number').length} chrono{reveal.playerResults.filter((r) => typeof r.responseTimeMs === 'number').length > 1 ? 's' : ''}
+                    {(() => {
+                      const chronos =
+                        reveal.answeredChronosCount ??
+                        reveal.playerResults.filter((r) => typeof r.responseTimeMs === 'number')
+                          .length;
+                      return `Trié par rapidité · ${chronos} chrono${chronos > 1 ? 's' : ''}`;
+                    })()}
                   </span>
                 </div>
+
+                {isHost &&
+                  question.answerMode === 'free' &&
+                  onListRevealResults &&
+                  (reveal.totalResultsCount ?? reveal.playerResults.length) >
+                    reveal.playerResults.length && (
+                    <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/10 bg-[#070A10]/60 px-3 py-2">
+                      {!allRevealOpen ? (
+                        <>
+                          <span className="text-xs text-slate-300 tabular-nums">
+                            Top {reveal.playerResults.length} affiché sur{' '}
+                            {reveal.totalResultsCount} réponses
+                          </span>
+                          <button
+                            type="button"
+                            disabled={loadingRevealExtra}
+                            onClick={() =>
+                              void fetchRevealResultsPage({ search: '', offset: 0, append: false })
+                            }
+                            className="inline-flex min-h-[32px] items-center gap-1.5 rounded-lg border border-sky-400/35 bg-sky-400/12 px-3 py-1 text-xs font-semibold text-sky-300 hover:bg-sky-400/20 cursor-pointer disabled:opacity-50"
+                          >
+                            <Search className="h-3.5 w-3.5" />
+                            <span>
+                              {loadingRevealExtra
+                                ? 'Chargement...'
+                                : 'Inspecter / valider toutes les réponses'}
+                            </span>
+                          </button>
+                        </>
+                      ) : (
+                        <div className="flex w-full flex-wrap items-center gap-2">
+                          <div className="relative min-w-[180px] flex-1">
+                            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                            <input
+                              type="text"
+                              value={revealSearch}
+                              onChange={(e) => setRevealSearch(e.target.value)}
+                              placeholder="Rechercher un joueur ou une réponse..."
+                              className="w-full rounded-lg border border-white/15 bg-[#070A10] py-1.5 pl-8 pr-3 text-xs text-white placeholder:text-slate-500 focus:border-sky-400 focus:outline-none"
+                            />
+                          </div>
+                          {revealExtraTotal !== null &&
+                            revealExtraResults &&
+                            revealExtraResults.length < revealExtraTotal && (
+                              <button
+                                type="button"
+                                disabled={loadingRevealExtra}
+                                onClick={() =>
+                                  void fetchRevealResultsPage({
+                                    search: revealSearch,
+                                    offset: revealExtraResults.length,
+                                    append: true,
+                                  })
+                                }
+                                className="rounded-lg border border-white/15 bg-white/5 px-2.5 py-1.5 text-xs font-semibold text-slate-200 hover:bg-white/10 cursor-pointer disabled:opacity-50"
+                              >
+                                Charger + ({revealExtraResults.length}/{revealExtraTotal})
+                              </button>
+                            )}
+                          <button
+                            type="button"
+                            onClick={() => setAllRevealOpen(false)}
+                            className="rounded-lg border border-white/10 px-2.5 py-1.5 text-xs text-slate-400 hover:text-white cursor-pointer"
+                          >
+                            Réduire
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )}
 
                 <ul className="mt-3 max-h-[280px] space-y-2 overflow-y-auto pr-1 sm:max-h-[360px]">
                   {sortedRevealResults.map((res) => {
@@ -1196,6 +1385,7 @@ export function GameView({
             players={room.players}
             totalPlayersCount={room.totalPlayersCount ?? room.players.length}
             currentPlayerId={currentPlayerId}
+            myPlayer={me}
             phase={room.phase}
             streamerMode={isStreamerMode}
           />

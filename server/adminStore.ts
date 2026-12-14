@@ -1,10 +1,18 @@
 import crypto from 'node:crypto';
 import { Pool } from 'pg';
-import { ALL_DIFFICULTIES, THEME_GROUPS } from '../src/shared/types.ts';
+import { ORDER_COUNTRY_QUESTIONS } from '../src/shared/orderCountries.ts';
+import {
+  ALL_DIFFICULTIES,
+  ORDER_GENERAL_CATEGORY,
+  ORDER_MUSIC_CATEGORY,
+  THEME_GROUPS,
+} from '../src/shared/types.ts';
 import type {
   AnswerMode,
   GameHistoryRecord,
   MediaType,
+  OrderItemKind,
+  OrderMusicItem,
   QuestionDifficulty,
   QuizQuestion,
   StreamerWinnerEntry,
@@ -26,11 +34,13 @@ const CATEGORY_TO_SLUG: Record<string, string> = {
   Musique: 'musique',
   Blindtest: 'blindtest',
   'Blindtest V2 (Bêta)': 'blindtestv2beta',
+  [ORDER_MUSIC_CATEGORY]: 'rangedanslordremusique',
   Sport: 'sport',
   Football: 'football',
   Cuisine: 'cuisine',
   Animaux: 'animaux',
   Drapeaux: 'drapeaux',
+  [ORDER_GENERAL_CATEGORY]: 'rangedanslordre',
   RAVUS: 'ravus',
   Meme: 'meme',
   'Twitch / Youtube': 'twitchyoutube',
@@ -54,11 +64,14 @@ const globalAdminStore = globalThis as typeof globalThis & {
   __adminLoginAttempts?: Map<string, LoginAttemptEntry>;
   __adminFallbackPasswordHash?: string | null;
   __adminFallbackHistory?: GameHistoryRecord[];
+  __adminFallbackDeezerRavusIds?: Set<string>;
 };
 
 const adminSessions = (globalAdminStore.__adminSessions ??= new Map());
 const loginAttempts = (globalAdminStore.__adminLoginAttempts ??= new Map());
 const fallbackHistory = (globalAdminStore.__adminFallbackHistory ??= []);
+const deezerRavusIdSet = (globalAdminStore.__adminFallbackDeezerRavusIds ??= new Set<string>());
+const DEEZER_RAVUS_CONFIG_KEY = 'deezer_ravus_ids';
 
 let sharedPool: Pool | null | undefined;
 let schemaInitialized = false;
@@ -320,6 +333,9 @@ export interface AdminQuestionInput {
   correctIndex?: number;
   acceptedAnswers?: string[];
   correctAnswerDisplay?: string;
+  orderItems?: OrderMusicItem[];
+  correctOrderIds?: string[];
+  orderGenreLabel?: string;
   disableTypoTolerance?: boolean;
   explanation?: string;
   explanationMediaType?: MediaType;
@@ -373,7 +389,12 @@ export function validateAdminQuestionInput(
       ? (rawDiff as QuestionDifficulty)
       : 'moyen';
 
-  const answerMode: AnswerMode = obj['answerMode'] === 'qcm' ? 'qcm' : 'free';
+  const answerMode: AnswerMode =
+    obj['answerMode'] === 'qcm'
+      ? 'qcm'
+      : obj['answerMode'] === 'order'
+        ? 'order'
+        : 'free';
   const mediaTypeRaw = obj['mediaType'];
   const mediaType: MediaType =
     mediaTypeRaw === 'image' || mediaTypeRaw === 'audio' || mediaTypeRaw === 'video'
@@ -443,6 +464,121 @@ export function validateAdminQuestionInput(
     };
   }
 
+  if (answerMode === 'order') {
+    const rawItems = Array.isArray(obj['orderItems']) ? obj['orderItems'] : [];
+    const orderItems: OrderMusicItem[] = [];
+    const usedIds = new Set<string>();
+
+    for (let idx = 0; idx < rawItems.length && orderItems.length < 6; idx++) {
+      const entry = rawItems[idx];
+      if (!entry || typeof entry !== 'object') continue;
+      const itemObj = entry as Record<string, unknown>;
+      const title = typeof itemObj['title'] === 'string' ? itemObj['title'].trim().slice(0, 80) : '';
+      if (!title) continue;
+
+      let itemId =
+        typeof itemObj['id'] === 'string' && itemObj['id'].trim()
+          ? itemObj['id'].trim().slice(0, 48)
+          : `item-${orderItems.length + 1}`;
+      if (usedIds.has(itemId)) {
+        itemId = `${itemId}-${orderItems.length + 1}`;
+      }
+      usedIds.add(itemId);
+
+      const subtitle =
+        typeof itemObj['subtitle'] === 'string' && itemObj['subtitle'].trim()
+          ? itemObj['subtitle'].trim().slice(0, 80)
+          : typeof itemObj['artist'] === 'string' && itemObj['artist'].trim()
+            ? itemObj['artist'].trim().slice(0, 80)
+            : '';
+
+      const countryCodeRaw =
+        typeof itemObj['countryCode'] === 'string' ? itemObj['countryCode'].trim().toUpperCase() : '';
+      const countryCode = /^[A-Z]{2,3}$/.test(countryCodeRaw) ? countryCodeRaw : undefined;
+
+      const flagColors = Array.isArray(itemObj['flagColors'])
+        ? itemObj['flagColors']
+            .map((c) => (typeof c === 'string' ? c.trim() : ''))
+            .filter((c) => /^#[0-9a-fA-F]{3,8}$/.test(c))
+            .slice(0, 4)
+        : undefined;
+
+      const metricValue =
+        typeof itemObj['metricValue'] === 'number' && Number.isFinite(itemObj['metricValue'])
+          ? itemObj['metricValue']
+          : undefined;
+      const metricDisplay =
+        typeof itemObj['metricDisplay'] === 'string' && itemObj['metricDisplay'].trim()
+          ? itemObj['metricDisplay'].trim().slice(0, 40)
+          : undefined;
+
+      const kindRaw = itemObj['itemKind'];
+      const itemKind: OrderItemKind =
+        kindRaw === 'country' || kindRaw === 'music' || kindRaw === 'generic'
+          ? kindRaw
+          : countryCode
+            ? 'country'
+            : 'generic';
+
+      orderItems.push({
+        id: itemId,
+        title,
+        artist: subtitle,
+        ...(subtitle ? { subtitle } : {}),
+        itemKind,
+        ...(countryCode ? { countryCode } : {}),
+        ...(flagColors && flagColors.length > 0 ? { flagColors } : {}),
+        ...(metricValue !== undefined ? { metricValue } : {}),
+        ...(metricDisplay ? { metricDisplay } : {}),
+      });
+    }
+
+    if (orderItems.length < 3) {
+      return { ok: false, error: 'Une question de classement doit contenir entre 3 et 6 éléments.' };
+    }
+
+    const validIdSet = new Set(orderItems.map((i) => i.id));
+    const rawOrderIds = Array.isArray(obj['correctOrderIds'])
+      ? obj['correctOrderIds'].filter((id): id is string => typeof id === 'string' && validIdSet.has(id))
+      : [];
+    const correctOrderIds =
+      rawOrderIds.length === orderItems.length && new Set(rawOrderIds).size === orderItems.length
+        ? rawOrderIds
+        : orderItems.map((i) => i.id);
+
+    const itemById = new Map(orderItems.map((i) => [i.id, i]));
+    const correctAnswerDisplay = correctOrderIds
+      .map((cid) => itemById.get(cid)?.title)
+      .filter((t): t is string => Boolean(t))
+      .join(' › ');
+
+    const orderGenreLabel =
+      typeof obj['orderGenreLabel'] === 'string' && obj['orderGenreLabel'].trim()
+        ? obj['orderGenreLabel'].trim().slice(0, 50)
+        : undefined;
+
+    return {
+      ok: true,
+      data: {
+        prompt,
+        category,
+        difficulty,
+        answerMode: 'order',
+        mediaType,
+        mediaUrl: mediaType === 'none' ? undefined : mediaCheck.value,
+        orderItems,
+        correctOrderIds,
+        orderGenreLabel,
+        correctAnswerDisplay,
+        explanation,
+        explanationMediaType,
+        explanationMediaUrl: explanationMediaType === 'none' ? undefined : explMediaCheck.value,
+        author,
+        isRavus,
+      },
+    };
+  }
+
   const acceptedRaw = Array.isArray(obj['acceptedAnswers'])
     ? obj['acceptedAnswers']
         .map((a) => (typeof a === 'string' ? a.trim() : ''))
@@ -502,7 +638,8 @@ function buildRawQuizContentItem(
   existingRaw?: Record<string, unknown>,
 ): Record<string, unknown> {
   const mediaPrefix = data.mediaType && data.mediaType !== 'none' ? `${data.mediaType}_` : '';
-  const type = `${mediaPrefix}${data.answerMode === 'qcm' ? 'qcm' : 'free'}`;
+  const modeSlug = data.answerMode === 'qcm' ? 'qcm' : data.answerMode === 'order' ? 'order' : 'free';
+  const type = `${mediaPrefix}${modeSlug}`;
   const storedCategory = resolveCategorySlugForStorage(data.category, existingRaw?.['category']);
 
   const next: Record<string, unknown> = {
@@ -569,6 +706,22 @@ function buildRawQuizContentItem(
     next['correctAnswerDisplay'] = data.correctAnswerDisplay ?? data.options?.[0] ?? '';
     delete next['acceptedAnswers'];
     delete next['disableTypoTolerance'];
+    delete next['orderItems'];
+    delete next['correctOrderIds'];
+    delete next['orderGenreLabel'];
+  } else if (data.answerMode === 'order') {
+    next['orderItems'] = data.orderItems ?? [];
+    next['correctOrderIds'] = data.correctOrderIds ?? [];
+    if (data.orderGenreLabel) {
+      next['orderGenreLabel'] = data.orderGenreLabel;
+    } else {
+      delete next['orderGenreLabel'];
+    }
+    next['correctAnswerDisplay'] = data.correctAnswerDisplay ?? '';
+    delete next['choices'];
+    delete next['correctIndex'];
+    delete next['acceptedAnswers'];
+    delete next['disableTypoTolerance'];
   } else {
     next['acceptedAnswers'] = data.acceptedAnswers ?? [];
     next['correctAnswerDisplay'] = data.correctAnswerDisplay ?? data.acceptedAnswers?.[0] ?? '';
@@ -579,6 +732,9 @@ function buildRawQuizContentItem(
     }
     delete next['choices'];
     delete next['correctIndex'];
+    delete next['orderItems'];
+    delete next['correctOrderIds'];
+    delete next['orderGenreLabel'];
   }
 
   return next;
@@ -606,6 +762,9 @@ export function buildQuizQuestionFromInput(id: string, data: AdminQuestionInput)
     options: data.answerMode === 'qcm' ? data.options : undefined,
     correctIndex: data.answerMode === 'qcm' ? data.correctIndex : undefined,
     acceptedAnswers: data.answerMode === 'free' ? data.acceptedAnswers : undefined,
+    orderItems: data.answerMode === 'order' ? data.orderItems : undefined,
+    correctOrderIds: data.answerMode === 'order' ? data.correctOrderIds : undefined,
+    orderGenreLabel: data.answerMode === 'order' ? data.orderGenreLabel : undefined,
     correctAnswerDisplay: data.correctAnswerDisplay,
     disableTypoTolerance: data.disableTypoTolerance || undefined,
     explanation: data.explanation,
@@ -638,6 +797,94 @@ function sqlCastExprForType(colType: string | undefined): string {
   if (normalized === 'json') return '$1::json';
   if (normalized === 'jsonb') return '$1::jsonb';
   return '$1';
+}
+
+export async function seedDefaultOrderCountryQuestionsIfNeeded(): Promise<boolean> {
+  const pool = getPool();
+  if (!pool) return false;
+  const SEED_KEY = 'seeded_order_countries_v1';
+  try {
+    await initAdminSchema();
+    const flagRes = await pool.query<{ value: string }>(
+      `SELECT value FROM public.quiz_admin_config WHERE key = $1 LIMIT 1`,
+      [SEED_KEY],
+    );
+    if (flagRes.rows[0]?.value === '1') {
+      return false;
+    }
+
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const res = await client.query<{ id: number; content: unknown; col_type: string }>(
+        `SELECT id, content, pg_typeof(content)::text AS col_type FROM public.quiz_content ORDER BY id ASC LIMIT 1 FOR UPDATE`,
+      );
+      const row = res.rows[0];
+      const parsedContent = parseJsonObjectColumn(row?.content);
+      if (!row || !parsedContent) {
+        await client.query('ROLLBACK');
+        return false;
+      }
+      const existingArr = Array.isArray(parsedContent['questions'])
+        ? [...parsedContent['questions']]
+        : [];
+      const existingIds = new Set<string>();
+      for (const entry of existingArr) {
+        if (entry && typeof entry === 'object' && typeof (entry as Record<string, unknown>)['id'] === 'string') {
+          existingIds.add(String((entry as Record<string, unknown>)['id']).trim());
+        }
+      }
+
+      const toInsert: Record<string, unknown>[] = [];
+      for (const q of ORDER_COUNTRY_QUESTIONS) {
+        if (existingIds.has(q.id)) continue;
+        toInsert.push(
+          buildRawQuizContentItem(q.id, {
+            prompt: q.prompt,
+            category: q.category,
+            difficulty: q.difficulty ?? 'moyen',
+            answerMode: 'order',
+            mediaType: 'none',
+            orderItems: q.orderItems,
+            correctOrderIds: q.correctOrderIds,
+            orderGenreLabel: q.orderGenreLabel,
+            correctAnswerDisplay: q.correctAnswerDisplay,
+            explanation: q.explanation,
+          }),
+        );
+      }
+
+      if (toInsert.length > 0) {
+        const nextContent = {
+          ...parsedContent,
+          questions: [...toInsert, ...existingArr],
+        };
+        const valueExpr = sqlCastExprForType(row.col_type);
+        await client.query(
+          `UPDATE public.quiz_content SET content = ${valueExpr} WHERE id = $2`,
+          [JSON.stringify(nextContent), row.id],
+        );
+      }
+
+      await client.query(
+        `INSERT INTO public.quiz_admin_config (key, value, updated_at)
+         VALUES ($1, $2, $3)
+         ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = EXCLUDED.updated_at`,
+        [SEED_KEY, '1', Date.now()],
+      );
+      await client.query('COMMIT');
+      return toInsert.length > 0;
+    } catch (err) {
+      await client.query('ROLLBACK').catch(() => undefined);
+      console.error('[admin] Failed to seed default order country questions:', err);
+      return false;
+    } finally {
+      client.release();
+    }
+  } catch (err) {
+    console.error('[admin] Seed check failed:', err);
+    return false;
+  }
 }
 
 export async function adminCreateQuestionInPostgres(
@@ -868,6 +1115,204 @@ export async function adminToggleQuestionRavusInPostgres(
   } finally {
     client.release();
   }
+}
+
+export async function initDeezerRavusIds(): Promise<Set<string>> {
+  const pool = getPool();
+  if (!pool) return deezerRavusIdSet;
+  try {
+    await initAdminSchema();
+    const res = await pool.query<{ value: string }>(
+      `SELECT value FROM public.quiz_admin_config WHERE key = $1 LIMIT 1`,
+      [DEEZER_RAVUS_CONFIG_KEY],
+    );
+    const raw = res.rows[0]?.value;
+    if (raw) {
+      const parsed = JSON.parse(raw) as unknown;
+      if (Array.isArray(parsed)) {
+        deezerRavusIdSet.clear();
+        for (const entry of parsed) {
+          if (typeof entry === 'string' && entry.trim()) {
+            deezerRavusIdSet.add(entry.trim());
+          }
+        }
+      }
+    }
+  } catch (err) {
+    console.error('[admin] Failed to load deezer_ravus_ids:', err);
+  }
+  return deezerRavusIdSet;
+}
+
+export function getDeezerRavusIdSet(): Set<string> {
+  return deezerRavusIdSet;
+}
+
+async function persistDeezerRavusIds(): Promise<void> {
+  const pool = getPool();
+  if (!pool) return;
+  try {
+    await initAdminSchema();
+    const serialized = JSON.stringify(Array.from(deezerRavusIdSet));
+    await pool.query(
+      `INSERT INTO public.quiz_admin_config (key, value, updated_at)
+       VALUES ($1, $2, $3)
+       ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = EXCLUDED.updated_at`,
+      [DEEZER_RAVUS_CONFIG_KEY, serialized, Date.now()],
+    );
+  } catch (err) {
+    console.error('[admin] Failed to persist deezer_ravus_ids:', err);
+  }
+}
+
+export async function setDeezerRavusFlag(questionId: string, isRavus: boolean): Promise<void> {
+  if (isRavus) {
+    deezerRavusIdSet.add(questionId);
+  } else {
+    deezerRavusIdSet.delete(questionId);
+  }
+  await persistDeezerRavusIds();
+}
+
+export async function bulkSetDeezerRavusFlags(
+  questionIds: string[],
+  isRavus: boolean,
+): Promise<number> {
+  let changed = 0;
+  for (const id of questionIds) {
+    if (isRavus) {
+      if (!deezerRavusIdSet.has(id)) {
+        deezerRavusIdSet.add(id);
+        changed += 1;
+      }
+    } else if (deezerRavusIdSet.delete(id)) {
+      changed += 1;
+    }
+  }
+  if (changed > 0) {
+    await persistDeezerRavusIds();
+  }
+  return changed;
+}
+
+export async function adminBulkToggleQuestionsRavusInPostgres(
+  questionIds: string[],
+  isRavus: boolean,
+): Promise<{ ok: true; updated: number } | { ok: false; error: string }> {
+  const pool = getPool();
+  if (!pool) {
+    return { ok: false, error: 'Base PostgreSQL non configurée.' };
+  }
+  if (questionIds.length === 0) {
+    return { ok: true, updated: 0 };
+  }
+
+  const targetSet = new Set(questionIds);
+  let updatedCount = 0;
+
+  // 1. Update matching question_submissions
+  const subIds: number[] = [];
+  for (const id of questionIds) {
+    if (id.startsWith('pg-sub-')) {
+      const parsed = Number(id.slice(7));
+      if (Number.isInteger(parsed) && parsed > 0) subIds.push(parsed);
+    }
+  }
+
+  if (subIds.length > 0) {
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const res = await client.query<{ id: number; payload: unknown; col_type: string }>(
+        `SELECT id, payload, pg_typeof(payload)::text AS col_type
+         FROM public.question_submissions
+         WHERE id = ANY($1::int[])
+         FOR UPDATE`,
+        [subIds],
+      );
+      for (const row of res.rows) {
+        const parsedPayload = parseJsonObjectColumn(row.payload);
+        if (!parsedPayload) continue;
+        const nextPayload = { ...parsedPayload };
+        if (isRavus) {
+          nextPayload['isRavus'] = true;
+        } else {
+          delete nextPayload['isRavus'];
+          delete nextPayload['ravusMode'];
+          delete nextPayload['ravus'];
+        }
+        const valueExpr = sqlCastExprForType(row.col_type);
+        await client.query(
+          `UPDATE public.question_submissions SET payload = ${valueExpr} WHERE id = $2`,
+          [JSON.stringify(nextPayload), row.id],
+        );
+        updatedCount += 1;
+      }
+      await client.query('COMMIT');
+    } catch (err) {
+      await client.query('ROLLBACK').catch(() => undefined);
+      console.error('[admin] Bulk toggle ravus submissions error:', err);
+      return { ok: false, error: 'Erreur lors de la mise à jour groupée dans PostgreSQL.' };
+    } finally {
+      client.release();
+    }
+  }
+
+  // 2. Update matching quiz_content items
+  const hasContentIds = questionIds.some((id) => !id.startsWith('pg-sub-'));
+  if (hasContentIds) {
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const res = await client.query<{ id: number; content: unknown; col_type: string }>(
+        `SELECT id, content, pg_typeof(content)::text AS col_type FROM public.quiz_content ORDER BY id ASC LIMIT 1 FOR UPDATE`,
+      );
+      const row = res.rows[0];
+      const parsedContent = parseJsonObjectColumn(row?.content);
+      if (row && parsedContent && Array.isArray(parsedContent['questions'])) {
+        const questionsArr = [...parsedContent['questions']];
+        let modified = false;
+        for (let idx = 0; idx < questionsArr.length; idx++) {
+          const item = questionsArr[idx];
+          if (!item || typeof item !== 'object') continue;
+          const obj = item as Record<string, unknown>;
+          const itemId =
+            typeof obj['id'] === 'string' && obj['id'].trim()
+              ? obj['id'].trim()
+              : `pg-qc-${idx + 1}`;
+          if (!targetSet.has(itemId)) continue;
+          const nextItem: Record<string, unknown> = { ...obj };
+          if (isRavus) {
+            nextItem['isRavus'] = true;
+          } else {
+            delete nextItem['isRavus'];
+            delete nextItem['ravusMode'];
+            delete nextItem['ravus'];
+          }
+          questionsArr[idx] = nextItem;
+          updatedCount += 1;
+          modified = true;
+        }
+        if (modified) {
+          const nextContent = { ...parsedContent, questions: questionsArr };
+          const valueExpr = sqlCastExprForType(row.col_type);
+          await client.query(
+            `UPDATE public.quiz_content SET content = ${valueExpr} WHERE id = $2`,
+            [JSON.stringify(nextContent), row.id],
+          );
+        }
+      }
+      await client.query('COMMIT');
+    } catch (err) {
+      await client.query('ROLLBACK').catch(() => undefined);
+      console.error('[admin] Bulk toggle ravus quiz_content error:', err);
+      return { ok: false, error: 'Erreur lors de la mise à jour groupée dans PostgreSQL.' };
+    } finally {
+      client.release();
+    }
+  }
+
+  return { ok: true, updated: updatedCount };
 }
 
 export async function adminDeleteQuestionInPostgres(

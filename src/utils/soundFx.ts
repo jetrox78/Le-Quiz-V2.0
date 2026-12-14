@@ -14,11 +14,11 @@ class SoundEngine {
 
     if (typeof window !== 'undefined') {
       this.correctAudio = new Audio('/assets/aistudio/bonne_reponse_5032273d.mp3');
-      this.correctAudio.preload = 'auto';
+      this.correctAudio.preload = 'none';
       this.correctAudio.volume = 0.75;
 
       this.wrongAudio = new Audio('/assets/aistudio/mauvaise_reponse_246c25bf.mp3');
-      this.wrongAudio.preload = 'auto';
+      this.wrongAudio.preload = 'none';
       this.wrongAudio.volume = 0.75;
     }
   }

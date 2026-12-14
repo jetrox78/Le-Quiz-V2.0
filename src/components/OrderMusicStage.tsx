@@ -18,6 +18,7 @@ import { motion, Reorder, useReducedMotion } from 'motion/react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { BLINDTEST_V2_GENRES } from '../shared/types.ts';
 import type { OrderMusicItem, OrderRevealResult, RoomPhase } from '../shared/types.ts';
+import { getPersistentMediaAudio } from '../utils/mediaAudioUnlock.ts';
 
 interface OrderMusicStageProps {
   questionId: string;
@@ -276,6 +277,7 @@ export function OrderMusicStage({
   const [hasInteracted, setHasInteracted] = useState(false);
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const activeTrackRef = useRef<{ id: string; url: string; retriedFresh: boolean } | null>(null);
   const draftTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [playingId, setPlayingId] = useState<string | null>(null);
   const [progressRatio, setProgressRatio] = useState(0);
@@ -312,6 +314,7 @@ export function OrderMusicStage({
     setPlayingId(null);
     setProgressRatio(0);
     setElapsedSec(0);
+    activeTrackRef.current = null;
     if (draftTimerRef.current) {
       clearTimeout(draftTimerRef.current);
       draftTimerRef.current = null;
@@ -333,7 +336,8 @@ export function OrderMusicStage({
 
   // Audio element lifecycle & cleanup
   useEffect(() => {
-    const audio = new Audio();
+    const audio = getPersistentMediaAudio('order');
+    audio.dataset.active = '1';
     audio.preload = 'none';
     audio.volume = muted ? 0 : volume;
     audio.muted = muted;
@@ -351,14 +355,42 @@ export function OrderMusicStage({
       setElapsedSec(0);
     };
 
+    const onError = () => {
+      const current = activeTrackRef.current;
+      if (
+        current &&
+        !current.retriedFresh &&
+        current.url.startsWith('/api/deezer/preview/') &&
+        !current.url.includes('fresh=1')
+      ) {
+        current.retriedFresh = true;
+        const freshUrl = `${current.url}${current.url.includes('?') ? '&' : '?'}fresh=1`;
+        current.url = freshUrl;
+        audio.src = freshUrl;
+        audio.load();
+        const retryPromise = audio.play();
+        if (retryPromise && typeof retryPromise.catch === 'function') {
+          retryPromise.catch(() => {
+            setPlayingId(null);
+          });
+        }
+        return;
+      }
+      setPlayingId(null);
+    };
+
     audio.addEventListener('timeupdate', onTimeUpdate);
     audio.addEventListener('ended', onEnded);
+    audio.addEventListener('error', onError);
 
     return () => {
       if (draftTimerRef.current) clearTimeout(draftTimerRef.current);
       audio.pause();
       audio.removeEventListener('timeupdate', onTimeUpdate);
       audio.removeEventListener('ended', onEnded);
+      audio.removeEventListener('error', onError);
+      delete audio.dataset.active;
+      activeTrackRef.current = null;
       audio.removeAttribute('src');
       audio.load();
       audioRef.current = null;
@@ -404,7 +436,8 @@ export function OrderMusicStage({
     }
   };
 
-  const togglePlayTrack = (trackId: string, previewUrl: string) => {
+  const togglePlayTrack = (trackId: string, previewUrl?: string) => {
+    if (!previewUrl) return;
     const audio = audioRef.current;
     if (!audio) return;
 
@@ -415,19 +448,28 @@ export function OrderMusicStage({
     }
 
     audio.pause();
-    audio.src = previewUrl;
+    activeTrackRef.current = { id: trackId, url: previewUrl, retriedFresh: false };
     audio.volume = muted ? 0 : volume;
     audio.muted = muted;
-    audio.currentTime = 0;
+    audio.src = previewUrl;
+    audio.load();
     setPlayingId(trackId);
     setProgressRatio(0);
     setElapsedSec(0);
 
-    const playPromise = audio.play();
-    if (playPromise && typeof playPromise.catch === 'function') {
-      playPromise.catch(() => {
-        setPlayingId(null);
-      });
+    try {
+      const playPromise = audio.play();
+      if (playPromise && typeof playPromise.then === 'function') {
+        playPromise
+          .then(() => {
+            audio.dataset.unlocked = '1';
+          })
+          .catch(() => {
+            setPlayingId(null);
+          });
+      }
+    } catch {
+      setPlayingId(null);
     }
   };
 
@@ -442,7 +484,7 @@ export function OrderMusicStage({
     }
     draftTimerRef.current = setTimeout(() => {
       onUpdateDraft(questionId, nextIds);
-    }, 180);
+    }, 650);
   };
 
   const handleReorder = (nextIds: string[]) => {

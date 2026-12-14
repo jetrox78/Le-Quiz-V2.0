@@ -1,6 +1,13 @@
 import { Pool } from 'pg';
-import { THEME_GROUPS } from '../src/shared/types.ts';
-import type { AnswerMode, MediaType, QuestionDifficulty, QuizQuestion } from '../src/shared/types.ts';
+import { ORDER_GENERAL_CATEGORY, ORDER_MUSIC_CATEGORY, THEME_GROUPS } from '../src/shared/types.ts';
+import type {
+  AnswerMode,
+  MediaType,
+  OrderItemKind,
+  OrderMusicItem,
+  QuestionDifficulty,
+  QuizQuestion,
+} from '../src/shared/types.ts';
 
 export interface PostgresLoadStatus {
   configured: boolean;
@@ -32,6 +39,8 @@ const SLUG_CATEGORY_MAP: Record<string, { category: string; theme: string }> = {
   cuisine: { category: 'Cuisine', theme: 'Thématiques' },
   animaux: { category: 'Animaux', theme: 'Thématiques' },
   drapeaux: { category: 'Drapeaux', theme: 'Thématiques' },
+  rangedanslordre: { category: ORDER_GENERAL_CATEGORY, theme: 'Thématiques' },
+  rangedanslordremusique: { category: ORDER_MUSIC_CATEGORY, theme: 'Divertissement' },
   ravus: { category: 'RAVUS', theme: 'Internet' },
   meme: { category: 'Meme', theme: 'Internet' },
   twitchyoutube: { category: 'Twitch / Youtube', theme: 'Internet' },
@@ -239,12 +248,20 @@ function mapQuizContentItem(
         .filter(Boolean)
     : [];
 
-  const isQcmType =
-    rawType.includes('qcm') ||
-    rawType.includes('vrai_faux') ||
-    (rawChoices.length >= 2 && !rawType.includes('free'));
+  const rawOrderItems = Array.isArray(raw['orderItems']) ? raw['orderItems'] : [];
+  const isOrderType = rawType.toLowerCase().includes('order') || rawOrderItems.length >= 3;
 
-  const answerMode: AnswerMode = isQcmType && rawChoices.length >= 2 ? 'qcm' : 'free';
+  const isQcmType =
+    !isOrderType &&
+    (rawType.includes('qcm') ||
+      rawType.includes('vrai_faux') ||
+      (rawChoices.length >= 2 && !rawType.includes('free')));
+
+  const answerMode: AnswerMode = isOrderType
+    ? 'order'
+    : isQcmType && rawChoices.length >= 2
+      ? 'qcm'
+      : 'free';
 
   const isRavus =
     raw['isRavus'] === true ||
@@ -279,6 +296,120 @@ function mapQuizContentItem(
     extractAuthorStr(raw['author_name']) ??
     extractAuthorStr(raw['pseudo']) ??
     extractAuthorStr(raw['username']);
+
+  if (answerMode === 'order') {
+    const parsedItems: OrderMusicItem[] = [];
+    for (let idx = 0; idx < rawOrderItems.length; idx++) {
+      const entry = rawOrderItems[idx];
+      if (!entry || typeof entry !== 'object') continue;
+      const obj = entry as Record<string, unknown>;
+      const title = typeof obj['title'] === 'string' ? obj['title'].trim() : '';
+      if (!title) continue;
+      const itemId =
+        typeof obj['id'] === 'string' && obj['id'].trim()
+          ? obj['id'].trim()
+          : `item-${idx + 1}`;
+      const subtitle =
+        typeof obj['subtitle'] === 'string' && obj['subtitle'].trim()
+          ? obj['subtitle'].trim()
+          : typeof obj['artist'] === 'string' && obj['artist'].trim()
+            ? obj['artist'].trim()
+            : '';
+      const countryCode =
+        typeof obj['countryCode'] === 'string' && obj['countryCode'].trim()
+          ? obj['countryCode'].trim().toUpperCase().slice(0, 4)
+          : undefined;
+      const flagColors = Array.isArray(obj['flagColors'])
+        ? obj['flagColors']
+            .filter((c): c is string => typeof c === 'string' && /^#[0-9a-fA-F]{3,8}$/.test(c.trim()))
+            .slice(0, 4)
+        : undefined;
+      const metricValue =
+        typeof obj['metricValue'] === 'number' && Number.isFinite(obj['metricValue'])
+          ? obj['metricValue']
+          : undefined;
+      const metricDisplay =
+        typeof obj['metricDisplay'] === 'string' && obj['metricDisplay'].trim()
+          ? obj['metricDisplay'].trim()
+          : undefined;
+      const itemKindRaw = obj['itemKind'];
+      const itemKind: OrderItemKind | undefined =
+        itemKindRaw === 'country' || itemKindRaw === 'music' || itemKindRaw === 'generic'
+          ? itemKindRaw
+          : countryCode
+            ? 'country'
+            : undefined;
+      parsedItems.push({
+        id: itemId,
+        title,
+        artist: subtitle,
+        ...(subtitle ? { subtitle } : {}),
+        ...(typeof obj['coverUrl'] === 'string' && obj['coverUrl'].trim()
+          ? { coverUrl: obj['coverUrl'].trim() }
+          : {}),
+        ...(typeof obj['previewUrl'] === 'string' && obj['previewUrl'].trim()
+          ? { previewUrl: obj['previewUrl'].trim() }
+          : {}),
+        ...(typeof obj['genreLabel'] === 'string' && obj['genreLabel'].trim()
+          ? { genreLabel: obj['genreLabel'].trim() }
+          : {}),
+        ...(typeof obj['rank'] === 'number' && Number.isFinite(obj['rank'])
+          ? { rank: obj['rank'] }
+          : {}),
+        ...(itemKind ? { itemKind } : {}),
+        ...(countryCode ? { countryCode } : {}),
+        ...(flagColors && flagColors.length > 0 ? { flagColors } : {}),
+        ...(metricValue !== undefined ? { metricValue } : {}),
+        ...(metricDisplay ? { metricDisplay } : {}),
+      });
+    }
+
+    if (parsedItems.length < 3) return null;
+
+    const itemIdSet = new Set(parsedItems.map((i) => i.id));
+    const rawCorrectOrder = Array.isArray(raw['correctOrderIds'])
+      ? raw['correctOrderIds'].filter(
+          (id): id is string => typeof id === 'string' && itemIdSet.has(id.trim()),
+        )
+      : [];
+    const correctOrderIds =
+      rawCorrectOrder.length === parsedItems.length && new Set(rawCorrectOrder).size === parsedItems.length
+        ? rawCorrectOrder
+        : parsedItems.map((i) => i.id);
+
+    const itemById = new Map(parsedItems.map((i) => [i.id, i]));
+    const displayTitles = correctOrderIds
+      .map((cid) => itemById.get(cid)?.title)
+      .filter((t): t is string => Boolean(t));
+
+    const orderGenreLabel =
+      typeof raw['orderGenreLabel'] === 'string' && raw['orderGenreLabel'].trim()
+        ? raw['orderGenreLabel'].trim()
+        : undefined;
+
+    return {
+      id,
+      theme,
+      category,
+      difficulty,
+      prompt,
+      answerMode: 'order',
+      mediaType,
+      mediaUrl,
+      orderItems: parsedItems,
+      correctOrderIds,
+      orderGenreLabel,
+      correctAnswerDisplay:
+        typeof raw['correctAnswerDisplay'] === 'string' && raw['correctAnswerDisplay'].trim()
+          ? raw['correctAnswerDisplay'].trim()
+          : displayTitles.join(' › '),
+      explanation,
+      explanationMediaType,
+      explanationMediaUrl,
+      author,
+      isRavus: isRavus || undefined,
+    };
+  }
 
   if (answerMode === 'qcm') {
     const rawIdx = typeof raw['correctIndex'] === 'number' ? raw['correctIndex'] : 0;

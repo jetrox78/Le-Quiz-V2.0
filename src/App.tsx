@@ -8,19 +8,24 @@ import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { io, Socket } from 'socket.io-client';
 import { ArcadeBackdrop } from './components/ArcadeBackdrop.tsx';
 import type { BackdropFlash } from './components/ArcadeBackdrop.tsx';
-import { AdminDashboardView } from './components/AdminDashboardView.tsx';
 import { CountdownView } from './components/CountdownView.tsx';
 import { GameView } from './components/GameView.tsx';
 import { HeaderBar } from './components/HeaderBar.tsx';
 import { LandingView } from './components/LandingView.tsx';
 import { LobbyView } from './components/LobbyView.tsx';
-import { PodiumView } from './components/PodiumView.tsx';
 import type {
   ChatMessage,
+  LobbyPresencePayload,
+  PlayerInfo,
+  PlayerMePayload,
+  PlayerRoundResult,
   RoomSettings,
+  RoomSettingsUpdatePayload,
   RoomStatePayload,
+  RoundProgressPayload,
   TwitchAuthStatus,
 } from './shared/types.ts';
+import { areAllMediaSlotsUnlocked, unlockMediaAudio } from './utils/mediaAudioUnlock.ts';
 import { soundFx } from './utils/soundFx.ts';
 
 function extractInviteCodeFromUrl(): string | null {
@@ -45,6 +50,12 @@ const ADMIN_PATH = '/atelier-jetrox-gestion-quiz';
 const HUMOGRAPH_PATH = '/humograph';
 
 const HumographPage = lazy(() => import('./humograph/HumographPage.tsx'));
+const AdminDashboardView = lazy(() =>
+  import('./components/AdminDashboardView.tsx').then((m) => ({ default: m.AdminDashboardView })),
+);
+const PodiumView = lazy(() =>
+  import('./components/PodiumView.tsx').then((m) => ({ default: m.PodiumView })),
+);
 
 function isAdminRoute(): boolean {
   try {
@@ -71,7 +82,11 @@ export default function App() {
     );
   }
   if (isAdminRoute()) {
-    return <AdminDashboardView />;
+    return (
+      <Suspense fallback={<div className="min-h-screen bg-[#0a0b10]" />}>
+        <AdminDashboardView />
+      </Suspense>
+    );
   }
   return <QuizClientApp />;
 }
@@ -80,6 +95,8 @@ function QuizClientApp() {
   const socketRef = useRef<Socket | null>(null);
   const [room, setRoom] = useState<RoomStatePayload | null>(null);
   const [playerId, setPlayerId] = useState<string | null>(null);
+  const [myPlayer, setMyPlayer] = useState<PlayerInfo | null>(null);
+  const [myRevealResult, setMyRevealResult] = useState<PlayerRoundResult | null>(null);
   const [inviteCode, setInviteCode] = useState<string | null>(() => extractInviteCodeFromUrl());
   const [error, setError] = useState<string | null>(null);
   const [startError, setStartError] = useState<string | null>(null);
@@ -133,22 +150,33 @@ function QuizClientApp() {
   useEffect(() => {
     const unlockAudio = () => {
       soundFx.unlock();
+      unlockMediaAudio();
+      if (areAllMediaSlotsUnlocked()) {
+        cleanup();
+      }
     };
-    window.addEventListener('pointerdown', unlockAudio, { once: true });
-    window.addEventListener('keydown', unlockAudio, { once: true });
-    return () => {
+    const cleanup = () => {
       window.removeEventListener('pointerdown', unlockAudio);
+      window.removeEventListener('touchend', unlockAudio);
+      window.removeEventListener('click', unlockAudio);
       window.removeEventListener('keydown', unlockAudio);
     };
+    window.addEventListener('pointerdown', unlockAudio, { passive: true });
+    window.addEventListener('touchend', unlockAudio, { passive: true });
+    window.addEventListener('click', unlockAudio, { passive: true });
+    window.addEventListener('keydown', unlockAudio);
+    return cleanup;
   }, []);
 
   useEffect(() => {
     if (room?.phase === 'REVEAL' && room.reveal && playerId) {
+      const resolvedMyRes =
+        myRevealResult ?? room.reveal.playerResults.find((r) => r.playerId === playerId) ?? null;
+      if (!resolvedMyRes) return;
       if (lastFlashedQuestionIdRef.current !== room.reveal.questionId) {
         lastFlashedQuestionIdRef.current = room.reveal.questionId;
-        const myRes = room.reveal.playerResults.find((r) => r.playerId === playerId);
         setBackdropFlash({
-          type: myRes?.isCorrect ? 'correct' : 'wrong',
+          type: resolvedMyRes.isCorrect ? 'correct' : 'wrong',
           key: `${room.reveal.questionId}-${Date.now()}`,
         });
         if (flashTimerRef.current) clearTimeout(flashTimerRef.current);
@@ -164,7 +192,7 @@ function QuizClientApp() {
       }
       setBackdropFlash(null);
     }
-  }, [room?.phase, room?.reveal, playerId]);
+  }, [room?.phase, room?.reveal, playerId, myRevealResult]);
 
   useEffect(() => {
     return () => {
@@ -210,16 +238,190 @@ function QuizClientApp() {
     });
 
     socket.on('room:state', (nextState: RoomStatePayload) => {
-      setRoom((prev) => ({
-        ...nextState,
-        chat: nextState.chat ?? prev?.chat ?? [],
-        categoryCounts: nextState.categoryCounts ?? prev?.categoryCounts ?? {},
-        difficultyCounts: nextState.difficultyCounts ?? prev?.difficultyCounts,
-        ravusQuestionsCount: nextState.ravusQuestionsCount ?? prev?.ravusQuestionsCount,
-        winnerHistory: nextState.winnerHistory ?? prev?.winnerHistory,
-        twitchViewerCount: nextState.twitchViewerCount ?? prev?.twitchViewerCount,
-        twitchStreamLive: nextState.twitchStreamLive ?? prev?.twitchStreamLive,
-      }));
+      const pid = playerIdRef.current;
+      setRoom((prev) => {
+        const nextCurrentQuestion =
+          nextState.phase === 'QUESTION' || nextState.phase === 'REVEAL'
+            ? nextState.currentQuestion !== undefined
+              ? nextState.currentQuestion
+              : (prev?.currentQuestion ?? null)
+            : null;
+        return {
+          ...prev,
+          ...nextState,
+          settings: nextState.settings ?? prev?.settings,
+          chat: nextState.chat ?? prev?.chat ?? [],
+          customBankCount: nextState.customBankCount ?? prev?.customBankCount ?? 0,
+          useCustomBankOnly: nextState.useCustomBankOnly ?? prev?.useCustomBankOnly ?? false,
+          availableQuestionsCount:
+            nextState.availableQuestionsCount ?? prev?.availableQuestionsCount ?? 0,
+          categoryCounts: nextState.categoryCounts ?? prev?.categoryCounts ?? {},
+          blindtestV2GenreCounts:
+            nextState.blindtestV2GenreCounts ?? prev?.blindtestV2GenreCounts,
+          difficultyCounts: nextState.difficultyCounts ?? prev?.difficultyCounts,
+          ravusQuestionsCount: nextState.ravusQuestionsCount ?? prev?.ravusQuestionsCount,
+          winnerHistory: nextState.winnerHistory ?? prev?.winnerHistory,
+          twitchViewerCount: nextState.twitchViewerCount ?? prev?.twitchViewerCount,
+          twitchStreamLive: nextState.twitchStreamLive ?? prev?.twitchStreamLive,
+          currentQuestion: nextCurrentQuestion,
+        };
+      });
+
+      if (nextState.myPlayer) {
+        setMyPlayer(nextState.myPlayer);
+      } else if (pid) {
+        const found = nextState.players.find((p) => p.id === pid);
+        if (found) {
+          setMyPlayer(found);
+        } else if (nextState.phase === 'QUESTION') {
+          setMyPlayer((mp) =>
+            mp
+              ? {
+                  ...mp,
+                  hasAnsweredCurrent: false,
+                  lastDelta: 0,
+                  lastAnswerCorrect: null,
+                }
+              : mp,
+          );
+        } else if (nextState.phase === 'LOBBY') {
+          setMyPlayer((mp) =>
+            mp
+              ? {
+                  ...mp,
+                  score: 0,
+                  streak: 0,
+                  lastDelta: 0,
+                  hasAnsweredCurrent: false,
+                  lastAnswerCorrect: null,
+                }
+              : mp,
+          );
+        }
+      }
+
+      if (nextState.myRevealResult !== undefined) {
+        setMyRevealResult(nextState.myRevealResult ?? null);
+      } else if (nextState.phase === 'REVEAL' && pid) {
+        const foundReveal = nextState.reveal?.playerResults.find((r) => r.playerId === pid);
+        if (foundReveal) {
+          setMyRevealResult(foundReveal);
+        }
+      } else if (nextState.phase !== 'REVEAL') {
+        setMyRevealResult(null);
+      }
+    });
+
+    socket.on('lobby:presence', (payload: LobbyPresencePayload) => {
+      setRoom((prev) => {
+        if (!prev || prev.phase !== 'LOBBY') return prev;
+        return {
+          ...prev,
+          totalPlayersCount: payload.totalPlayersCount,
+          connectedPlayersCount: payload.connectedPlayersCount,
+          players: payload.players ?? prev.players,
+          hostPlayerId: payload.hostPlayerId ?? prev.hostPlayerId,
+          hostNickname: payload.hostNickname ?? prev.hostNickname,
+          serverTime: payload.serverTime,
+        };
+      });
+    });
+
+    socket.on('round:progress', (payload: RoundProgressPayload) => {
+      setRoom((prev) => {
+        if (
+          !prev ||
+          prev.phase !== 'QUESTION' ||
+          prev.currentQuestionIndex !== payload.questionIndex
+        ) {
+          return prev;
+        }
+        const topSet = new Set(payload.top10AnsweredIds);
+        return {
+          ...prev,
+          connectedPlayersCount: payload.connectedPlayersCount,
+          answeredPlayersCount: payload.answeredPlayersCount,
+          players: prev.players.map((p) => {
+            const answered = topSet.has(p.id);
+            return p.hasAnsweredCurrent === answered ? p : { ...p, hasAnsweredCurrent: answered };
+          }),
+        };
+      });
+    });
+
+    socket.on('room:settings', (payload: RoomSettingsUpdatePayload) => {
+      setRoom((prev) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          settings: payload.settings,
+          customBankCount: payload.customBankCount,
+          useCustomBankOnly: payload.useCustomBankOnly,
+          availableQuestionsCount: payload.availableQuestionsCount,
+          ravusQuestionsCount: payload.ravusQuestionsCount ?? prev.ravusQuestionsCount,
+          categoryCounts: payload.categoryCounts ?? prev.categoryCounts,
+          blindtestV2GenreCounts:
+            payload.blindtestV2GenreCounts ?? prev.blindtestV2GenreCounts,
+          difficultyCounts: payload.difficultyCounts ?? prev.difficultyCounts,
+        };
+      });
+    });
+
+    socket.on(
+      'room:twitchStatus',
+      (payload: { twitchConnected: boolean; twitchStatusText: string }) => {
+        setRoom((prev) =>
+          prev
+            ? {
+                ...prev,
+                twitchConnected: payload.twitchConnected,
+                twitchStatusText: payload.twitchStatusText,
+              }
+            : prev,
+        );
+      },
+    );
+
+    socket.on('room:winnerHistory', (payload: { winnerHistory: RoomStatePayload['winnerHistory'] }) => {
+      setRoom((prev) => (prev ? { ...prev, winnerHistory: payload.winnerHistory } : prev));
+    });
+
+    socket.on(
+      'room:hostChanged',
+      (payload: { hostPlayerId: string; hostNickname: string }) => {
+        setRoom((prev) => {
+          if (!prev) return prev;
+          return {
+            ...prev,
+            hostPlayerId: payload.hostPlayerId,
+            hostNickname: payload.hostNickname,
+            players: prev.players.map((p) => ({
+              ...p,
+              isHost: p.id === payload.hostPlayerId,
+            })),
+          };
+        });
+        setMyPlayer((mp) =>
+          mp ? { ...mp, isHost: mp.id === payload.hostPlayerId } : mp,
+        );
+      },
+    );
+
+    socket.on('player:me', (payload: PlayerMePayload) => {
+      setMyPlayer(payload.me);
+      if (payload.revealResult !== undefined) {
+        setMyRevealResult(payload.revealResult ?? null);
+      }
+    });
+
+    socket.on('player:answered', ({ questionIndex }: { questionIndex: number }) => {
+      setRoom((prev) => {
+        if (!prev || prev.phase !== 'QUESTION' || prev.currentQuestionIndex !== questionIndex) {
+          return prev;
+        }
+        return prev;
+      });
+      setMyPlayer((mp) => (mp ? { ...mp, hasAnsweredCurrent: true } : mp));
     });
 
     socket.on(
@@ -239,8 +441,9 @@ function QuizClientApp() {
     socket.on('chat:message', (msg: ChatMessage) => {
       setRoom((prev) => {
         if (!prev) return prev;
-        if (prev.chat.some((m) => m.id === msg.id)) return prev;
-        return { ...prev, chat: [...prev.chat, msg].slice(-80) };
+        const chat = prev.chat ?? [];
+        if (chat.some((m) => m.id === msg.id)) return prev;
+        return { ...prev, chat: [...chat, msg].slice(-80) };
       });
     });
 
@@ -248,10 +451,11 @@ function QuizClientApp() {
       if (!Array.isArray(batch) || batch.length === 0) return;
       setRoom((prev) => {
         if (!prev) return prev;
-        const existingIds = new Set(prev.chat.map((m) => m.id));
+        const chat = prev.chat ?? [];
+        const existingIds = new Set(chat.map((m) => m.id));
         const fresh = batch.filter((m) => !existingIds.has(m.id));
         if (fresh.length === 0) return prev;
-        return { ...prev, chat: [...prev.chat, ...fresh].slice(-80) };
+        return { ...prev, chat: [...chat, ...fresh].slice(-80) };
       });
     });
 
@@ -259,6 +463,8 @@ function QuizClientApp() {
       clearSession();
       setRoom(null);
       setPlayerId(null);
+      setMyPlayer(null);
+      setMyRevealResult(null);
       setStartError(null);
       setInviteCode(null);
       setError(reason || 'Vous avez été exclu du salon par l’hôte.');
@@ -436,6 +642,8 @@ function QuizClientApp() {
     clearSession();
     setRoom(null);
     setPlayerId(null);
+    setMyPlayer(null);
+    setMyRevealResult(null);
     setStartError(null);
     setError(null);
     setInviteCode(null);
@@ -454,6 +662,42 @@ function QuizClientApp() {
     socketRef.current?.emit('chat:send', { text });
   };
 
+  const handleListLobbyPlayers = useCallback(
+    async (params: { search?: string; offset?: number; limit?: number }) => {
+      const socket = socketRef.current;
+      if (!socket) return { ok: false, players: [] as PlayerInfo[], total: 0 };
+      return new Promise<{ ok: boolean; players: PlayerInfo[]; total: number }>((resolve) => {
+        socket.emit(
+          'lobby:listPlayers',
+          params,
+          (res: { ok: boolean; players: PlayerInfo[]; total: number }) => {
+            resolve(res ?? { ok: false, players: [], total: 0 });
+          },
+        );
+      });
+    },
+    [],
+  );
+
+  const handleListRevealResults = useCallback(
+    async (params: { search?: string; offset?: number; limit?: number }) => {
+      const socket = socketRef.current;
+      if (!socket) return { ok: false, results: [] as PlayerRoundResult[], total: 0 };
+      return new Promise<{ ok: boolean; results: PlayerRoundResult[]; total: number }>(
+        (resolve) => {
+          socket.emit(
+            'reveal:listResults',
+            params,
+            (res: { ok: boolean; results: PlayerRoundResult[]; total: number }) => {
+              resolve(res ?? { ok: false, results: [], total: 0 });
+            },
+          );
+        },
+      );
+    },
+    [],
+  );
+
   const handleStartGame = async () => {
     const socket = socketRef.current;
     if (!socket) return;
@@ -470,6 +714,7 @@ function QuizClientApp() {
 
   const handleSubmitAnswer = useCallback(
     (payload: { optionIndex?: number; freeText?: string; orderedIds?: string[] }) => {
+      setMyPlayer((mp) => (mp ? { ...mp, hasAnsweredCurrent: true } : mp));
       socketRef.current?.emit('game:submitAnswer', payload);
     },
     [],
@@ -507,8 +752,10 @@ function QuizClientApp() {
     socketRef.current?.emit('room:toggleTwitchSim');
   };
 
-  const me = room?.players.find((p) => p.id === playerId);
-  const isHost = Boolean(me?.isHost);
+  const me = myPlayer ?? room?.players.find((p) => p.id === playerId) ?? null;
+  const isHost = Boolean(
+    me?.isHost || (playerId && room?.hostPlayerId && room.hostPlayerId === playerId),
+  );
   const isStreamerMode = room?.mode === 'streamer';
 
   const phaseLabel =
@@ -579,6 +826,7 @@ function QuizClientApp() {
               isHost={isHost}
               onUpdateSettings={handleUpdateSettings}
               onKickPlayer={handleKickPlayer}
+              onListLobbyPlayers={handleListLobbyPlayers}
               onSendChat={handleSendChat}
               onToggleTwitchSim={handleToggleTwitchSim}
               canSimulateTwitchBots={
@@ -593,6 +841,8 @@ function QuizClientApp() {
             <GameView
               room={room}
               currentPlayerId={playerId}
+              myPlayer={me}
+              myRevealResult={myRevealResult}
               isHost={isHost}
               onSubmitAnswer={handleSubmitAnswer}
               onUpdateDraft={handleUpdateDraft}
@@ -601,14 +851,18 @@ function QuizClientApp() {
               onCloseQuestion={handleCloseQuestion}
               onSkipQuestion={handleSkipQuestion}
               onOverrideAnswer={handleOverrideAnswer}
+              onListRevealResults={handleListRevealResults}
             />
           ) : room && playerId ? (
-            <PodiumView
-              room={room}
-              currentPlayerId={playerId}
-              isHost={isHost}
-              onPlayAgain={handlePlayAgain}
-            />
+            <Suspense fallback={<div className="min-h-[60vh]" />}>
+              <PodiumView
+                room={room}
+                currentPlayerId={playerId}
+                myPlayer={me}
+                isHost={isHost}
+                onPlayAgain={handlePlayAgain}
+              />
+            </Suspense>
           ) : null}
         </motion.div>
       </AnimatePresence>

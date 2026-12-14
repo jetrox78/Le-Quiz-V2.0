@@ -11,8 +11,9 @@ import {
   VolumeX,
 } from 'lucide-react';
 import { motion, useReducedMotion } from 'motion/react';
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import type { MediaType } from '../shared/types.ts';
+import { getPersistentMediaAudio } from '../utils/mediaAudioUnlock.ts';
 
 interface QuestionMediaProps {
   questionId: string;
@@ -43,15 +44,6 @@ function getInitialVolume(): number {
 function getInitialMuted(): boolean {
   try {
     return localStorage.getItem(MUTED_STORAGE_KEY) === 'true';
-  } catch {
-    return false;
-  }
-}
-
-function isSameOriginUrl(url: string): boolean {
-  if (url.startsWith('/')) return true;
-  try {
-    return new URL(url, window.location.href).origin === window.location.origin;
   } catch {
     return false;
   }
@@ -90,13 +82,10 @@ export function QuestionMedia({
   variant = 'question',
 }: QuestionMediaProps) {
   const prefersReducedMotion = Boolean(useReducedMotion());
-  const audioRef = useRef<HTMLAudioElement>(null);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const ambientGlowRef = useRef<HTMLDivElement>(null);
-  const audioCtxRef = useRef<AudioContext | null>(null);
-  const analyserRef = useRef<AnalyserNode | null>(null);
-  const sourceElRef = useRef<HTMLAudioElement | null>(null);
   const smoothedBarsRef = useRef<Float32Array>(new Float32Array(BAR_COUNT));
   const peakBarsRef = useRef<Float32Array>(new Float32Array(BAR_COUNT));
   const hoverRatioRef = useRef<number | null>(null);
@@ -116,40 +105,14 @@ export function QuestionMedia({
   const [volume, setVolume] = useState<number>(getInitialVolume);
   const [muted, setMuted] = useState<boolean>(getInitialMuted);
 
-  const canUseAnalyser = Boolean(mediaUrl && isSameOriginUrl(mediaUrl));
-
-  const ensureAudioGraph = useCallback(() => {
-    const el = audioRef.current;
-    if (!el || !canUseAnalyser) return;
-    if (typeof window === 'undefined') return;
-
-    const AudioCtx =
-      window.AudioContext ||
-      (window as typeof window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-    if (!AudioCtx) return;
-
-    try {
-      if (!audioCtxRef.current) {
-        audioCtxRef.current = new AudioCtx();
-      }
-      const ctx = audioCtxRef.current;
-      if (ctx.state === 'suspended') {
-        void ctx.resume();
-      }
-      if (sourceElRef.current !== el) {
-        const source = ctx.createMediaElementSource(el);
-        const analyser = ctx.createAnalyser();
-        analyser.fftSize = 128;
-        analyser.smoothingTimeConstant = 0.78;
-        source.connect(analyser);
-        analyser.connect(ctx.destination);
-        sourceElRef.current = el;
-        analyserRef.current = analyser;
-      }
-    } catch {
-      // Fallback to procedural spectrum if Web Audio connection is unavailable
-    }
-  }, [canUseAnalyser]);
+  const volumeRef = useRef(volume);
+  volumeRef.current = volume;
+  const mutedRef = useRef(muted);
+  mutedRef.current = muted;
+  const pausedRef = useRef(paused);
+  pausedRef.current = paused;
+  const seekingTimeRef = useRef<number | null>(seekingTime);
+  seekingTimeRef.current = seekingTime;
 
   useEffect(() => {
     const el = audioRef.current;
@@ -183,36 +146,192 @@ export function QuestionMedia({
     smoothedBarsRef.current.fill(0.08);
     peakBarsRef.current.fill(0.1);
 
-    if (mediaType === 'audio' && audioRef.current && !paused) {
+    if (mediaType !== 'audio' || !mediaUrl) return;
+
+    const el = getPersistentMediaAudio(variant);
+    audioRef.current = el;
+    el.dataset.active = '1';
+
+    let disposed = false;
+    let activeSrc = mediaUrl;
+    let retriedFresh = false;
+
+    const onLoadStart = () => {
+      if (!disposed) setAudioLoading(true);
+    };
+    const onCanPlay = () => {
+      if (!disposed) setAudioLoading(false);
+    };
+    const onWaiting = () => {
+      if (!disposed) setAudioLoading(true);
+    };
+    const onPlaying = () => {
+      if (disposed) return;
+      el.dataset.unlocked = '1';
+      setPlaying(true);
+      setAudioBlocked(false);
+      setAudioLoading(false);
+      setAudioError(false);
+    };
+    const onPlay = () => {
+      if (disposed) return;
+      el.dataset.unlocked = '1';
+      setPlaying(true);
+      setAudioBlocked(false);
+      setAudioLoading(false);
+    };
+    const onTimeUpdate = () => {
+      if (!disposed && seekingTimeRef.current === null) {
+        setCurrentTime(el.currentTime);
+      }
+    };
+    const onLoadedMetadata = () => {
+      if (disposed) return;
+      if (Number.isFinite(el.duration) && el.duration > 0) {
+        setDuration(el.duration);
+      }
+      setAudioLoading(false);
+    };
+    const onDurationChange = () => {
+      if (!disposed && Number.isFinite(el.duration) && el.duration > 0) {
+        setDuration(el.duration);
+      }
+    };
+    const onPause = () => {
+      if (!disposed) setPlaying(false);
+    };
+    const onEnded = () => {
+      if (!disposed) setPlaying(false);
+    };
+    const onError = () => {
+      if (disposed) return;
+      if (
+        !retriedFresh &&
+        activeSrc.startsWith('/api/deezer/preview/') &&
+        !activeSrc.includes('fresh=1')
+      ) {
+        retriedFresh = true;
+        activeSrc = `${activeSrc}${activeSrc.includes('?') ? '&' : '?'}fresh=1`;
+        setAudioLoading(true);
+        el.src = activeSrc;
+        el.load();
+        if (!pausedRef.current) {
+          const retryPlay = el.play();
+          if (retryPlay && typeof retryPlay.catch === 'function') {
+            retryPlay.catch((err: unknown) => {
+              if (disposed) return;
+              if (err instanceof DOMException && err.name === 'AbortError') return;
+              setPlaying(false);
+              setAudioBlocked(true);
+              setAudioLoading(false);
+            });
+          }
+        }
+        return;
+      }
+      setPlaying(false);
+      setAudioLoading(false);
+      setAudioError(true);
+    };
+
+    el.addEventListener('loadstart', onLoadStart);
+    el.addEventListener('canplay', onCanPlay);
+    el.addEventListener('waiting', onWaiting);
+    el.addEventListener('playing', onPlaying);
+    el.addEventListener('play', onPlay);
+    el.addEventListener('timeupdate', onTimeUpdate);
+    el.addEventListener('loadedmetadata', onLoadedMetadata);
+    el.addEventListener('durationchange', onDurationChange);
+    el.addEventListener('pause', onPause);
+    el.addEventListener('ended', onEnded);
+    el.addEventListener('error', onError);
+
+    el.pause();
+    el.muted = mutedRef.current;
+    el.volume = mutedRef.current ? 0 : volumeRef.current;
+    el.src = activeSrc;
+    el.load();
+
+    if (!pausedRef.current) {
+      try {
+        const playPromise = el.play();
+        if (playPromise && typeof playPromise.then === 'function') {
+          playPromise
+            .then(() => {
+              if (disposed) return;
+              el.dataset.unlocked = '1';
+              setPlaying(true);
+              setAudioBlocked(false);
+              setAudioLoading(false);
+            })
+            .catch((err: unknown) => {
+              if (disposed) return;
+              if (err instanceof DOMException && err.name === 'AbortError') return;
+              setPlaying(false);
+              setAudioBlocked(true);
+              setAudioLoading(false);
+            });
+        }
+      } catch {
+        if (!disposed) {
+          setPlaying(false);
+          setAudioBlocked(true);
+          setAudioLoading(false);
+        }
+      }
+    }
+
+    return () => {
+      disposed = true;
+      el.removeEventListener('loadstart', onLoadStart);
+      el.removeEventListener('canplay', onCanPlay);
+      el.removeEventListener('waiting', onWaiting);
+      el.removeEventListener('playing', onPlaying);
+      el.removeEventListener('play', onPlay);
+      el.removeEventListener('timeupdate', onTimeUpdate);
+      el.removeEventListener('loadedmetadata', onLoadedMetadata);
+      el.removeEventListener('durationchange', onDurationChange);
+      el.removeEventListener('pause', onPause);
+      el.removeEventListener('ended', onEnded);
+      el.removeEventListener('error', onError);
+      el.pause();
+      delete el.dataset.active;
+      el.removeAttribute('src');
+      el.load();
+      if (audioRef.current === el) {
+        audioRef.current = null;
+      }
+    };
+  }, [questionId, mediaType, mediaUrl, variant]);
+
+  useEffect(() => {
+    if (mediaType !== 'audio' || !audioBlocked || paused || playing || audioError) return;
+    const tryResumeOnGesture = () => {
       const el = audioRef.current;
-      el.currentTime = 0;
-      el.volume = muted ? 0 : volume;
-      el.muted = muted;
-      ensureAudioGraph();
+      if (!el || pausedRef.current) return;
+      el.muted = mutedRef.current;
+      el.volume = mutedRef.current ? 0 : volumeRef.current;
       const playPromise = el.play();
       if (playPromise && typeof playPromise.then === 'function') {
         playPromise
           .then(() => {
+            el.dataset.unlocked = '1';
             setPlaying(true);
             setAudioBlocked(false);
             setAudioLoading(false);
           })
-          .catch(() => {
-            setPlaying(false);
-            setAudioBlocked(true);
-            setAudioLoading(false);
-          });
-      }
-    }
-  }, [questionId, mediaType, mediaUrl, ensureAudioGraph]);
-
-  useEffect(() => {
-    return () => {
-      if (audioCtxRef.current && audioCtxRef.current.state !== 'closed') {
-        void audioCtxRef.current.close().catch(() => {});
+          .catch(() => {});
       }
     };
-  }, []);
+    window.addEventListener('touchend', tryResumeOnGesture, { passive: true });
+    window.addEventListener('click', tryResumeOnGesture, { passive: true });
+    window.addEventListener('keydown', tryResumeOnGesture);
+    return () => {
+      window.removeEventListener('touchend', tryResumeOnGesture);
+      window.removeEventListener('click', tryResumeOnGesture);
+      window.removeEventListener('keydown', tryResumeOnGesture);
+    };
+  }, [mediaType, audioBlocked, paused, playing, audioError]);
 
   // Real-time 60fps high-DPI mirrored spectrum + peak caps + reactive ambient glow
   useEffect(() => {
@@ -223,7 +342,6 @@ export function QuestionMedia({
     if (!ctx2d) return;
 
     let rafId = 0;
-    const freqData = new Uint8Array(64);
 
     const drawFrame = (ts: number) => {
       const rect = canvas.getBoundingClientRect();
@@ -238,18 +356,6 @@ export function QuestionMedia({
       const w = canvas.width;
       const h = canvas.height;
       ctx2d.clearRect(0, 0, w, h);
-
-      const analyser = analyserRef.current;
-      let hasRealData = false;
-      if (analyser && canUseAnalyser && playing) {
-        analyser.getByteFrequencyData(freqData);
-        for (let i = 0; i < 36; i++) {
-          if (freqData[i] > 2) {
-            hasRealData = true;
-            break;
-          }
-        }
-      }
 
       const effectiveDuration = duration > 0 ? duration : 1;
       const shownTime = seekingTime !== null ? seekingTime : currentTime;
@@ -267,17 +373,10 @@ export function QuestionMedia({
           const sweep = Math.sin(tSec * 4.5 - i * 0.26) * 0.5 + 0.5;
           targetVal = 0.1 + sweep * 0.32;
         } else if (playing) {
-          if (hasRealData) {
-            const binIdx = Math.min(42, Math.floor((i / BAR_COUNT) * 34));
-            const raw = freqData[binIdx] / 255;
-            const neighbor = freqData[Math.min(42, binIdx + 1)] / 255;
-            targetVal = Math.max(0.08, (raw * 0.72 + neighbor * 0.28) * 1.12);
-          } else {
-            const waveA = Math.sin(tSec * 5.6 + i * 0.42) * 0.5 + 0.5;
-            const waveB = Math.cos(tSec * 3.3 - i * 0.28) * 0.5 + 0.5;
-            const centerEnv = 1 - Math.abs(i / (BAR_COUNT - 1) - 0.5) * 0.55;
-            targetVal = (0.16 + 0.76 * (waveA * 0.58 + waveB * 0.42) * centerEnv) * volScale;
-          }
+          const waveA = Math.sin(tSec * 5.6 + i * 0.42) * 0.5 + 0.5;
+          const waveB = Math.cos(tSec * 3.3 - i * 0.28) * 0.5 + 0.5;
+          const centerEnv = 1 - Math.abs(i / (BAR_COUNT - 1) - 0.5) * 0.55;
+          targetVal = (0.16 + 0.76 * (waveA * 0.58 + waveB * 0.42) * centerEnv) * volScale;
         } else {
           const idleShape = 0.09 + 0.13 * Math.sin(i * 0.42 + 0.7) ** 2;
           targetVal = idleShape;
@@ -416,7 +515,6 @@ export function QuestionMedia({
     return () => cancelAnimationFrame(rafId);
   }, [
     mediaType,
-    canUseAnalyser,
     playing,
     audioLoading,
     currentTime,
@@ -463,15 +561,19 @@ export function QuestionMedia({
       const el = audioRef.current;
       if (!el) return;
       setAudioError(false);
-      ensureAudioGraph();
+      el.muted = muted;
+      el.volume = muted ? 0 : volume;
       if (el.paused) {
         el.play()
           .then(() => {
+            el.dataset.unlocked = '1';
             setPlaying(true);
             setAudioBlocked(false);
             setAudioLoading(false);
           })
-          .catch(() => {});
+          .catch(() => {
+            setAudioBlocked(true);
+          });
       } else {
         el.pause();
         setPlaying(false);
@@ -483,27 +585,44 @@ export function QuestionMedia({
       if (!el) return;
       setReplaySpinTick((n) => n + 1);
       setAudioError(false);
-      ensureAudioGraph();
-      el.currentTime = 0;
+      el.muted = muted;
+      el.volume = muted ? 0 : volume;
+      if (el.readyState > 0) {
+        try {
+          el.currentTime = 0;
+        } catch {
+          // ignore InvalidStateError on unready mobile stream
+        }
+      }
       setCurrentTime(0);
       el.play()
         .then(() => {
+          el.dataset.unlocked = '1';
           setPlaying(true);
           setAudioBlocked(false);
           setAudioLoading(false);
         })
-        .catch(() => {});
+        .catch(() => {
+          setAudioBlocked(true);
+        });
     };
 
     const retryLoad = () => {
       const el = audioRef.current;
-      if (!el) return;
+      if (!el || !mediaUrl) return;
       setAudioError(false);
       setAudioLoading(true);
-      ensureAudioGraph();
+      const retryUrl =
+        mediaUrl.startsWith('/api/deezer/preview/') && !mediaUrl.includes('fresh=1')
+          ? `${mediaUrl}${mediaUrl.includes('?') ? '&' : '?'}fresh=1`
+          : mediaUrl;
+      el.muted = muted;
+      el.volume = muted ? 0 : volume;
+      el.src = retryUrl;
       el.load();
       el.play()
         .then(() => {
+          el.dataset.unlocked = '1';
           setPlaying(true);
           setAudioBlocked(false);
           setAudioLoading(false);
@@ -515,10 +634,14 @@ export function QuestionMedia({
 
     const seekTo = (nextTime: number) => {
       const el = audioRef.current;
-      if (!el || duration <= 0) return;
+      if (!el || duration <= 0 || el.readyState <= 0) return;
       const clamped = Math.max(0, Math.min(duration, nextTime));
-      el.currentTime = clamped;
-      setCurrentTime(clamped);
+      try {
+        el.currentTime = clamped;
+        setCurrentTime(clamped);
+      } catch {
+        // ignore seek errors before metadata/media ready
+      }
     };
 
     const seekRelative = (deltaSec: number) => {
@@ -643,47 +766,6 @@ export function QuestionMedia({
             background: streamerMode
               ? 'radial-gradient(circle, rgba(192,132,252,0.45) 0%, rgba(145,70,255,0.18) 52%, transparent 72%)'
               : 'radial-gradient(circle, rgba(251,191,36,0.38) 0%, rgba(56,189,248,0.2) 52%, transparent 72%)',
-          }}
-        />
-
-        <audio
-          ref={audioRef}
-          src={mediaUrl}
-          preload="auto"
-          onLoadStart={() => setAudioLoading(true)}
-          onCanPlay={() => setAudioLoading(false)}
-          onWaiting={() => setAudioLoading(true)}
-          onPlaying={() => {
-            setPlaying(true);
-            setAudioBlocked(false);
-            setAudioLoading(false);
-            setAudioError(false);
-          }}
-          onTimeUpdate={(e) => {
-            if (seekingTime === null) {
-              setCurrentTime(e.currentTarget.currentTime);
-            }
-          }}
-          onLoadedMetadata={(e) => {
-            setDuration(e.currentTarget.duration);
-            setAudioLoading(false);
-          }}
-          onDurationChange={(e) => {
-            if (Number.isFinite(e.currentTarget.duration)) {
-              setDuration(e.currentTarget.duration);
-            }
-          }}
-          onPlay={() => {
-            setPlaying(true);
-            setAudioBlocked(false);
-            setAudioLoading(false);
-          }}
-          onPause={() => setPlaying(false)}
-          onEnded={() => setPlaying(false)}
-          onError={() => {
-            setPlaying(false);
-            setAudioLoading(false);
-            setAudioError(true);
           }}
         />
 
@@ -901,6 +983,22 @@ export function QuestionMedia({
             </motion.button>
           </div>
         </div>
+
+        {/* Prominent Mobile Autoplay Recovery Banner */}
+        {audioBlocked && !playing && !audioError && (
+          <button
+            type="button"
+            onClick={togglePlay}
+            className={`relative z-10 mt-3 flex w-full items-center justify-center gap-2 rounded-xl border px-3.5 py-2.5 text-xs font-bold transition-colors cursor-pointer sm:text-sm ${
+              streamerMode
+                ? 'border-[#C084FC]/50 bg-[#9146FF]/22 text-white hover:bg-[#9146FF]/35'
+                : 'border-amber-400/55 bg-amber-400/18 text-amber-100 hover:bg-amber-400/28'
+            }`}
+          >
+            <Play className="h-4 w-4 shrink-0 fill-current" />
+            <span>Son bloqué par le téléphone · Appuyez ici pour lancer l’extrait</span>
+          </button>
+        )}
 
         {/* Live Mirrored Spectrum Canvas with Interactive Hover Scrub */}
         <div

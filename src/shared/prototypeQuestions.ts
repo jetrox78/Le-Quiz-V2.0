@@ -1,4 +1,5 @@
 import type { QuizQuestion } from './types.ts';
+import { ORDER_COUNTRY_QUESTIONS } from './orderCountries.ts';
 
 export const PROTOTYPE_QUESTIONS: QuizQuestion[] = [
   // CULTURE
@@ -35,7 +36,7 @@ export const PROTOTYPE_QUESTIONS: QuizQuestion[] = [
     prompt: 'Combien de planètes du Système solaire possèdent un système d’anneaux (même discrets), comme celle visible sur l’image ?',
     answerMode: 'qcm',
     mediaType: 'image',
-    mediaUrl: '/src/assets/images/quiz_science_saturn_1797162478561.jpg',
+    mediaUrl: '/src/assets/images/quiz_science_saturn_1797162478561.webp',
     options: ['1 (Saturne uniquement)', '2 (Saturne et Uranus)', '4 (les quatre géantes)', 'Toutes les planètes'],
     correctIndex: 2,
     correctAnswerDisplay: '4 (les quatre géantes)',
@@ -62,7 +63,7 @@ export const PROTOTYPE_QUESTIONS: QuizQuestion[] = [
     prompt: 'En quelle année a été inauguré cet amphithéâtre romain, le Colisée ?',
     answerMode: 'qcm',
     mediaType: 'image',
-    mediaUrl: '/src/assets/images/quiz_history_colosseum_1797162479322.jpg',
+    mediaUrl: '/src/assets/images/quiz_history_colosseum_1797162479322.webp',
     options: ['44 av. J.-C.', '80 apr. J.-C.', '212 apr. J.-C.', '476 apr. J.-C.'],
     correctIndex: 1,
     correctAnswerDisplay: '80 apr. J.-C.',
@@ -167,7 +168,7 @@ export const PROTOTYPE_QUESTIONS: QuizQuestion[] = [
     prompt: 'De quel compositeur célèbre provient ce motif de 4 notes mythique (Symphonie n° 5) ?',
     answerMode: 'free',
     mediaType: 'audio',
-    mediaUrl: '/api/media/audio/beethoven.wav',
+    mediaUrl: '/api/media/audio/beethoven.mp3',
     acceptedAnswers: ['Beethoven', 'Ludwig van Beethoven'],
     correctAnswerDisplay: 'Ludwig van Beethoven',
     explanation: 'Composée entre 1804 et 1808, c’est l’une des ouvertures les plus célèbres de l’histoire.',
@@ -180,7 +181,7 @@ export const PROTOTYPE_QUESTIONS: QuizQuestion[] = [
     prompt: 'Écoutez attentivement cette mélodie 8-bit : à quel jeu vidéo culte appartient-elle ?',
     answerMode: 'free',
     mediaType: 'audio',
-    mediaUrl: '/api/media/audio/tetris.wav',
+    mediaUrl: '/api/media/audio/tetris.mp3',
     acceptedAnswers: ['Tetris', 'Tétris'],
     correctAnswerDisplay: 'Tetris',
     explanation: 'Le thème « Korobeiniki » est devenu indissociable de Tetris depuis la version Game Boy de 1989.',
@@ -193,7 +194,7 @@ export const PROTOTYPE_QUESTIONS: QuizQuestion[] = [
     prompt: 'À quelle célèbre licence de jeu vidéo appartient cette fanfare d’ouverture ?',
     answerMode: 'qcm',
     mediaType: 'audio',
-    mediaUrl: '/api/media/audio/zelda.wav',
+    mediaUrl: '/api/media/audio/zelda.mp3',
     options: ['Super Mario', 'The Legend of Zelda', 'Pokémon', 'Final Fantasy'],
     correctIndex: 1,
     correctAnswerDisplay: 'The Legend of Zelda',
@@ -311,7 +312,7 @@ export const PROTOTYPE_QUESTIONS: QuizQuestion[] = [
     prompt: 'Quelle épice donne sa couleur jaune doré caractéristique au plat présenté sur cette photo ?',
     answerMode: 'free',
     mediaType: 'image',
-    mediaUrl: '/src/assets/images/quiz_cuisine_paella_1797162478850.jpg',
+    mediaUrl: '/src/assets/images/quiz_cuisine_paella_1797162478850.webp',
     acceptedAnswers: ['Safran', 'Le safran'],
     correctAnswerDisplay: 'Le safran',
     explanation: 'La paella valencienne traditionnelle utilise des pistils de safran pour parfumer et colorer le riz.',
@@ -324,7 +325,7 @@ export const PROTOTYPE_QUESTIONS: QuizQuestion[] = [
     prompt: 'Quel félin reconnaissable à ses pinceaux de poils noirs au bout des oreilles est sur cette photo ?',
     answerMode: 'free',
     mediaType: 'image',
-    mediaUrl: '/src/assets/images/quiz_animal_lynx_1797162478316.jpg',
+    mediaUrl: '/src/assets/images/quiz_animal_lynx_1797162478316.webp',
     acceptedAnswers: ['Lynx', 'Lynx boréal', 'Lynx d\'Eurasie', 'Lynx eurasien'],
     correctAnswerDisplay: 'Le lynx',
     explanation: 'Les pinceaux noirs au bout de ses oreilles améliorent sa perception acoustique.',
@@ -436,4 +437,6 @@ export const PROTOTYPE_QUESTIONS: QuizQuestion[] = [
     correctAnswerDisplay: 'Des pas',
     explanation: 'Plus vous faites de pas en marchant, plus vous laissez de traces derrière vous.',
   },
+
+  ...ORDER_COUNTRY_QUESTIONS,
 ];

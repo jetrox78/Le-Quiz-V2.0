@@ -7,6 +7,7 @@ import { soundFx } from '../utils/soundFx.ts';
 interface PodiumViewProps {
   room: RoomStatePayload;
   currentPlayerId: string;
+  myPlayer?: PlayerInfo | null;
   isHost: boolean;
   onPlayAgain: () => void;
 }
@@ -121,7 +122,7 @@ function PlayerAvatar({
   );
 }
 
-export function PodiumView({ room, currentPlayerId, isHost, onPlayAgain }: PodiumViewProps) {
+export function PodiumView({ room, currentPlayerId, myPlayer: myPlayerProp, isHost, onPlayAgain }: PodiumViewProps) {
   const confettiRef = useRef<HTMLCanvasElement>(null);
   const prefersReducedMotion = Boolean(useReducedMotion());
 
@@ -213,8 +214,10 @@ export function PodiumView({ room, currentPlayerId, isHost, onPlayAgain }: Podiu
   const second = ranked[1];
   const third = ranked[2];
   const hostPlayer = room.players.find((p) => p.isHost);
+  const hostNickname = room.hostNickname || hostPlayer?.nickname || 'l’hôte';
 
-  const myPlayer = ranked.find((p) => p.id === currentPlayerId);
+  const myPlayer = myPlayerProp ?? ranked.find((p) => p.id === currentPlayerId) ?? null;
+  const isMeInRanked = ranked.some((p) => p.id === currentPlayerId);
   const myRank =
     myPlayer?.rank ??
     (ranked.findIndex((p) => p.id === currentPlayerId) >= 0
@@ -499,7 +502,7 @@ export function PodiumView({ room, currentPlayerId, isHost, onPlayAgain }: Podiu
         ) : (
           <p className="text-sm text-slate-300">
             En attente que{' '}
-            <strong className="text-amber-400">{hostPlayer?.nickname || 'l’hôte'}</strong> relance une partie...
+            <strong className="text-amber-400">{hostNickname}</strong> relance une partie...
           </p>
         )}
       </motion.div>
@@ -609,6 +612,51 @@ export function PodiumView({ room, currentPlayerId, isHost, onPlayAgain }: Podiu
             );
           })}
         </ol>
+
+        {myPlayer && !isMeInRanked && myRank && (
+          <div className="mt-3 border-t border-dashed border-white/15 pt-3">
+            <p
+              className={`mb-1.5 text-[11px] font-semibold uppercase tracking-wider ${
+                isStreamerMode ? 'text-[#C4B5FD]' : 'text-sky-400'
+              }`}
+            >
+              Votre position
+            </p>
+            <div
+              className={`flex items-center justify-between gap-3 rounded-lg px-2.5 py-2.5 sm:px-3.5 ${
+                isStreamerMode ? 'bg-[#9146FF]/16' : 'bg-sky-400/12'
+              }`}
+            >
+              <div className="flex min-w-0 items-center gap-3">
+                <span className="w-7 shrink-0 text-right font-mono text-xs font-extrabold tabular-nums text-slate-300 sm:w-8 sm:text-sm">
+                  #{myRank}
+                </span>
+                <PlayerAvatar
+                  player={myPlayer}
+                  sizeClass="h-8 w-8 text-xs shrink-0"
+                  ringClass="ring-1 ring-white/20"
+                />
+                <span className="truncate text-sm font-semibold text-white">
+                  {myPlayer.nickname}
+                  <span
+                    className={`ml-1.5 text-xs font-medium ${
+                      isStreamerMode ? 'text-[#C4B5FD]' : 'text-sky-400'
+                    }`}
+                  >
+                    · Vous
+                  </span>
+                </span>
+              </div>
+              <span
+                className={`shrink-0 font-mono text-sm font-extrabold tabular-nums ${
+                  isStreamerMode ? 'text-[#D8C8FF]' : 'text-slate-200'
+                }`}
+              >
+                {myPlayer.score.toLocaleString('fr-FR')} pts
+              </span>
+            </div>
+          </div>
+        )}
       </motion.section>
     </main>
   );

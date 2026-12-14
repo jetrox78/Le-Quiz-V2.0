@@ -6,6 +6,7 @@ interface LeaderboardPanelProps {
   players: PlayerInfo[];
   totalPlayersCount: number;
   currentPlayerId: string;
+  myPlayer?: PlayerInfo | null;
   phase: RoomPhase;
   streamerMode?: boolean;
 }
@@ -14,6 +15,7 @@ export function LeaderboardPanel({
   players,
   totalPlayersCount,
   currentPlayerId,
+  myPlayer: myPlayerProp,
   phase,
   streamerMode = false,
 }: LeaderboardPanelProps) {
@@ -26,7 +28,7 @@ export function LeaderboardPanel({
   });
 
   const top10 = sorted.slice(0, 10);
-  const myPlayer = sorted.find((p) => p.id === currentPlayerId) ?? null;
+  const myPlayer = myPlayerProp ?? sorted.find((p) => p.id === currentPlayerId) ?? null;
   const myRank = myPlayer?.rank ?? (sorted.findIndex((p) => p.id === currentPlayerId) + 1 || null);
   const isMeInTop10 = top10.some((p) => p.id === currentPlayerId);
   const useMotionLayout = top10.length <= 10;

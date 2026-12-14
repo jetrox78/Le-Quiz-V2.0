@@ -172,6 +172,7 @@ const globalDeezer = globalThis as typeof globalThis & {
   __deezerPreviewCache?: Map<string, CachedPreviewEntry>;
   __deezerGenrePoolCache?: Map<string, CachedGenrePool>;
   __deezerGenreInFlight?: Map<string, Promise<GenreTrackEntry[]>>;
+  __deezerWarmupPromise?: Promise<void> | null;
 };
 
 const previewUrlCache = (globalDeezer.__deezerPreviewCache ??= new Map<
@@ -459,25 +460,127 @@ export async function getBlindtestV2GenrePool(genreId: string): Promise<GenreTra
 }
 
 export async function warmBlindtestV2Cache(onComplete?: () => void): Promise<void> {
-  try {
-    const batchSize = 4;
-    for (let i = 0; i < ALL_BLINDTEST_V2_GENRE_IDS.length; i += batchSize) {
-      const batch = ALL_BLINDTEST_V2_GENRE_IDS.slice(i, i + batchSize);
-      await Promise.all(batch.map((id) => getBlindtestV2GenrePool(id)));
-    }
-    const loadedSummary = ALL_BLINDTEST_V2_GENRE_IDS.map(
-      (id) => `${id}:${genrePoolCache.get(id)?.tracks.length ?? 0}`,
-    ).join(' ');
-    console.log(`[deezer] Blindtest V2 cache ready (${loadedSummary})`);
-    onComplete?.();
-  } catch (err) {
-    console.warn('[deezer] Blindtest V2 warmup warning:', err);
+  if (globalDeezer.__deezerWarmupPromise) {
+    return globalDeezer.__deezerWarmupPromise;
   }
+  const run = (async () => {
+    try {
+      const batchSize = 4;
+      for (let i = 0; i < ALL_BLINDTEST_V2_GENRE_IDS.length; i += batchSize) {
+        const batch = ALL_BLINDTEST_V2_GENRE_IDS.slice(i, i + batchSize);
+        await Promise.all(batch.map((id) => getBlindtestV2GenrePool(id)));
+      }
+      const loadedSummary = ALL_BLINDTEST_V2_GENRE_IDS.map(
+        (id) => `${id}:${genrePoolCache.get(id)?.tracks.length ?? 0}`,
+      ).join(' ');
+      console.log(`[deezer] Blindtest V2 cache ready (${loadedSummary})`);
+      onComplete?.();
+    } catch (err) {
+      console.warn('[deezer] Blindtest V2 warmup warning:', err);
+    }
+  })();
+  globalDeezer.__deezerWarmupPromise = run;
+  return run;
+}
+
+export async function ensureDeezerWarmup(timeoutMs = 4500): Promise<void> {
+  if (genrePoolCache.size >= ALL_BLINDTEST_V2_GENRE_IDS.length) return;
+  const promise = globalDeezer.__deezerWarmupPromise ?? warmBlindtestV2Cache();
+  await Promise.race([
+    promise,
+    new Promise<void>((resolve) => setTimeout(resolve, timeoutMs)),
+  ]);
+}
+
+export function isDeezerCatalogQuestionId(questionId: string): boolean {
+  return questionId.startsWith('deezer-btv2-') || questionId.startsWith('deezer-order-');
+}
+
+export function getAdminDeezerCatalogQuestions(ravusIds: Set<string>): QuizQuestion[] {
+  const result: QuizQuestion[] = [];
+
+  for (const genreId of ALL_BLINDTEST_V2_GENRE_IDS) {
+    const cached = genrePoolCache.get(genreId);
+    if (!cached || cached.tracks.length === 0) continue;
+
+    const meta = GENRE_META_BY_ID.get(genreId);
+    const genreLabel = meta ? meta.label : genreId;
+    const genreEmoji = meta ? meta.emoji : '💿';
+
+    if (cached.tracks.length >= 5) {
+      const orderId = `deezer-order-${genreId}`;
+      const topPreview = cached.tracks
+        .slice(0, 3)
+        .map((t) => t.cleanTitle)
+        .join(' · ');
+      result.push({
+        id: orderId,
+        theme: 'Divertissement',
+        category: ORDER_MUSIC_CATEGORY,
+        difficulty: 'moyen',
+        prompt: `${genreEmoji} ${genreLabel} — Range dans l’ordre (${cached.tracks.length} titres Deezer)`,
+        answerMode: 'order',
+        mediaType: 'none',
+        orderGenreLabel: genreLabel,
+        correctAnswerDisplay: `${cached.tracks.length} titres (${topPreview}…)`,
+        explanation: `Classement all-time Deezer (${genreLabel}) : ${topPreview}`,
+        author: 'API Deezer',
+        isRavus: ravusIds.has(orderId) || undefined,
+      });
+    }
+
+    for (const track of cached.tracks) {
+      const id = `deezer-btv2-${genreId}-${track.id}`;
+      const coverUrl = track.coverBig || track.coverMedium || track.coverSmall || undefined;
+      result.push({
+        id,
+        theme: 'Divertissement',
+        category: 'Blindtest V2 (Bêta)',
+        difficulty: track.difficulty,
+        prompt: `${genreEmoji} ${genreLabel} — ${track.cleanTitle} — ${track.cleanArtist}`,
+        answerMode: 'free',
+        mediaType: 'audio',
+        mediaUrl: track.previewUrl,
+        acceptedAnswers: [track.cleanTitle, track.cleanArtist],
+        correctAnswerDisplay: `${track.cleanTitle} · ${track.cleanArtist}`,
+        explanation: `${genreEmoji} ${genreLabel} · ${track.title} — ${track.artist}${
+          track.album && normalizeDedupKey(track.album) !== normalizeDedupKey(track.cleanTitle)
+            ? ` (${track.album})`
+            : ''
+        }`,
+        explanationMediaType: coverUrl ? 'image' : 'none',
+        explanationMediaUrl: coverUrl,
+        author: 'API Deezer',
+        isRavus: ravusIds.has(id) || undefined,
+      });
+    }
+  }
+
+  return result;
+}
+
+export function getLoadedDeezerRavusCount(ravusIds: Set<string>): number {
+  if (ravusIds.size === 0) return 0;
+  let count = 0;
+  for (const genreId of ALL_BLINDTEST_V2_GENRE_IDS) {
+    const cached = genrePoolCache.get(genreId);
+    if (!cached || cached.tracks.length === 0) continue;
+    if (cached.tracks.length >= 5 && ravusIds.has(`deezer-order-${genreId}`)) {
+      count += 1;
+    }
+    for (const t of cached.tracks) {
+      if (ravusIds.has(`deezer-btv2-${genreId}-${t.id}`)) {
+        count += 1;
+      }
+    }
+  }
+  return count;
 }
 
 export function getBlindtestV2StatsSummary(
   genreIds: string[],
   difficulties: QuestionDifficulty[] = ALL_DIFFICULTIES,
+  excludedRavusIds?: Set<string>,
 ): {
   genreCounts: Record<string, number>;
   totalSelectedCount: number;
@@ -486,7 +589,21 @@ export function getBlindtestV2StatsSummary(
   const genreCounts: Record<string, number> = {};
   for (const genreId of ALL_BLINDTEST_V2_GENRE_IDS) {
     const cached = genrePoolCache.get(genreId);
-    genreCounts[genreId] = cached ? cached.tracks.length : DEFAULT_ESTIMATED_GENRE_COUNT;
+    if (cached) {
+      if (excludedRavusIds && excludedRavusIds.size > 0) {
+        let count = 0;
+        for (const t of cached.tracks) {
+          if (!excludedRavusIds.has(`deezer-btv2-${genreId}-${t.id}`)) {
+            count += 1;
+          }
+        }
+        genreCounts[genreId] = count;
+      } else {
+        genreCounts[genreId] = cached.tracks.length;
+      }
+    } else {
+      genreCounts[genreId] = DEFAULT_ESTIMATED_GENRE_COUNT;
+    }
   }
 
   const diffSet = new Set(difficulties);
@@ -505,6 +622,7 @@ export function getBlindtestV2StatsSummary(
     const cached = genrePoolCache.get(genreId);
     if (cached && cached.tracks.length > 0) {
       for (const t of cached.tracks) {
+        if (excludedRavusIds?.has(`deezer-btv2-${genreId}-${t.id}`)) continue;
         difficultyCounts[t.difficulty] += 1;
         if (diffSet.has(t.difficulty)) {
           totalSelectedCount += 1;
@@ -597,6 +715,7 @@ export interface BuildBlindtestV2Options {
   answerMode?: BlindtestV2AnswerMode;
   guessTarget?: BlindtestV2GuessTarget;
   difficulties?: QuestionDifficulty[];
+  excludedRavusIds?: Set<string>;
 }
 
 export async function buildBlindtestV2QuestionsForGame(
@@ -624,7 +743,11 @@ export async function buildBlindtestV2QuestionsForGame(
   const buckets = new Map<string, GenreTrackEntry[]>();
 
   for (const { genreId, tracks } of nonEmptyPools) {
-    const matchingDiff = tracks.filter((t) => diffSet.has(t.difficulty));
+    const matchingDiff = tracks.filter(
+      (t) =>
+        diffSet.has(t.difficulty) &&
+        !opts.excludedRavusIds?.has(`deezer-btv2-${genreId}-${t.id}`),
+    );
     if (matchingDiff.length > 0) {
       buckets.set(genreId, shuffleArray(matchingDiff));
     }
@@ -775,6 +898,7 @@ export async function buildBlindtestV2QuestionsForGame(
 
 export function getOrderMusicAvailableStats(
   difficulties: QuestionDifficulty[] = ALL_DIFFICULTIES,
+  excludedRavusIds?: Set<string>,
 ): {
   totalRounds: number;
   matchingRounds: number;
@@ -782,12 +906,19 @@ export function getOrderMusicAvailableStats(
 } {
   let loadedGenres = 0;
   for (const genreId of ALL_BLINDTEST_V2_GENRE_IDS) {
+    if (excludedRavusIds?.has(`deezer-order-${genreId}`)) continue;
     const cached = genrePoolCache.get(genreId);
-    if (cached && cached.tracks.length >= 10) {
+    if (!cached) continue;
+    const eligibleCount =
+      excludedRavusIds && excludedRavusIds.size > 0
+        ? cached.tracks.filter((t) => !excludedRavusIds.has(`deezer-btv2-${genreId}-${t.id}`)).length
+        : cached.tracks.length;
+    if (eligibleCount >= 5) {
       loadedGenres += 1;
     }
   }
-  const genreFactor = loadedGenres > 0 ? loadedGenres : ALL_BLINDTEST_V2_GENRE_IDS.length;
+  const hasWarmedCache = genrePoolCache.size > 0;
+  const genreFactor = hasWarmedCache ? loadedGenres : ALL_BLINDTEST_V2_GENRE_IDS.length;
   const totalRounds = genreFactor * 6; // ~120 distinct rounds across all 20 genres
   const perDiff = Math.floor(totalRounds / 3);
   const difficultyCounts: Record<QuestionDifficulty, number> = {
@@ -868,19 +999,27 @@ function pickFiveSeparatedTracks(
 export async function buildOrderMusicQuestionsForGame(opts: {
   count: number;
   difficulties?: QuestionDifficulty[];
+  excludedRavusIds?: Set<string>;
 }): Promise<QuizQuestion[]> {
   const activeDiffs =
     opts.difficulties && opts.difficulties.length > 0 ? opts.difficulties : ALL_DIFFICULTIES;
   if (opts.count <= 0 || activeDiffs.length === 0) return [];
 
   const genrePools = await Promise.all(
-    ALL_BLINDTEST_V2_GENRE_IDS.map(async (genreId) => ({
-      genreId,
-      tracks: await getBlindtestV2GenrePool(genreId),
-    })),
+    ALL_BLINDTEST_V2_GENRE_IDS.map(async (genreId) => {
+      if (opts.excludedRavusIds?.has(`deezer-order-${genreId}`)) {
+        return { genreId, tracks: [] as GenreTrackEntry[] };
+      }
+      const tracks = await getBlindtestV2GenrePool(genreId);
+      const filteredTracks =
+        opts.excludedRavusIds && opts.excludedRavusIds.size > 0
+          ? tracks.filter((t) => !opts.excludedRavusIds?.has(`deezer-btv2-${genreId}-${t.id}`))
+          : tracks;
+      return { genreId, tracks: filteredTracks };
+    }),
   );
 
-  const validPools = genrePools.filter((p) => p.tracks.length >= 10);
+  const validPools = genrePools.filter((p) => p.tracks.length >= 5);
   if (validPools.length === 0) return [];
 
   const questions: QuizQuestion[] = [];
@@ -1024,53 +1163,17 @@ export async function proxyDeezerPreviewAudio(
   }
 
   try {
-    let previewUrl = await resolveFreshPreviewUrl(trackId, false);
+    const forceRefresh = req.query.fresh === '1';
+    const previewUrl = await resolveFreshPreviewUrl(trackId, forceRefresh);
     if (!previewUrl) {
       res.status(404).send('Extrait Deezer indisponible');
       return;
     }
 
-    const reqHeaders: Record<string, string> = {};
-    if (typeof req.headers.range === 'string' && req.headers.range.trim()) {
-      reqHeaders['Range'] = req.headers.range.trim();
-    }
-
-    let upstream = await fetch(previewUrl, {
-      headers: reqHeaders,
-      signal: AbortSignal.timeout(12000),
-    });
-
-    if ((upstream.status === 403 || upstream.status === 410) && !res.headersSent) {
-      previewUrl = await resolveFreshPreviewUrl(trackId, true);
-      if (previewUrl) {
-        upstream = await fetch(previewUrl, {
-          headers: reqHeaders,
-          signal: AbortSignal.timeout(12000),
-        });
-      }
-    }
-
-    if (!upstream.ok && upstream.status !== 206) {
-      res.status(upstream.status === 404 ? 404 : 502).send('Extrait audio Deezer indisponible');
-      return;
-    }
-
-    const contentType = upstream.headers.get('content-type') || 'audio/mpeg';
-    const contentLength = upstream.headers.get('content-length');
-    const contentRange = upstream.headers.get('content-range');
-    const acceptRanges = upstream.headers.get('accept-ranges') || 'bytes';
-
-    res.status(upstream.status);
-    res.setHeader('Content-Type', contentType);
-    res.setHeader('Accept-Ranges', acceptRanges);
-    res.setHeader('Cache-Control', 'public, max-age=1800');
-    if (contentLength) res.setHeader('Content-Length', contentLength);
-    if (contentRange) res.setHeader('Content-Range', contentRange);
-
-    const buffer = Buffer.from(await upstream.arrayBuffer());
-    res.send(buffer);
+    res.setHeader('Cache-Control', 'private, max-age=300');
+    res.redirect(302, previewUrl);
   } catch (err) {
-    console.error('[deezer] preview proxy error:', err);
+    console.error('[deezer] preview redirect error:', err);
     if (!res.headersSent) {
       res.status(502).send('Erreur lors du chargement de l’extrait Deezer');
     }

@@ -1,4 +1,4 @@
-import { ArrowLeft, ChevronDown, ChevronsUpDown, Disc3, Film, Globe2, ListOrdered, Minus, Play, Plus, ShieldBan, Zap } from 'lucide-react';
+import { ArrowLeft, ArrowUpDown, ChevronDown, ChevronsUpDown, Disc3, Film, Globe2, ListOrdered, Minus, Play, Plus, ShieldBan, Zap } from 'lucide-react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { useState } from 'react';
 import {
@@ -9,6 +9,7 @@ import {
   BLINDTEST_V2_GENRES,
   CATEGORY_EMOJIS,
   isBetaCategory,
+  ORDER_GENERAL_CATEGORY,
   ORDER_MUSIC_CATEGORY,
   STREAMER_DISABLED_CATEGORIES,
   THEME_GROUPS,
@@ -303,8 +304,9 @@ export function LobbySettingsView({
     ecrans: true,
   });
 
+  const categoryCounts = room.categoryCounts ?? {};
   const knownCatSet = new Set(ALL_CATEGORIES);
-  const extraCustomCats = Object.keys(room.categoryCounts).filter((c) => !knownCatSet.has(c));
+  const extraCustomCats = Object.keys(categoryCounts).filter((c) => !knownCatSet.has(c));
 
   const leftGroups: ThemeGroup[] = THEME_GROUPS.filter((g) =>
     ['Culture', 'Divertissement', 'Sport'].includes(g.id),
@@ -325,9 +327,9 @@ export function LobbySettingsView({
     0,
   );
 
-  const serverCats = [...room.settings.selectedCategories].sort().join('|');
+  const serverCats = [...(room.settings?.selectedCategories ?? [])].sort().join('|');
   const localCats = [...localSettings.selectedCategories].sort().join('|');
-  const serverGenres = [...(room.settings.blindtestV2Genres ?? ALL_BLINDTEST_V2_GENRE_IDS)].sort().join('|');
+  const serverGenres = [...(room.settings?.blindtestV2Genres ?? ALL_BLINDTEST_V2_GENRE_IDS)].sort().join('|');
   const localGenres = [...selectedGenres].sort().join('|');
   const filtersMatchServer = serverCats === localCats && serverGenres === localGenres;
 
@@ -336,13 +338,13 @@ export function LobbySettingsView({
         (sum, id) => sum + (room.blindtestV2GenreCounts?.[id] ?? 0),
         0,
       )
-    : (room.categoryCounts['Blindtest V2 (Bêta)'] ?? 0);
+    : (categoryCounts['Blindtest V2 (Bêta)'] ?? 0);
 
   const getCategoryDisplayCount = (cat: string): number => {
     if (cat === 'Blindtest V2 (Bêta)' && room.blindtestV2GenreCounts && !room.useCustomBankOnly) {
       return optimisticBlindtestCount;
     }
-    return room.categoryCounts[cat] ?? 0;
+    return categoryCounts[cat] ?? 0;
   };
 
   const diffCounts = room.difficultyCounts;
@@ -456,7 +458,7 @@ export function LobbySettingsView({
   const activateAllCategories = () => {
     if (!isHost) return;
     const combined = Array.from(
-      new Set([...ALL_CATEGORIES, ...Object.keys(room.categoryCounts)]),
+      new Set([...ALL_CATEGORIES, ...Object.keys(categoryCounts)]),
     ).filter((c) => !isCatDisabledInMode(c));
     onQueueUpdate({ selectedCategories: combined });
   };
@@ -511,6 +513,7 @@ export function LobbySettingsView({
             const isBeta = isBetaCategory(cat);
             const isBlindtestV2 = cat === 'Blindtest V2 (Bêta)';
             const isOrderMusic = cat === ORDER_MUSIC_CATEGORY;
+            const isOrderGeneral = cat === ORDER_GENERAL_CATEGORY;
             const displayLabel = isBlindtestV2
               ? 'Blindtest V2'
               : isOrderMusic
@@ -534,7 +537,9 @@ export function LobbySettingsView({
                         ? 'border-[#9146FF]/45 bg-[#1B1630]'
                         : isBlindtestV2 || isOrderMusic
                           ? 'border-[#D6BE86]/40 bg-[#1B202D]'
-                          : 'border-amber-400/35 bg-amber-400/[0.06]'
+                          : isOrderGeneral
+                            ? 'border-sky-400/40 bg-sky-500/[0.08]'
+                            : 'border-amber-400/35 bg-amber-400/[0.06]'
                       : isStreamerMode
                         ? 'border-[#9146FF]/15 bg-[#0F0D18] opacity-55'
                         : 'border-white/10 bg-[#080B14]/70 opacity-60'
@@ -544,7 +549,9 @@ export function LobbySettingsView({
                       ? 'cursor-pointer hover:border-white/25'
                       : isBlindtestV2 || isOrderMusic
                         ? 'cursor-pointer hover:border-[#E6CE93]/65'
-                        : 'cursor-pointer hover:border-amber-400/60'
+                        : isOrderGeneral
+                          ? 'cursor-pointer hover:border-sky-400/65'
+                          : 'cursor-pointer hover:border-amber-400/60'
                     : !isDisabledForMode
                       ? 'cursor-default'
                       : ''
@@ -558,7 +565,9 @@ export function LobbySettingsView({
                           ? 'border-white/10 bg-[#26262C]'
                           : isBlindtestV2 || isOrderMusic
                             ? 'border-[#D6BE86]/35 bg-[#262D3E] text-[#EAD08C]'
-                            : 'border-amber-400/20 bg-amber-400/12'
+                            : isOrderGeneral
+                              ? 'border-sky-400/35 bg-sky-400/15 text-sky-300'
+                              : 'border-amber-400/20 bg-amber-400/12'
                         : 'border-white/10 bg-white/[0.04] text-slate-400'
                     }`}
                     aria-hidden="true"
@@ -567,6 +576,8 @@ export function LobbySettingsView({
                       <Disc3 className="h-4.5 w-4.5" />
                     ) : isOrderMusic ? (
                       <ListOrdered className="h-4.5 w-4.5" />
+                    ) : isOrderGeneral ? (
+                      <ArrowUpDown className="h-4.5 w-4.5" />
                     ) : (
                       emoji
                     )}
@@ -600,6 +611,12 @@ export function LobbySettingsView({
                           {count} manche{count > 1 ? 's' : ''}
                           <span aria-hidden="true" className="mx-1 text-slate-600">·</span>
                           <span className="text-[#E6CA82]">60s · cat. aléatoires</span>
+                        </>
+                      ) : isOrderGeneral ? (
+                        <>
+                          {count} question{count > 1 ? 's' : ''}
+                          <span aria-hidden="true" className="mx-1 text-slate-600">·</span>
+                          <span className="text-sky-300">60s · classement</span>
                         </>
                       ) : (
                         <>

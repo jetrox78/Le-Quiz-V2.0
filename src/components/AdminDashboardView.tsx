@@ -1,7 +1,9 @@
 import {
   Activity,
+  ArrowDown,
   ArrowLeft,
   ArrowRight,
+  ArrowUp,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -14,7 +16,9 @@ import {
   Layers,
   Lock,
   LogOut,
+  Pause,
   Pencil,
+  Play,
   Plus,
   Radio,
   RefreshCw,
@@ -26,13 +30,25 @@ import {
   Zap,
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { ALL_CATEGORIES, ALL_DIFFICULTIES, isBetaCategory } from '../shared/types.ts';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  COUNTRY_BY_CODE,
+  COUNTRY_CATALOG,
+  formatPopulationFr,
+} from '../shared/orderCountries.ts';
+import {
+  ALL_CATEGORIES,
+  ALL_DIFFICULTIES,
+  isBetaCategory,
+  ORDER_GENERAL_CATEGORY,
+} from '../shared/types.ts';
+import { CountryFlag } from './CountryFlag.tsx';
 import { DeezerTrackModal } from './DeezerTrackModal.tsx';
 import type {
   AnswerMode,
   GameHistoryRecord,
   MediaType,
+  OrderMusicItem,
   QuestionDifficulty,
   QuizQuestion,
   RoomMode,
@@ -57,6 +73,7 @@ interface AdminOverviewData {
   totalQuestions: number;
   qcmCount: number;
   freeCount: number;
+  orderCount?: number;
   ravusCount?: number;
   byCategory: Record<string, number>;
   byDifficulty: Record<QuestionDifficulty, number>;
@@ -93,6 +110,8 @@ interface QuestionFormState {
   correctAnswerDisplay: string;
   acceptedAnswersText: string;
   disableTypoTolerance: boolean;
+  orderGenreLabel: string;
+  orderItems: OrderMusicItem[];
   explanation: string;
   explanationMediaType: MediaType;
   explanationMediaUrl: string;
@@ -115,11 +134,12 @@ const PHASE_LABELS: Record<RoomPhase, string> = {
 };
 
 function createEmptyForm(defaultCategory = ALL_CATEGORIES[0] || 'Culture générale'): QuestionFormState {
+  const isOrderCategory = defaultCategory === ORDER_GENERAL_CATEGORY;
   return {
-    prompt: '',
+    prompt: isOrderCategory ? 'Range ces pays du plus peuplé au moins peuplé :' : '',
     category: defaultCategory,
     difficulty: 'moyen',
-    answerMode: 'qcm',
+    answerMode: isOrderCategory ? 'order' : 'qcm',
     mediaType: 'none',
     mediaUrl: '',
     options: ['', '', '', ''],
@@ -127,6 +147,8 @@ function createEmptyForm(defaultCategory = ALL_CATEGORIES[0] || 'Culture génér
     correctAnswerDisplay: '',
     acceptedAnswersText: '',
     disableTypoTolerance: false,
+    orderGenreLabel: '',
+    orderItems: [],
     explanation: '',
     explanationMediaType: 'none',
     explanationMediaUrl: '',
@@ -140,6 +162,30 @@ function formFromQuestion(q: QuizQuestion): QuestionFormState {
   while (opts.length < 4) opts.push('');
   const primaryDisplay = q.correctAnswerDisplay || q.acceptedAnswers?.[0] || '';
   const extraVariants = (q.acceptedAnswers ?? []).filter((a) => a !== primaryDisplay);
+
+  const orderedItems = (() => {
+    const raw = q.orderItems ?? [];
+    if (raw.length === 0) return [];
+    if (q.correctOrderIds && q.correctOrderIds.length > 0) {
+      const byId = new Map(raw.map((item) => [item.id, item]));
+      const sorted: OrderMusicItem[] = [];
+      for (const id of q.correctOrderIds) {
+        const found = byId.get(id);
+        if (found) {
+          sorted.push({ ...found });
+          byId.delete(id);
+        }
+      }
+      for (const leftover of byId.values()) {
+        sorted.push({ ...leftover });
+      }
+      return sorted;
+    }
+    return [...raw]
+      .sort((a, b) => (a.rank ?? 0) - (b.rank ?? 0))
+      .map((item) => ({ ...item }));
+  })();
+
   return {
     prompt: q.prompt,
     category: q.category,
@@ -152,6 +198,8 @@ function formFromQuestion(q: QuizQuestion): QuestionFormState {
     correctAnswerDisplay: primaryDisplay,
     acceptedAnswersText: extraVariants.join('\n'),
     disableTypoTolerance: Boolean(q.disableTypoTolerance),
+    orderGenreLabel: q.orderGenreLabel ?? '',
+    orderItems: orderedItems,
     explanation: q.explanation ?? '',
     explanationMediaType: q.explanationMediaType ?? 'none',
     explanationMediaUrl: q.explanationMediaUrl ?? '',
@@ -259,6 +307,10 @@ export function AdminDashboardView() {
   const [modeFilter, setModeFilter] = useState<'' | AnswerMode>('');
   const [ravusFilter, setRavusFilter] = useState<'' | 'only' | 'exclude'>('');
   const [togglingRavusIds, setTogglingRavusIds] = useState<Record<string, boolean>>({});
+  const [bulkRavusLoading, setBulkRavusLoading] = useState(false);
+  const [bulkRavusConfirm, setBulkRavusConfirm] = useState<boolean | null>(null);
+  const [playingPreviewId, setPlayingPreviewId] = useState<string | null>(null);
+  const previewAudioRef = useRef<HTMLAudioElement | null>(null);
   const [page, setPage] = useState(1);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [actionBanner, setActionBanner] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
@@ -268,6 +320,7 @@ export function AdminDashboardView() {
   const [deezerModalOpen, setDeezerModalOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [formState, setFormState] = useState<QuestionFormState>(() => createEmptyForm());
+  const [selectedCountryCode, setSelectedCountryCode] = useState<string>('FR');
   const [formSaving, setFormSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
@@ -394,6 +447,27 @@ export function AdminDashboardView() {
     void loadHistory();
   }, [adminToken, activeTab, loadHistory]);
 
+  useEffect(() => {
+    setBulkRavusConfirm(null);
+  }, [searchQuery, categoryFilter, difficultyFilter, modeFilter, ravusFilter]);
+
+  useEffect(() => {
+    if (activeTab !== 'questions' && previewAudioRef.current) {
+      previewAudioRef.current.pause();
+      setPlayingPreviewId(null);
+    }
+  }, [activeTab]);
+
+  useEffect(() => {
+    return () => {
+      if (previewAudioRef.current) {
+        previewAudioRef.current.pause();
+        previewAudioRef.current.removeAttribute('src');
+        previewAudioRef.current = null;
+      }
+    };
+  }, []);
+
   const handleAuthSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setAuthError(null);
@@ -442,9 +516,109 @@ export function AdminDashboardView() {
     setHistoryItems([]);
   };
 
+  const sortedCountryCatalog = useMemo(
+    () => [...COUNTRY_CATALOG].sort((a, b) => a.name.localeCompare(b.name, 'fr')),
+    [],
+  );
+
+  const availableCountryCatalog = useMemo(() => {
+    const usedCodes = new Set(
+      formState.orderItems
+        .map((item) => item.countryCode?.toUpperCase())
+        .filter((code): code is string => Boolean(code)),
+    );
+    return sortedCountryCatalog.filter((c) => !usedCodes.has(c.code));
+  }, [sortedCountryCatalog, formState.orderItems]);
+
+  useEffect(() => {
+    if (availableCountryCatalog.length === 0) return;
+    if (!availableCountryCatalog.some((c) => c.code === selectedCountryCode)) {
+      setSelectedCountryCode(availableCountryCatalog[0].code);
+    }
+  }, [availableCountryCatalog, selectedCountryCode]);
+
+  const handleAddCountryToOrder = (code: string) => {
+    const country = COUNTRY_BY_CODE.get(code.toUpperCase());
+    if (!country) return;
+    setFormState((s) => {
+      if (s.orderItems.length >= 8) return s;
+      if (s.orderItems.some((item) => item.countryCode?.toUpperCase() === country.code)) {
+        return s;
+      }
+      const nextItems: OrderMusicItem[] = [
+        ...s.orderItems,
+        {
+          id: `country-${country.code.toLowerCase()}-${Date.now().toString(36)}`,
+          title: country.name,
+          artist: country.region,
+          subtitle: country.region,
+          countryCode: country.code,
+          flagColors: [...country.flagColors],
+          metricValue: country.population,
+          metricDisplay: formatPopulationFr(country.population),
+          itemKind: 'country',
+          rank: s.orderItems.length + 1,
+        },
+      ];
+      return { ...s, orderItems: nextItems };
+    });
+  };
+
+  const handleAddCustomOrderItem = () => {
+    setFormState((s) => {
+      if (s.orderItems.length >= 8) return s;
+      const idx = s.orderItems.length + 1;
+      const nextItems: OrderMusicItem[] = [
+        ...s.orderItems,
+        {
+          id: `item-${Date.now().toString(36)}-${idx}`,
+          title: '',
+          artist: '',
+          subtitle: '',
+          metricDisplay: '',
+          flagColors: ['#38BDF8', '#0EA5E9', '#1E293B'],
+          itemKind: 'generic',
+          rank: idx,
+        },
+      ];
+      return { ...s, orderItems: nextItems };
+    });
+  };
+
+  const handleMoveOrderItem = (index: number, delta: -1 | 1) => {
+    setFormState((s) => {
+      const target = index + delta;
+      if (target < 0 || target >= s.orderItems.length) return s;
+      const next = [...s.orderItems];
+      const [moved] = next.splice(index, 1);
+      next.splice(target, 0, moved);
+      return {
+        ...s,
+        orderItems: next.map((item, idx) => ({ ...item, rank: idx + 1 })),
+      };
+    });
+  };
+
+  const handleRemoveOrderItem = (index: number) => {
+    setFormState((s) => ({
+      ...s,
+      orderItems: s.orderItems
+        .filter((_, idx) => idx !== index)
+        .map((item, idx) => ({ ...item, rank: idx + 1 })),
+    }));
+  };
+
+  const handleUpdateOrderItem = (index: number, patch: Partial<OrderMusicItem>) => {
+    setFormState((s) => ({
+      ...s,
+      orderItems: s.orderItems.map((item, idx) => (idx === index ? { ...item, ...patch } : item)),
+    }));
+  };
+
   const openCreateModal = () => {
     setEditingId(null);
     setFormState(createEmptyForm(categoryFilter || ALL_CATEGORIES[0] || 'Culture générale'));
+    setSelectedCountryCode('FR');
     setFormError(null);
     setEditorOpen(true);
   };
@@ -462,6 +636,8 @@ export function AdminDashboardView() {
 
     let qcmOptions: string[] | undefined;
     let qcmCorrectIndex: number | undefined;
+    let normalizedOrderItems: OrderMusicItem[] | undefined;
+    let correctOrderIds: string[] | undefined;
 
     if (formState.answerMode === 'qcm') {
       const indexedOptions = formState.options
@@ -480,6 +656,31 @@ export function AdminDashboardView() {
       }
       qcmOptions = indexedOptions.map((entry) => entry.text);
       qcmCorrectIndex = mappedIdx;
+    } else if (formState.answerMode === 'order') {
+      if (formState.orderItems.length < 2) {
+        setFormError('Ajoutez au moins 2 éléments à classer (5 recommandés).');
+        return;
+      }
+      for (let i = 0; i < formState.orderItems.length; i += 1) {
+        if (!formState.orderItems[i].title.trim()) {
+          setFormError(`L’élément #${i + 1} du classement doit avoir un nom.`);
+          return;
+        }
+      }
+      normalizedOrderItems = formState.orderItems.map((item, idx) => {
+        const cleanId =
+          item.id.trim() ||
+          `item-${idx + 1}-${Date.now().toString(36)}`;
+        return {
+          ...item,
+          id: cleanId,
+          title: item.title.trim(),
+          subtitle: item.subtitle?.trim() || undefined,
+          metricDisplay: item.metricDisplay?.trim() || undefined,
+          rank: idx + 1,
+        };
+      });
+      correctOrderIds = normalizedOrderItems.map((item) => item.id);
     }
 
     setFormSaving(true);
@@ -504,6 +705,12 @@ export function AdminDashboardView() {
         acceptedAnswers: formState.answerMode === 'free' ? acceptedList : undefined,
         disableTypoTolerance:
           formState.answerMode === 'free' ? formState.disableTypoTolerance : undefined,
+        orderItems: normalizedOrderItems,
+        correctOrderIds,
+        orderGenreLabel:
+          formState.answerMode === 'order'
+            ? formState.orderGenreLabel.trim() || undefined
+            : undefined,
         explanation: formState.explanation.trim() || undefined,
         explanationMediaType: formState.explanationMediaType,
         explanationMediaUrl:
@@ -648,6 +855,73 @@ export function AdminDashboardView() {
     }
   };
 
+  const handleBulkToggleRavus = async (isRavus: boolean) => {
+    setBulkRavusConfirm(null);
+    setBulkRavusLoading(true);
+    try {
+      const res = await adminFetch('/api/admin/questions/ravus-bulk', {
+        method: 'POST',
+        body: JSON.stringify({
+          q: searchQuery.trim(),
+          category: categoryFilter,
+          difficulty: difficultyFilter,
+          answerMode: modeFilter,
+          ravus: ravusFilter,
+          isRavus,
+        }),
+      });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        updatedCount?: number;
+        error?: string;
+      };
+      if (!res.ok || !data.ok) {
+        setActionBanner({
+          type: 'err',
+          text: data.error || 'Mise à jour groupée impossible.',
+        });
+        return;
+      }
+      const n = data.updatedCount ?? 0;
+      setActionBanner({
+        type: 'ok',
+        text: isRavus
+          ? `${n} question${n > 1 ? 's' : ''} ajoutée${n > 1 ? 's' : ''} au Mode Ravus.`
+          : `${n} question${n > 1 ? 's' : ''} retirée${n > 1 ? 's' : ''} du Mode Ravus.`,
+      });
+      await Promise.all([loadQuestions(), loadOverview()]);
+    } catch {
+      setActionBanner({
+        type: 'err',
+        text: 'Erreur réseau lors de la mise à jour groupée du Mode Ravus.',
+      });
+    } finally {
+      setBulkRavusLoading(false);
+    }
+  };
+
+  const handleToggleAudioPreview = (q: QuizQuestion) => {
+    if (!q.mediaUrl) return;
+    if (!previewAudioRef.current) {
+      const audio = new Audio();
+      audio.preload = 'none';
+      audio.addEventListener('ended', () => setPlayingPreviewId(null));
+      audio.addEventListener('error', () => setPlayingPreviewId(null));
+      previewAudioRef.current = audio;
+    }
+    const audio = previewAudioRef.current;
+    if (playingPreviewId === q.id && !audio.paused) {
+      audio.pause();
+      setPlayingPreviewId(null);
+      return;
+    }
+    audio.pause();
+    audio.src = q.mediaUrl;
+    audio.load();
+    setPlayingPreviewId(q.id);
+    audio.play().catch(() => setPlayingPreviewId(null));
+  };
+
   const handleDeleteHistory = async (id: string) => {
     setConfirmDeleteHistoryId(null);
     try {
@@ -710,8 +984,10 @@ export function AdminDashboardView() {
 
   const activeRooms = overview?.activeRooms ?? [];
   const totalQ = overview?.totalQuestions ?? 0;
+  const orderCount = overview?.orderCount ?? 0;
   const qcmPct = totalQ > 0 ? Math.round(((overview?.qcmCount ?? 0) / totalQ) * 100) : 50;
-  const freePct = totalQ > 0 ? Math.max(0, 100 - qcmPct) : 50;
+  const orderPct = totalQ > 0 ? Math.round((orderCount / totalQ) * 100) : 0;
+  const freePct = totalQ > 0 ? Math.max(0, 100 - qcmPct - orderPct) : 50;
 
   if (authLoading) {
     return (
@@ -1069,9 +1345,18 @@ export function AdminDashboardView() {
                         style={{ width: `${freePct}%`, transformOrigin: 'left' }}
                         className="h-full bg-sky-400"
                       />
+                      {orderCount > 0 && (
+                        <motion.div
+                          initial={{ scaleX: 0 }}
+                          animate={{ scaleX: 1 }}
+                          transition={{ duration: 0.55, delay: 0.22, ease: EASE_OUT_EXPO }}
+                          style={{ width: `${orderPct}%`, transformOrigin: 'left' }}
+                          className="h-full bg-emerald-400"
+                        />
+                      )}
                     </div>
 
-                    <div className="flex flex-wrap items-center justify-between gap-x-5 gap-y-1.5 text-xs text-slate-300 tabular-nums">
+                    <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 text-xs text-slate-300 tabular-nums">
                       <span className="inline-flex items-center gap-2">
                         <span className="h-2 w-2 rounded-full bg-amber-400" />
                         <span>
@@ -1084,6 +1369,14 @@ export function AdminDashboardView() {
                           <strong className="font-mono text-white">{overview?.freeCount ?? 0}</strong> libres ({freePct}%)
                         </span>
                       </span>
+                      {orderCount > 0 && (
+                        <span className="inline-flex items-center gap-2">
+                          <span className="h-2 w-2 rounded-full bg-emerald-400" />
+                          <span>
+                            <strong className="font-mono text-white">{orderCount}</strong> classements ({orderPct}%)
+                          </span>
+                        </span>
+                      )}
                       <span className="text-[#C49BFF]">
                         <strong className="font-mono">{overview?.ravusCount ?? 0}</strong> Mode Ravus
                       </span>
@@ -1530,7 +1823,7 @@ export function AdminDashboardView() {
                   </div>
 
                   <div className="flex items-center gap-1 rounded-xl border border-white/10 bg-[#070A12] p-1">
-                    {(['', 'qcm', 'free'] as const).map((mode) => {
+                    {(['', 'qcm', 'free', 'order'] as const).map((mode) => {
                       const active = modeFilter === mode;
                       return (
                         <button
@@ -1552,7 +1845,13 @@ export function AdminDashboardView() {
                             />
                           )}
                           <span className="relative z-10">
-                            {mode === 'qcm' ? 'QCM' : mode === 'free' ? 'Libre' : 'Tous'}
+                            {mode === 'qcm'
+                              ? 'QCM'
+                              : mode === 'free'
+                                ? 'Libre'
+                                : mode === 'order'
+                                  ? 'Classement'
+                                  : 'Tous'}
                           </span>
                         </button>
                       );
@@ -1592,6 +1891,62 @@ export function AdminDashboardView() {
                       );
                     })}
                   </div>
+
+                  {questionsData && questionsData.total > 0 && (
+                    <div className="ml-auto flex flex-wrap items-center gap-1.5">
+                      {bulkRavusConfirm !== null ? (
+                        <div className="flex items-center gap-1.5 rounded-xl border border-[#9146FF]/45 bg-[#19132B] px-2.5 py-1">
+                          <span className="text-xs font-medium text-[#E5D4FF]">
+                            {bulkRavusConfirm
+                              ? `Ajouter les ${questionsData.total} au Mode Ravus ?`
+                              : `Retirer les ${questionsData.total} du Mode Ravus ?`}
+                          </span>
+                          <button
+                            type="button"
+                            disabled={bulkRavusLoading}
+                            onClick={() => void handleBulkToggleRavus(bulkRavusConfirm)}
+                            className="rounded-lg bg-[#9146FF] px-2.5 py-1 text-xs font-bold text-white hover:bg-[#A970FF] cursor-pointer disabled:opacity-50"
+                          >
+                            Confirmer
+                          </button>
+                          <button
+                            type="button"
+                            disabled={bulkRavusLoading}
+                            onClick={() => setBulkRavusConfirm(null)}
+                            className="rounded-lg border border-white/15 px-2 py-1 text-xs text-slate-300 hover:text-white cursor-pointer"
+                          >
+                            Annuler
+                          </button>
+                        </div>
+                      ) : (
+                        <>
+                          {ravusFilter !== 'only' && (
+                            <button
+                              type="button"
+                              disabled={bulkRavusLoading}
+                              onClick={() => setBulkRavusConfirm(true)}
+                              title="Ajouter toutes les questions affichées par les filtres actuels au Mode Ravus"
+                              className="inline-flex min-h-[34px] items-center gap-1.5 rounded-xl border border-[#9146FF]/40 bg-[#9146FF]/15 px-2.5 py-1 text-xs font-semibold text-[#D4B8FF] hover:bg-[#9146FF]/28 transition-colors whitespace-nowrap cursor-pointer disabled:opacity-50"
+                            >
+                              <Zap className="h-3.5 w-3.5" />
+                              <span>Tout ajouter au Ravus ({questionsData.total})</span>
+                            </button>
+                          )}
+                          {ravusFilter !== 'exclude' && (
+                            <button
+                              type="button"
+                              disabled={bulkRavusLoading}
+                              onClick={() => setBulkRavusConfirm(false)}
+                              title="Retirer toutes les questions affichées par les filtres actuels du Mode Ravus"
+                              className="inline-flex min-h-[34px] items-center gap-1.5 rounded-xl border border-white/12 bg-[#070A12] px-2.5 py-1 text-xs font-semibold text-slate-300 hover:border-white/25 hover:text-white transition-colors whitespace-nowrap cursor-pointer disabled:opacity-50"
+                            >
+                              <span>Tout retirer du Ravus</span>
+                            </button>
+                          )}
+                        </>
+                      )}
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -1621,10 +1976,30 @@ export function AdminDashboardView() {
                         </tr>
                       ) : (
                         questionsData.items.map((q) => {
+                          const isAutoDeezer =
+                            q.id.startsWith('deezer-btv2-') || q.id.startsWith('deezer-order-');
+                          const isPreviewPlaying = playingPreviewId === q.id;
+                          const orderedItemsPreview =
+                            q.answerMode === 'order' && q.orderItems && q.orderItems.length > 0
+                              ? (() => {
+                                  if (q.correctOrderIds && q.correctOrderIds.length > 0) {
+                                    const map = new Map(q.orderItems.map((i) => [i.id, i]));
+                                    const list = q.correctOrderIds
+                                      .map((id) => map.get(id))
+                                      .filter((x): x is OrderMusicItem => Boolean(x));
+                                    if (list.length > 0) return list;
+                                  }
+                                  return [...q.orderItems].sort((a, b) => (a.rank ?? 0) - (b.rank ?? 0));
+                                })()
+                              : [];
                           const expectedPreview =
-                            q.answerMode === 'qcm'
-                              ? q.options?.[q.correctIndex ?? 0] ?? '—'
-                              : q.correctAnswerDisplay || q.acceptedAnswers?.[0] || '—';
+                            q.answerMode === 'order'
+                              ? orderedItemsPreview.length > 0
+                                ? orderedItemsPreview.map((item, idx) => `#${idx + 1} ${item.title}`).join(' › ')
+                                : '—'
+                              : q.answerMode === 'qcm'
+                                ? q.options?.[q.correctIndex ?? 0] ?? '—'
+                                : q.correctAnswerDisplay || q.acceptedAnswers?.[0] || '—';
 
                           return (
                             <tr key={q.id} className="hover:bg-white/[0.025] transition-colors">
@@ -1639,7 +2014,21 @@ export function AdminDashboardView() {
                                     ? 'QCM'
                                     : q.answerMode === 'order'
                                       ? 'Classement'
-                                      : 'Réponse libre'}
+                                      : isAutoDeezer
+                                        ? 'QCM / Libre'
+                                        : 'Réponse libre'}
+                                  {q.orderGenreLabel && (
+                                    <>
+                                      <span aria-hidden="true" className="mx-1.5 text-slate-600">·</span>
+                                      <span className="text-sky-300">{q.orderGenreLabel}</span>
+                                    </>
+                                  )}
+                                  {isAutoDeezer && (
+                                    <>
+                                      <span aria-hidden="true" className="mx-1.5 text-slate-600">·</span>
+                                      <span className="font-semibold text-sky-300">Auto Deezer</span>
+                                    </>
+                                  )}
                                   {q.mediaType && q.mediaType !== 'none' && (
                                     <>
                                       <span aria-hidden="true" className="mx-1.5 text-slate-600">·</span>
@@ -1673,17 +2062,48 @@ export function AdminDashboardView() {
                                 </p>
                               </td>
 
-                              <td className="max-w-[260px] px-4 py-3.5 align-top text-slate-300">
-                                <p className="truncate font-medium text-emerald-300">
-                                  {expectedPreview}
-                                </p>
-                                {q.answerMode === 'free' &&
-                                  q.acceptedAnswers &&
-                                  q.acceptedAnswers.length > 1 && (
-                                    <p className="mt-0.5 truncate text-xs text-slate-400">
-                                      +{q.acceptedAnswers.length - 1} variante{q.acceptedAnswers.length > 2 ? 's' : ''}
+                              <td className="max-w-[290px] px-4 py-3.5 align-top text-slate-300">
+                                {q.answerMode === 'order' && orderedItemsPreview.length > 0 ? (
+                                  <div className="space-y-1.5">
+                                    <p className="truncate font-medium text-emerald-300" title={expectedPreview}>
+                                      {expectedPreview}
                                     </p>
-                                  )}
+                                    {orderedItemsPreview.some((i) => i.countryCode) && (
+                                      <div className="flex flex-wrap items-center gap-1.5">
+                                        {orderedItemsPreview.map((item, idx) =>
+                                          item.countryCode ? (
+                                            <span
+                                              key={item.id}
+                                              title={`#${idx + 1} ${item.title}${item.metricDisplay ? ` (${item.metricDisplay})` : ''}`}
+                                              className="inline-flex items-center gap-1 rounded border border-white/10 bg-white/[0.04] px-1.5 py-0.5 text-[10px] font-mono text-slate-300"
+                                            >
+                                              <CountryFlag
+                                                code={item.countryCode}
+                                                colors={item.flagColors}
+                                                className="h-3 w-4 shrink-0 rounded-[2px]"
+                                              />
+                                              <span>{item.countryCode}</span>
+                                            </span>
+                                          ) : null,
+                                        )}
+                                      </div>
+                                    )}
+                                  </div>
+                                ) : (
+                                  <>
+                                    <p className="truncate font-medium text-emerald-300">
+                                      {expectedPreview}
+                                    </p>
+                                    {q.answerMode === 'free' &&
+                                      !isAutoDeezer &&
+                                      q.acceptedAnswers &&
+                                      q.acceptedAnswers.length > 1 && (
+                                        <p className="mt-0.5 truncate text-xs text-slate-400">
+                                          +{q.acceptedAnswers.length - 1} variante{q.acceptedAnswers.length > 2 ? 's' : ''}
+                                        </p>
+                                      )}
+                                  </>
+                                )}
                               </td>
 
                               <td className="px-4 py-3.5 align-top text-right whitespace-nowrap">
@@ -1706,6 +2126,33 @@ export function AdminDashboardView() {
                                   </div>
                                 ) : (
                                   <div className="inline-flex items-center gap-2">
+                                    {q.mediaType === 'audio' && q.mediaUrl && (
+                                      <button
+                                        type="button"
+                                        onClick={() => handleToggleAudioPreview(q)}
+                                        aria-label={
+                                          isPreviewPlaying
+                                            ? 'Mettre en pause l’extrait'
+                                            : 'Écouter l’extrait'
+                                        }
+                                        title={
+                                          isPreviewPlaying
+                                            ? 'Mettre en pause l’extrait'
+                                            : 'Écouter l’extrait'
+                                        }
+                                        className={`inline-flex min-h-[34px] items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                                          isPreviewPlaying
+                                            ? 'border-sky-400/60 bg-sky-400/20 text-sky-200'
+                                            : 'border-white/12 text-slate-300 hover:border-sky-400/50 hover:text-white'
+                                        }`}
+                                      >
+                                        {isPreviewPlaying ? (
+                                          <Pause className="h-3.5 w-3.5 fill-current" />
+                                        ) : (
+                                          <Play className="h-3.5 w-3.5 fill-current" />
+                                        )}
+                                      </button>
+                                    )}
                                     <button
                                       type="button"
                                       disabled={Boolean(togglingRavusIds[q.id])}
@@ -1729,22 +2176,26 @@ export function AdminDashboardView() {
                                       />
                                       <span>Mode Ravus</span>
                                     </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => openEditModal(q)}
-                                      className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-white/12 px-3 py-1.5 text-xs font-semibold text-slate-200 hover:border-amber-400/50 hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                                    >
-                                      <Pencil className="h-3.5 w-3.5" />
-                                      <span>Éditer</span>
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => setConfirmDeleteId(q.id)}
-                                      aria-label="Supprimer cette question"
-                                      className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-white/12 px-2.5 py-1.5 text-xs font-semibold text-slate-400 hover:border-rose-500/50 hover:text-rose-300 transition-colors cursor-pointer"
-                                    >
-                                      <Trash2 className="h-3.5 w-3.5" />
-                                    </button>
+                                    {!isAutoDeezer && (
+                                      <>
+                                        <button
+                                          type="button"
+                                          onClick={() => openEditModal(q)}
+                                          className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-white/12 px-3 py-1.5 text-xs font-semibold text-slate-200 hover:border-amber-400/50 hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                                        >
+                                          <Pencil className="h-3.5 w-3.5" />
+                                          <span>Éditer</span>
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => setConfirmDeleteId(q.id)}
+                                          aria-label="Supprimer cette question"
+                                          className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-white/12 px-2.5 py-1.5 text-xs font-semibold text-slate-400 hover:border-rose-500/50 hover:text-rose-300 transition-colors cursor-pointer"
+                                        >
+                                          <Trash2 className="h-3.5 w-3.5" />
+                                        </button>
+                                      </>
+                                    )}
                                   </div>
                                 )}
                               </td>
@@ -2124,7 +2575,22 @@ export function AdminDashboardView() {
                     <label className="block text-xs font-semibold text-slate-300">Catégorie</label>
                     <select
                       value={formState.category}
-                      onChange={(e) => setFormState((s) => ({ ...s, category: e.target.value }))}
+                      onChange={(e) => {
+                        const nextCat = e.target.value;
+                        setFormState((s) => {
+                          const switchingToOrder =
+                            nextCat === ORDER_GENERAL_CATEGORY && !editingId;
+                          return {
+                            ...s,
+                            category: nextCat,
+                            answerMode: switchingToOrder ? 'order' : s.answerMode,
+                            prompt:
+                              switchingToOrder && !s.prompt.trim()
+                                ? 'Range ces pays du plus peuplé au moins peuplé :'
+                                : s.prompt,
+                          };
+                        });
+                      }}
                       className="mt-1.5 min-h-[42px] w-full rounded-xl border border-white/12 bg-[#070A12] px-3 py-2 text-sm text-white focus:border-amber-400 focus:outline-none"
                     >
                       {categoryOptions.map((cat) => (
@@ -2157,19 +2623,19 @@ export function AdminDashboardView() {
 
                   <div>
                     <label className="block text-xs font-semibold text-slate-300">Mode</label>
-                    <div className="mt-1.5 grid grid-cols-2 gap-1 rounded-xl border border-white/12 bg-[#070A12] p-1">
-                      {(['qcm', 'free'] as const).map((m) => (
+                    <div className="mt-1.5 grid grid-cols-3 gap-1 rounded-xl border border-white/12 bg-[#070A12] p-1">
+                      {(['qcm', 'free', 'order'] as const).map((m) => (
                         <button
                           key={m}
                           type="button"
                           onClick={() => setFormState((s) => ({ ...s, answerMode: m }))}
-                          className={`min-h-[32px] rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                          className={`min-h-[32px] rounded-lg px-1.5 text-[11px] font-bold transition-colors cursor-pointer ${
                             formState.answerMode === m
                               ? 'bg-amber-400 text-slate-950'
                               : 'text-slate-300 hover:text-white'
                           }`}
                         >
-                          {m === 'qcm' ? 'QCM' : 'Libre'}
+                          {m === 'qcm' ? 'QCM' : m === 'free' ? 'Libre' : 'Classement'}
                         </button>
                       ))}
                     </div>
@@ -2204,6 +2670,188 @@ export function AdminDashboardView() {
                         />
                       </div>
                     ))}
+                  </div>
+                ) : formState.answerMode === 'order' ? (
+                  <div className="space-y-3 rounded-2xl border border-sky-400/25 bg-[#080D18] p-4">
+                    <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                      <div>
+                        <p className="text-xs font-bold uppercase tracking-wider text-sky-300">
+                          Ordre exact attendu (#1 en haut → #{Math.max(formState.orderItems.length, 2)} en bas)
+                        </p>
+                        <p className="mt-0.5 text-[11px] text-slate-400">
+                          L’ordre est mélangé automatiquement pour les joueurs à chaque manche.
+                        </p>
+                      </div>
+                      <span className="font-mono text-xs font-bold tabular-nums text-slate-300">
+                        {formState.orderItems.length} / 8 éléments
+                      </span>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-300">
+                        Sous-thème / Badge (optionnel)
+                      </label>
+                      <input
+                        type="text"
+                        maxLength={40}
+                        value={formState.orderGenreLabel}
+                        onChange={(e) =>
+                          setFormState((s) => ({ ...s, orderGenreLabel: e.target.value }))
+                        }
+                        placeholder="Ex : Géants mondiaux, Europe, Amérique latine..."
+                        className="mt-1.5 min-h-[38px] w-full rounded-xl border border-white/12 bg-[#070A12] px-3 py-1.5 text-sm text-white placeholder:text-slate-500 focus:border-sky-400 focus:outline-none"
+                      />
+                    </div>
+
+                    {/* Country catalog quick-add + Custom item button */}
+                    <div className="flex flex-col gap-2 rounded-xl border border-white/10 bg-[#0A101E] p-3 sm:flex-row sm:items-center">
+                      <select
+                        value={selectedCountryCode}
+                        onChange={(e) => setSelectedCountryCode(e.target.value)}
+                        disabled={availableCountryCatalog.length === 0 || formState.orderItems.length >= 8}
+                        aria-label="Choisir un pays du catalogue"
+                        className="min-h-[38px] flex-1 rounded-xl border border-white/12 bg-[#070A12] px-3 py-1.5 text-xs text-white focus:border-sky-400 focus:outline-none disabled:opacity-50"
+                      >
+                        {availableCountryCatalog.length === 0 ? (
+                          <option value="">Tous les pays du catalogue ont été ajoutés</option>
+                        ) : (
+                          availableCountryCatalog.map((c) => (
+                            <option key={c.code} value={c.code}>
+                              {c.name} · {formatPopulationFr(c.population)} ({c.region})
+                            </option>
+                          ))
+                        )}
+                      </select>
+
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          disabled={availableCountryCatalog.length === 0 || formState.orderItems.length >= 8}
+                          onClick={() => handleAddCountryToOrder(selectedCountryCode)}
+                          className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-sky-400 px-3 py-1.5 text-xs font-bold text-slate-950 hover:bg-sky-300 disabled:opacity-45 cursor-pointer"
+                        >
+                          <Plus className="h-3.5 w-3.5" />
+                          <span>Ajouter ce pays</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={formState.orderItems.length >= 8}
+                          onClick={handleAddCustomOrderItem}
+                          className="inline-flex min-h-[38px] items-center gap-1 rounded-xl border border-white/15 bg-white/[0.04] px-3 py-1.5 text-xs font-semibold text-slate-200 hover:border-white/30 hover:text-white disabled:opacity-45 cursor-pointer"
+                        >
+                          <Plus className="h-3.5 w-3.5" />
+                          <span>Libre</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    {formState.orderItems.length === 0 ? (
+                      <div className="rounded-xl border border-dashed border-white/12 px-4 py-5 text-center text-xs text-slate-400">
+                        Ajoutez 5 pays depuis le sélecteur ci-dessus (du plus peuplé en #1 au moins peuplé) ou créez des éléments personnalisés.
+                      </div>
+                    ) : (
+                      <div className="space-y-2">
+                        {formState.orderItems.map((item, idx) => (
+                          <div
+                            key={item.id || idx}
+                            className="flex flex-col gap-2.5 rounded-xl border border-white/10 bg-[#0B1222] p-2.5 sm:flex-row sm:items-center"
+                          >
+                            <div className="flex items-center gap-2 shrink-0">
+                              <span
+                                className={`flex h-7 w-7 items-center justify-center rounded-lg border font-mono text-xs font-bold ${
+                                  idx === 0
+                                    ? 'border-emerald-400/50 bg-emerald-400/15 text-emerald-300'
+                                    : 'border-white/12 bg-white/[0.04] text-slate-300'
+                                }`}
+                              >
+                                #{idx + 1}
+                              </span>
+                              {item.countryCode ? (
+                                <CountryFlag
+                                  code={item.countryCode}
+                                  colors={item.flagColors}
+                                  className="h-6 w-9 shrink-0 rounded border border-white/15 shadow-sm"
+                                />
+                              ) : (
+                                <div className="flex h-6 w-9 shrink-0 overflow-hidden rounded border border-white/15">
+                                  {(item.flagColors && item.flagColors.length > 0
+                                    ? item.flagColors
+                                    : ['#38BDF8', '#0EA5E9']
+                                  )
+                                    .slice(0, 3)
+                                    .map((hex, cIdx) => (
+                                      <span
+                                        key={`${hex}-${cIdx}`}
+                                        className="flex-1"
+                                        style={{ backgroundColor: hex }}
+                                      />
+                                    ))}
+                                </div>
+                              )}
+                            </div>
+
+                            <div className="grid flex-1 grid-cols-1 gap-2 sm:grid-cols-3">
+                              <input
+                                type="text"
+                                value={item.title}
+                                onChange={(e) =>
+                                  handleUpdateOrderItem(idx, { title: e.target.value })
+                                }
+                                placeholder="Nom (ex : France)"
+                                className="min-h-[34px] rounded-lg border border-white/12 bg-[#070A12] px-2.5 py-1 text-xs font-semibold text-white placeholder:text-slate-500 focus:border-sky-400 focus:outline-none"
+                              />
+                              <input
+                                type="text"
+                                value={item.subtitle ?? ''}
+                                onChange={(e) =>
+                                  handleUpdateOrderItem(idx, { subtitle: e.target.value })
+                                }
+                                placeholder="Sous-titre (ex : Europe de l’Ouest)"
+                                className="min-h-[34px] rounded-lg border border-white/12 bg-[#070A12] px-2.5 py-1 text-xs text-slate-200 placeholder:text-slate-500 focus:border-sky-400 focus:outline-none"
+                              />
+                              <input
+                                type="text"
+                                value={item.metricDisplay ?? ''}
+                                onChange={(e) =>
+                                  handleUpdateOrderItem(idx, { metricDisplay: e.target.value })
+                                }
+                                placeholder="Valeur révélation (ex : 68,5 millions hab.)"
+                                className="min-h-[34px] rounded-lg border border-white/12 bg-[#070A12] px-2.5 py-1 font-mono text-xs text-emerald-300 placeholder:text-slate-500 focus:border-sky-400 focus:outline-none"
+                              />
+                            </div>
+
+                            <div className="flex items-center justify-end gap-1 shrink-0">
+                              <button
+                                type="button"
+                                disabled={idx === 0}
+                                onClick={() => handleMoveOrderItem(idx, -1)}
+                                aria-label={`Monter l’élément ${idx + 1}`}
+                                className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/12 text-slate-300 hover:border-white/30 hover:text-white disabled:opacity-30 cursor-pointer"
+                              >
+                                <ArrowUp className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                disabled={idx === formState.orderItems.length - 1}
+                                onClick={() => handleMoveOrderItem(idx, 1)}
+                                aria-label={`Descendre l’élément ${idx + 1}`}
+                                className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/12 text-slate-300 hover:border-white/30 hover:text-white disabled:opacity-30 cursor-pointer"
+                              >
+                                <ArrowDown className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleRemoveOrderItem(idx)}
+                                aria-label={`Supprimer l’élément ${idx + 1}`}
+                                className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/12 text-slate-400 hover:border-rose-500/50 hover:text-rose-300 cursor-pointer"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 ) : (
                   <div className="space-y-3">

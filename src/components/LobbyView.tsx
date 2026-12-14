@@ -11,6 +11,7 @@ import {
   Play,
   Plus,
   Radio,
+  Search,
   SlidersHorizontal,
   Trophy,
   Tv,
@@ -18,7 +19,7 @@ import {
   Users,
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
-import { useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import {
   ALL_CATEGORIES,
   ALL_DIFFICULTIES,
@@ -26,13 +27,28 @@ import {
   THEME_GROUPS,
 } from '../shared/types.ts';
 import type {
+  PlayerInfo,
   QuestionDifficulty,
   RoomSettings,
   RoomStatePayload,
   StreamerWinnerEntry,
 } from '../shared/types.ts';
 import { LobbyChat } from './LobbyChat.tsx';
-import { LobbySettingsView } from './LobbySettingsView.tsx';
+
+const LobbySettingsView = lazy(() =>
+  import('./LobbySettingsView.tsx').then((m) => ({ default: m.LobbySettingsView })),
+);
+
+const DEFAULT_FALLBACK_SETTINGS: RoomSettings = {
+  questionCount: 15,
+  timePerQuestion: 20,
+  mediaTimeSec: 25,
+  speedBonus: true,
+  advanceMode: 'auto',
+  freeTextTolerance: 'permissive',
+  selectedCategories: [...ALL_CATEGORIES],
+  selectedDifficulties: [...ALL_DIFFICULTIES],
+};
 
 interface LobbyViewProps {
   room: RoomStatePayload;
@@ -40,6 +56,11 @@ interface LobbyViewProps {
   isHost: boolean;
   onUpdateSettings: (partial: Partial<RoomSettings>) => void;
   onKickPlayer: (targetPlayerId: string) => void;
+  onListLobbyPlayers?: (params: {
+    search?: string;
+    offset?: number;
+    limit?: number;
+  }) => Promise<{ ok: boolean; players: PlayerInfo[]; total: number }>;
   onSendChat: (text: string) => void;
   onToggleTwitchSim: () => void;
   canSimulateTwitchBots?: boolean;
@@ -134,6 +155,7 @@ export function LobbyView({
   isHost,
   onUpdateSettings,
   onKickPlayer,
+  onListLobbyPlayers,
   onSendChat,
   onToggleTwitchSim,
   canSimulateTwitchBots = false,
@@ -146,8 +168,14 @@ export function LobbyView({
   const [copiedLink, setCopiedLink] = useState(false);
   const [copiedViewerGuide, setCopiedViewerGuide] = useState(false);
   const [starting, setStarting] = useState(false);
+  const [allPlayersOpen, setAllPlayersOpen] = useState(false);
+  const [playerSearch, setPlayerSearch] = useState('');
+  const [extraPlayers, setExtraPlayers] = useState<PlayerInfo[] | null>(null);
+  const [extraPlayersTotal, setExtraPlayersTotal] = useState<number | null>(null);
+  const [loadingExtraPlayers, setLoadingExtraPlayers] = useState(false);
 
-  const [localSettings, setLocalSettings] = useState<RoomSettings>(room.settings);
+  const serverSettings = room.settings ?? DEFAULT_FALLBACK_SETTINGS;
+  const [localSettings, setLocalSettings] = useState<RoomSettings>(serverSettings);
   const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
   const pendingPatchRef = useRef<Partial<RoomSettings>>({});
   const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -155,7 +183,7 @@ export function LobbyView({
 
   useEffect(() => {
     if (!isHost || Object.keys(pendingPatchRef.current).length === 0) {
-      setLocalSettings(room.settings);
+      setLocalSettings(serverSettings);
     }
   }, [room.settings, isHost]);
 
@@ -244,8 +272,10 @@ export function LobbyView({
         : selectedDiffs.map((d) => difficultyLabels[d]).join(' · ');
 
   const isStreamerMode = room.mode === 'streamer';
+  const categoryCounts = room.categoryCounts ?? {};
+  const chatMessages = room.chat ?? [];
   const knownCatSet = new Set(ALL_CATEGORIES);
-  const extraCustomCats = Object.keys(room.categoryCounts).filter((c) => !knownCatSet.has(c));
+  const extraCustomCats = Object.keys(categoryCounts).filter((c) => !knownCatSet.has(c));
   const totalKnownCategories =
     THEME_GROUPS.reduce(
       (acc, g) =>
@@ -255,15 +285,52 @@ export function LobbyView({
     ) +
     extraCustomCats.filter((c) => !(isStreamerMode && STREAMER_DISABLED_CATEGORIES.has(c))).length;
 
-  const liveAvailableCount = room.availableQuestionsCount;
+  const liveAvailableCount = room.availableQuestionsCount ?? 0;
   const loadedQuestionCount = Math.min(localSettings.questionCount, liveAvailableCount);
 
   const hostPlayer = room.players.find((p) => p.isHost);
+  const hostNickname = room.hostNickname || hostPlayer?.nickname || 'l’hôte';
   const connectedCount =
     room.connectedPlayersCount ?? room.players.filter((p) => p.connected).length;
-  const userMessagesCount = room.chat.filter((m) => !m.system).length;
+  const userMessagesCount = chatMessages.filter((m) => !m.system).length;
   const winnerHistory = room.winnerHistory ?? [];
   const hideChoiceLive = localSettings.hideStreamerChoice !== false;
+
+  const fetchLobbyPlayersPage = async (opts: {
+    search?: string;
+    offset?: number;
+    append?: boolean;
+  }) => {
+    if (!onListLobbyPlayers) return;
+    setLoadingExtraPlayers(true);
+    try {
+      const res = await onListLobbyPlayers({
+        search: opts.search ?? playerSearch,
+        offset: opts.offset ?? 0,
+        limit: 48,
+      });
+      if (res.ok) {
+        setExtraPlayers((prev) =>
+          opts.append && prev ? [...prev, ...res.players] : res.players,
+        );
+        setExtraPlayersTotal(res.total);
+        setAllPlayersOpen(true);
+      }
+    } finally {
+      setLoadingExtraPlayers(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!allPlayersOpen || !onListLobbyPlayers) return;
+    const timer = setTimeout(() => {
+      void fetchLobbyPlayersPage({ search: playerSearch, offset: 0, append: false });
+    }, 220);
+    return () => clearTimeout(timer);
+  }, [playerSearch, allPlayersOpen, room.totalPlayersCount]);
+
+  const displayedPlayers =
+    allPlayersOpen && extraPlayers !== null ? extraPlayers : room.players;
 
   return (
     <main className="relative z-10 mx-auto w-full min-w-0 max-w-6xl flex-1 px-3.5 py-4 sm:px-6 sm:py-6 lg:py-8">
@@ -769,7 +836,7 @@ export function LobbyView({
                         </button>
                       ) : (
                         <p className="text-center text-xs text-slate-300 sm:text-left">
-                          En attente de <strong className="text-amber-400">{hostPlayer?.nickname || 'l’hôte'}</strong>...
+                          En attente de <strong className="text-amber-400">{hostNickname}</strong>...
                         </p>
                       )}
                     </div>
@@ -987,7 +1054,7 @@ export function LobbyView({
                   </div>
 
                   <ul className="mt-4 grid grid-cols-1 gap-2.5 sm:mt-5 sm:grid-cols-2 sm:gap-3 max-h-[340px] overflow-y-auto pr-1">
-                    {room.players.map((p) => {
+                    {displayedPlayers.map((p) => {
                       const isMe = p.id === currentPlayerId;
                       const initials = p.nickname.trim().slice(0, 2).toUpperCase();
                       const gradient = getAvatarGradient(p.nickname);
@@ -1044,9 +1111,70 @@ export function LobbyView({
                     })}
                   </ul>
                   {room.totalPlayersCount > room.players.length && (
-                    <p className="mt-3 text-center text-xs text-slate-400 tabular-nums">
-                      + {room.totalPlayersCount - room.players.length} autres joueurs prêts dans le salon
-                    </p>
+                    <div className="mt-3 space-y-2 border-t border-white/[0.07] pt-3">
+                      {!allPlayersOpen ? (
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <p className="text-xs text-slate-400 tabular-nums">
+                            + {room.totalPlayersCount - room.players.length} autres joueurs prêts dans le salon
+                          </p>
+                          {onListLobbyPlayers && (
+                            <button
+                              type="button"
+                              disabled={loadingExtraPlayers}
+                              onClick={() =>
+                                void fetchLobbyPlayersPage({ search: '', offset: 0, append: false })
+                              }
+                              className="inline-flex items-center gap-1.5 rounded-lg border border-sky-400/35 bg-sky-400/12 px-3 py-1.5 text-xs font-semibold text-sky-300 hover:bg-sky-400/20 cursor-pointer disabled:opacity-50"
+                            >
+                              <Search className="h-3.5 w-3.5" />
+                              <span>
+                                {loadingExtraPlayers
+                                  ? 'Chargement...'
+                                  : `Rechercher / voir tout (${room.totalPlayersCount})`}
+                              </span>
+                            </button>
+                          )}
+                        </div>
+                      ) : (
+                        <div className="flex flex-wrap items-center gap-2">
+                          <div className="relative min-w-[180px] flex-1">
+                            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                            <input
+                              type="text"
+                              value={playerSearch}
+                              onChange={(e) => setPlayerSearch(e.target.value)}
+                              placeholder="Rechercher un joueur par pseudo..."
+                              className="w-full rounded-lg border border-white/15 bg-[#070A10] py-1.5 pl-8 pr-3 text-xs text-white placeholder:text-slate-500 focus:border-sky-400 focus:outline-none"
+                            />
+                          </div>
+                          {extraPlayersTotal !== null &&
+                            extraPlayers &&
+                            extraPlayers.length < extraPlayersTotal && (
+                              <button
+                                type="button"
+                                disabled={loadingExtraPlayers}
+                                onClick={() =>
+                                  void fetchLobbyPlayersPage({
+                                    search: playerSearch,
+                                    offset: extraPlayers.length,
+                                    append: true,
+                                  })
+                                }
+                                className="rounded-lg border border-white/15 bg-white/5 px-2.5 py-1.5 text-xs font-semibold text-slate-200 hover:bg-white/10 cursor-pointer disabled:opacity-50"
+                              >
+                                Charger + ({extraPlayers.length}/{extraPlayersTotal})
+                              </button>
+                            )}
+                          <button
+                            type="button"
+                            onClick={() => setAllPlayersOpen(false)}
+                            className="rounded-lg border border-white/10 px-2.5 py-1.5 text-xs text-slate-400 hover:text-white cursor-pointer"
+                          >
+                            Aperçu ({room.players.length})
+                          </button>
+                        </div>
+                      )}
+                    </div>
                   )}
                 </section>
               )}
@@ -1058,7 +1186,7 @@ export function LobbyView({
                 }`}
               >
                 <LobbyChat
-                  messages={room.chat}
+                  messages={chatMessages}
                   currentPlayerId={currentPlayerId}
                   onSendMessage={onSendChat}
                   streamerMode={isStreamerMode}
@@ -1068,19 +1196,21 @@ export function LobbyView({
             </div>
           </motion.div>
         ) : (
-          <LobbySettingsView
-            room={room}
-            localSettings={localSettings}
-            isHost={isHost}
-            hostNickname={hostPlayer?.nickname || 'l’hôte'}
-            connectedPlayersCount={connectedCount}
-            saveStatus={saveStatus}
-            starting={starting}
-            startError={startError}
-            onBackToSalon={() => setViewMode('salon')}
-            onQueueUpdate={queueSettingsUpdate}
-            onStartGame={handleStart}
-          />
+          <Suspense fallback={<div className="mx-auto min-h-[50vh] max-w-4xl" />}>
+            <LobbySettingsView
+              room={room}
+              localSettings={localSettings}
+              isHost={isHost}
+              hostNickname={hostNickname}
+              connectedPlayersCount={connectedCount}
+              saveStatus={saveStatus}
+              starting={starting}
+              startError={startError}
+              onBackToSalon={() => setViewMode('salon')}
+              onQueueUpdate={queueSettingsUpdate}
+              onStartGame={handleStart}
+            />
+          </Suspense>
         )}
       </AnimatePresence>
     </main>
