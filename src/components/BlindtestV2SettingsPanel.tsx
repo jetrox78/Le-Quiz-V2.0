@@ -254,25 +254,15 @@ function AnalogVuMeter({
           </text>
         </svg>
 
-        {/* Animated Needle */}
+        {/* Animated Needle (static target angle on small/mobile screens to save battery) */}
         <motion.div
           initial={false}
           animate={
             active && !prefersReducedMotion
-              ? { rotate: [targetDeg, targetDeg - 2.5, targetDeg + 1.5, targetDeg] }
+              ? { rotate: targetDeg }
               : { rotate: targetDeg }
           }
-          transition={
-            active && !prefersReducedMotion
-              ? {
-                  rotate: {
-                    duration: 2.8,
-                    repeat: Infinity,
-                    ease: 'easeInOut',
-                  },
-                }
-              : { type: 'spring', stiffness: 180, damping: 20 }
-          }
+          transition={{ type: 'spring', stiffness: 180, damping: 20 }}
           style={{ transformOrigin: '50% 94%' }}
           className="pointer-events-none absolute inset-0"
         >

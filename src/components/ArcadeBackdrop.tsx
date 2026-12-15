@@ -1,5 +1,6 @@
 import { AnimatePresence, motion } from 'motion/react';
 import { useEffect, useRef } from 'react';
+import { isLowPowerDevice } from '../utils/perfMode.ts';
 
 export interface BackdropFlash {
   type: 'correct' | 'wrong';
@@ -43,17 +44,19 @@ export function ArcadeBackdrop({
     const canvas = canvasRef.current;
     if (!canvas) return;
     const prefersReduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const isMobilePerf = isLowPowerDevice();
+    const staticOnly = prefersReduced || isMobilePerf;
 
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
     let animId = 0;
+    let lastDrawTs = 0;
     const resize = () => {
       canvas.width = window.innerWidth;
       canvas.height = window.innerHeight;
     };
     resize();
-    window.addEventListener('resize', resize);
 
     const kinds: ShapeKind[] = streamerMode
       ? [
@@ -84,17 +87,18 @@ export function ArcadeBackdrop({
       ? ['#9146FF', '#C49BFF', '#A970FF', '#FBBF24', '#818CF8']
       : ['#FBBF24', '#38BDF8', '#34D399', '#FB7185'];
 
-    const glyphs: FloatingGlyph[] = Array.from({ length: 30 }, (_, i) => {
+    const glyphCount = isMobilePerf ? 14 : 26;
+    const glyphs: FloatingGlyph[] = Array.from({ length: glyphCount }, (_, i) => {
       const kind = kinds[i % kinds.length];
       const isSnowflake = kind === 'snowflake';
       const isCandyCane = kind === 'candyCane';
       return {
         x: Math.random() * canvas.width,
         y: Math.random() * canvas.height,
-        vx: isSnowflake ? (Math.random() - 0.5) * 0.14 : (Math.random() - 0.5) * 0.17,
+        vx: isSnowflake ? (Math.random() - 0.5) * 0.24 : (Math.random() - 0.5) * 0.28,
         vy: isSnowflake
-          ? 0.14 + Math.random() * 0.16
-          : -0.10 - Math.random() * 0.14,
+          ? 0.24 + Math.random() * 0.26
+          : -0.18 - Math.random() * 0.22,
         size: isSnowflake
           ? 13 + (i % 4) * 3.5
           : isCandyCane
@@ -102,8 +106,8 @@ export function ArcadeBackdrop({
             : 16 + (i % 4) * 7,
         rot: Math.random() * Math.PI * 2,
         vrot: isSnowflake
-          ? (Math.random() - 0.5) * 0.003
-          : (Math.random() - 0.5) * 0.0035,
+          ? (Math.random() - 0.5) * 0.005
+          : (Math.random() - 0.5) * 0.006,
         kind,
         color: isSnowflake
           ? streamerMode
@@ -226,13 +230,27 @@ export function ArcadeBackdrop({
       ctx.restore();
     };
 
-    const render = () => {
+    const drawStaticOnce = () => {
       ctx.clearRect(0, 0, canvas.width, canvas.height);
       for (const g of glyphs) {
-        if (!prefersReduced) {
+        drawGlyph(g);
+      }
+    };
+
+    const render = (ts = 0) => {
+      if (document.hidden) return;
+      if (ts && ts - lastDrawTs < 33) {
+        animId = requestAnimationFrame(render);
+        return;
+      }
+      lastDrawTs = ts;
+
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      for (const g of glyphs) {
+        if (!staticOnly) {
           if (g.kind === 'snowflake') {
-            g.swayPhase += 0.009;
-            g.x += g.vx + Math.sin(g.swayPhase) * 0.11;
+            g.swayPhase += 0.015;
+            g.x += g.vx + Math.sin(g.swayPhase) * 0.18;
           } else {
             g.x += g.vx;
           }
@@ -250,15 +268,38 @@ export function ArcadeBackdrop({
         }
         drawGlyph(g);
       }
-      if (!prefersReduced) {
+      if (!staticOnly) {
         animId = requestAnimationFrame(render);
       }
     };
 
-    render();
+    const handleResize = () => {
+      resize();
+      if (staticOnly) drawStaticOnce();
+    };
+
+    const handleVisibility = () => {
+      if (staticOnly) return;
+      cancelAnimationFrame(animId);
+      if (!document.hidden) {
+        lastDrawTs = 0;
+        animId = requestAnimationFrame(render);
+      }
+    };
+
+    window.addEventListener('resize', handleResize);
+    document.addEventListener('visibilitychange', handleVisibility);
+
+    if (staticOnly) {
+      drawStaticOnce();
+    } else {
+      animId = requestAnimationFrame(render);
+    }
+
     return () => {
       cancelAnimationFrame(animId);
-      window.removeEventListener('resize', resize);
+      window.removeEventListener('resize', handleResize);
+      document.removeEventListener('visibilitychange', handleVisibility);
     };
   }, [streamerMode]);
 
@@ -271,56 +312,56 @@ export function ArcadeBackdrop({
     >
       {streamerMode ? (
         <>
-          {/* Layered Twitch ambient mesh glows */}
+          {/* Layered Twitch ambient radial washes (zero CSS blur cost) */}
           <div
-            className="absolute -top-40 left-1/2 h-[540px] w-[820px] -translate-x-1/2 rounded-full opacity-55 blur-[120px] transition-all duration-500"
+            className="absolute -top-40 left-1/2 h-[640px] w-[960px] -translate-x-1/2 rounded-full opacity-55 transition-all duration-500"
             style={{
               background:
-                'radial-gradient(circle, rgba(145, 70, 255, 0.30) 0%, rgba(169, 112, 255, 0.14) 55%, transparent 80%)',
+                'radial-gradient(circle, rgba(145, 70, 255, 0.24) 0%, rgba(169, 112, 255, 0.10) 46%, transparent 72%)',
             }}
           />
           <div
-            className="absolute -bottom-44 -right-28 h-[480px] w-[600px] rounded-full opacity-45 blur-[120px] transition-all duration-500"
+            className="hidden sm:block absolute -bottom-44 -right-28 h-[560px] w-[700px] rounded-full opacity-45 transition-all duration-500"
             style={{
               background:
-                'radial-gradient(circle, rgba(119, 44, 232, 0.30) 0%, rgba(196, 155, 255, 0.08) 55%, transparent 75%)',
+                'radial-gradient(circle, rgba(119, 44, 232, 0.22) 0%, rgba(196, 155, 255, 0.06) 46%, transparent 72%)',
             }}
           />
           <div
-            className="absolute -bottom-36 -left-28 h-[420px] w-[520px] rounded-full opacity-35 blur-[120px] transition-all duration-500"
+            className="hidden sm:block absolute -bottom-36 -left-28 h-[500px] w-[620px] rounded-full opacity-35 transition-all duration-500"
             style={{
               background:
-                'radial-gradient(circle, rgba(99, 102, 241, 0.24) 0%, transparent 72%)',
+                'radial-gradient(circle, rgba(99, 102, 241, 0.18) 0%, transparent 70%)',
             }}
           />
           <div
             className="absolute inset-0 opacity-60"
             style={{
-              backgroundImage: 'radial-gradient(rgba(196, 181, 253, 0.15) 1px, transparent 1px)',
+              backgroundImage: 'radial-gradient(rgba(196, 181, 253, 0.14) 1px, transparent 1px)',
               backgroundSize: '28px 28px',
             }}
           />
         </>
       ) : (
         <>
-          {/* Subtle architectural mesh glows */}
+          {/* Subtle architectural radial washes (zero CSS blur cost) */}
           <div
-            className="absolute -top-40 left-1/2 h-[540px] w-[780px] -translate-x-1/2 rounded-full opacity-45 blur-[120px] transition-all duration-500"
+            className="absolute -top-40 left-1/2 h-[640px] w-[920px] -translate-x-1/2 rounded-full opacity-45 transition-all duration-500"
             style={{
               background:
-                'radial-gradient(circle, rgba(251, 191, 36, 0.22) 0%, rgba(56, 189, 248, 0.14) 55%, transparent 80%)',
+                'radial-gradient(circle, rgba(251, 191, 36, 0.16) 0%, rgba(56, 189, 248, 0.10) 48%, transparent 72%)',
             }}
           />
           <div
-            className="absolute -bottom-48 -right-32 h-[480px] w-[580px] rounded-full opacity-35 blur-[120px] transition-all duration-500"
+            className="hidden sm:block absolute -bottom-48 -right-32 h-[560px] w-[680px] rounded-full opacity-35 transition-all duration-500"
             style={{
-              background: 'radial-gradient(circle, rgba(56, 189, 248, 0.25) 0%, transparent 72%)',
+              background: 'radial-gradient(circle, rgba(56, 189, 248, 0.18) 0%, transparent 70%)',
             }}
           />
           <div
-            className="absolute -bottom-40 -left-32 h-[420px] w-[520px] rounded-full opacity-25 blur-[120px] transition-all duration-500"
+            className="hidden sm:block absolute -bottom-40 -left-32 h-[500px] w-[620px] rounded-full opacity-25 transition-all duration-500"
             style={{
-              background: 'radial-gradient(circle, rgba(16, 185, 129, 0.2) 0%, transparent 72%)',
+              background: 'radial-gradient(circle, rgba(16, 185, 129, 0.14) 0%, transparent 70%)',
             }}
           />
 
@@ -328,14 +369,14 @@ export function ArcadeBackdrop({
           <div
             className="absolute inset-0 opacity-60"
             style={{
-              backgroundImage: 'radial-gradient(rgba(148, 163, 184, 0.14) 1px, transparent 1px)',
+              backgroundImage: 'radial-gradient(rgba(148, 163, 184, 0.13) 1px, transparent 1px)',
               backgroundSize: '28px 28px',
             }}
           />
         </>
       )}
 
-      {/* Animated geometric quiz symbols */}
+      {/* Geometric quiz symbols (static on mobile, 30fps on desktop) */}
       <canvas
         ref={canvasRef}
         className={`absolute inset-0 h-full w-full transition-opacity duration-300 ${
@@ -378,7 +419,7 @@ export function ArcadeBackdrop({
             {!streamerMode && (
               <>
                 <div
-                  className="absolute inset-0"
+                  className="hidden sm:block absolute inset-0"
                   style={{
                     boxShadow:
                       flash.type === 'correct'
@@ -386,7 +427,7 @@ export function ArcadeBackdrop({
                         : 'inset 0 0 150px rgba(244, 63, 94, 0.68)',
                   }}
                 />
-                <div className="absolute inset-0 flex items-center justify-center">
+                <div className="hidden sm:flex absolute inset-0 items-center justify-center">
                   <motion.div
                     initial={{ scale: 0.3, opacity: 0.75 }}
                     animate={{ scale: 1.9, opacity: 0 }}

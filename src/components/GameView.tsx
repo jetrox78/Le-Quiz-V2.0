@@ -8,6 +8,7 @@ import {
   ORDER_MUSIC_CATEGORY,
 } from '../shared/types.ts';
 import type { PlayerInfo, PlayerRoundResult, RoomStatePayload } from '../shared/types.ts';
+import { isLowPowerDevice } from '../utils/perfMode.ts';
 import { soundFx } from '../utils/soundFx.ts';
 import { LeaderboardPanel } from './LeaderboardPanel.tsx';
 import { QuestionMedia } from './QuestionMedia.tsx';
@@ -31,7 +32,7 @@ interface GameViewProps {
   onUpdateOrderDraft: (questionId: string, orderedIds: string[]) => void;
   onNextQuestion: () => void;
   onCloseQuestion: () => void;
-  onSkipQuestion: () => void;
+  onSkipQuestion: () => Promise<boolean> | void;
   onOverrideAnswer: (targetPlayerId: string, isCorrect: boolean) => void;
   onListRevealResults?: (params: {
     search?: string;
@@ -67,6 +68,7 @@ export function GameView({
   const reveal = room.reveal;
   const me = myPlayerProp ?? room.players.find((p) => p.id === currentPlayerId) ?? null;
   const prefersReducedMotion = Boolean(useReducedMotion());
+  const [isMobilePerf] = useState(() => isLowPowerDevice());
 
   const [selectedOption, setSelectedOption] = useState<number | null>(null);
   const [freeDraft, setFreeDraft] = useState('');
@@ -117,11 +119,22 @@ export function GameView({
   }, [room.phase, reveal, myRevealResult]);
 
   useEffect(() => {
+    if (room.phase !== 'QUESTION' && room.phase !== 'REVEAL') {
+      return;
+    }
+    const tickMs =
+      room.phase === 'REVEAL'
+        ? 300
+        : isMobilePerf
+          ? 200
+          : 120;
     const interval = setInterval(() => {
-      setNowMs(Date.now() + clockOffsetRef.current);
-    }, 80);
+      if (!document.hidden) {
+        setNowMs(Date.now() + clockOffsetRef.current);
+      }
+    }, tickMs);
     return () => clearInterval(interval);
-  }, []);
+  }, [room.phase, isMobilePerf]);
 
   const remainingMs = useMemo(() => {
     if (room.phase === 'QUESTION' && room.questionEndsAt) {
@@ -162,7 +175,15 @@ export function GameView({
     }
 
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
+      if (
+        e.target instanceof HTMLInputElement ||
+        e.target instanceof HTMLTextAreaElement ||
+        e.target instanceof HTMLSelectElement ||
+        (e.target instanceof HTMLElement && e.target.isContentEditable)
+      ) {
+        return;
+      }
       const key = e.key.toUpperCase();
       const map: Record<string, number> = { '1': 0, A: 0, '2': 1, B: 1, '3': 2, C: 2, '4': 3, D: 3 };
       const idx = map[key];
@@ -176,20 +197,15 @@ export function GameView({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [room.phase, question, me?.hasAnsweredCurrent, selectedOption, onSubmitAnswer]);
 
-  if (!question) return null;
-
-  const isStreamerMode = room.mode === 'streamer';
-  const hideChoiceLive = isStreamerMode && room.settings?.hideStreamerChoice !== false;
   const hasAnswered =
     Boolean(me?.hasAnsweredCurrent) ||
     selectedOption !== null ||
     submittedFreeText !== null ||
     submittedOrderIds !== null;
-  const connectedCount = room.connectedPlayersCount ?? room.players.filter((p) => p.connected).length;
-  const answeredCount = room.answeredPlayersCount ?? room.players.filter((p) => p.hasAnsweredCurrent).length;
 
   useEffect(() => {
     if (
+      !question ||
       room.phase !== 'QUESTION' ||
       question.answerMode !== 'free' ||
       hasAnswered
@@ -204,7 +220,22 @@ export function GameView({
       onUpdateDraft(question.id, freeDraft);
     }, 700);
     return () => clearTimeout(timer);
-  }, [room.phase, question.id, question.answerMode, hasAnswered, freeDraft, remainingMs <= 600, onUpdateDraft]);
+  }, [
+    room.phase,
+    question?.id,
+    question?.answerMode,
+    hasAnswered,
+    freeDraft,
+    remainingMs <= 600,
+    onUpdateDraft,
+  ]);
+
+  if (!question) return null;
+
+  const isStreamerMode = room.mode === 'streamer';
+  const hideChoiceLive = isStreamerMode && room.settings?.hideStreamerChoice !== false;
+  const connectedCount = room.connectedPlayersCount ?? room.players.filter((p) => p.connected).length;
+  const answeredCount = room.answeredPlayersCount ?? room.players.filter((p) => p.hasAnsweredCurrent).length;
 
   const handleChooseOption = (idx: number) => {
     if (room.phase !== 'QUESTION' || hasAnswered) return;
@@ -244,7 +275,15 @@ export function GameView({
       return;
     }
     setSkipping(true);
-    onSkipQuestion();
+    Promise.resolve(onSkipQuestion())
+      .then((ok) => {
+        if (ok === false) {
+          setSkipping(false);
+        }
+      })
+      .catch(() => {
+        setSkipping(false);
+      });
   };
 
   const ringCircumference = 2 * Math.PI * 18;
@@ -495,12 +534,12 @@ export function GameView({
             {room.phase === 'QUESTION' && (
               <motion.div
                 animate={
-                  isUrgent && !prefersReducedMotion
+                  isUrgent && !prefersReducedMotion && !isMobilePerf
                     ? { scale: [1, 1.05, 1] }
                     : { scale: 1 }
                 }
                 transition={
-                  isUrgent && !prefersReducedMotion
+                  isUrgent && !prefersReducedMotion && !isMobilePerf
                     ? { duration: 0.75, repeat: Infinity, ease: 'easeInOut' }
                     : { duration: 0.15 }
                 }

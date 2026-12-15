@@ -28,10 +28,10 @@ export function HeaderBar({
 }: HeaderBarProps) {
   return (
     <header
-      className={`sticky top-0 z-20 w-full border-b backdrop-blur-md transition-colors ${
+      className={`sticky top-0 z-20 w-full border-b sm:backdrop-blur-md transition-colors ${
         streamerMode
-          ? 'border-[#9146FF]/25 bg-[#12101C]/92'
-          : 'border-white/10 bg-[#070A10]/35'
+          ? 'border-[#9146FF]/25 bg-[#12101C]/98 sm:bg-[#12101C]/92'
+          : 'border-white/10 bg-[#090C16]/96 sm:bg-[#070A10]/35'
       }`}
     >
       <div className="mx-auto flex w-full max-w-6xl items-center justify-between gap-2 px-3 py-2 sm:gap-6 sm:px-6 sm:py-3">

@@ -1,6 +1,7 @@
 import { AnimatePresence, motion } from 'motion/react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { RoomStatePayload } from '../shared/types.ts';
+import { isLowPowerDevice } from '../utils/perfMode.ts';
 import { soundFx } from '../utils/soundFx.ts';
 
 interface CountdownViewProps {
@@ -52,9 +53,12 @@ export function CountdownView({ room }: CountdownViewProps) {
   }, [room.serverTime]);
 
   useEffect(() => {
+    const tickMs = isLowPowerDevice() ? 85 : 50;
     const id = setInterval(() => {
-      setNowMs(Date.now() + clockOffsetRef.current);
-    }, 30);
+      if (!document.hidden) {
+        setNowMs(Date.now() + clockOffsetRef.current);
+      }
+    }, tickMs);
     return () => clearInterval(id);
   }, []);
 
@@ -112,13 +116,16 @@ export function CountdownView({ room }: CountdownViewProps) {
 
         {/* Big Animated Countdown Stage */}
         <div className="relative my-6 flex h-52 w-52 items-center justify-center sm:my-8 sm:h-72 sm:w-72">
-          {/* Dynamic ambient glow behind ring */}
+          {/* Dynamic ambient glow behind ring (pure radial gradient, zero CSS blur cost) */}
           <motion.div
             key={`glow-${currentStep}`}
             initial={{ scale: 0.85, opacity: isStreamerMode ? 0.15 : 0.45 }}
-            animate={{ scale: 1.08, opacity: isStreamerMode ? 0.35 : 1 }}
+            animate={{ scale: 1.08, opacity: isStreamerMode ? 0.35 : 0.9 }}
             transition={{ duration: 0.45, ease: 'easeOut' }}
-            className={`absolute inset-6 rounded-full blur-3xl transition-colors duration-300 ${style.glowClass}`}
+            className="absolute inset-2 rounded-full transition-colors duration-300"
+            style={{
+              background: `radial-gradient(circle, ${style.colorHex}33 0%, transparent 68%)`,
+            }}
           />
 
           {/* Expanding shockwave pulse per second */}

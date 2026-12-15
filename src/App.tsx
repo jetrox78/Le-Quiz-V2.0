@@ -443,6 +443,9 @@ function QuizClientApp() {
             ...(delta.revealPatch.totalResultsCount !== undefined
               ? { totalResultsCount: delta.revealPatch.totalResultsCount }
               : {}),
+            ...(delta.revealPatch.correctResultsCount !== undefined
+              ? { correctResultsCount: delta.revealPatch.correctResultsCount }
+              : {}),
             ...(delta.revealPatch.answeredChronosCount !== undefined
               ? { answeredChronosCount: delta.revealPatch.answeredChronosCount }
               : {}),
@@ -481,6 +484,8 @@ function QuizClientApp() {
           winnerHistory: delta.winnerHistory ?? prev.winnerHistory,
           isTwitchTestSim:
             delta.isTwitchTestSim !== undefined ? delta.isTwitchTestSim : prev.isTwitchTestSim,
+          isNormalTestBots:
+            delta.isNormalTestBots !== undefined ? delta.isNormalTestBots : prev.isNormalTestBots,
           twitchConnected:
             delta.twitchConnected !== undefined ? delta.twitchConnected : prev.twitchConnected,
           twitchStatusText: delta.twitchStatusText ?? prev.twitchStatusText,
@@ -989,8 +994,14 @@ function QuizClientApp() {
     socketRef.current?.emit('game:closeQuestion');
   };
 
-  const handleSkipQuestion = () => {
-    socketRef.current?.emit('game:skipQuestion');
+  const handleSkipQuestion = (): Promise<boolean> => {
+    const socket = socketRef.current;
+    if (!socket) return Promise.resolve(false);
+    return new Promise((resolve) => {
+      socket.emit('game:skipQuestion', (res?: { ok?: boolean }) => {
+        resolve(Boolean(res?.ok));
+      });
+    });
   };
 
   const handleOverrideAnswer = (targetPlayerId: string, isCorrect: boolean) => {
@@ -1003,6 +1014,10 @@ function QuizClientApp() {
 
   const handleToggleTwitchSim = () => {
     socketRef.current?.emit('room:toggleTwitchSim');
+  };
+
+  const handleToggleNormalBots = () => {
+    socketRef.current?.emit('room:toggleNormalBots');
   };
 
   const me = myPlayer ?? room?.players.find((p) => p.id === playerId) ?? null;
@@ -1082,6 +1097,7 @@ function QuizClientApp() {
               onListLobbyPlayers={handleListLobbyPlayers}
               onSendChat={handleSendChat}
               onToggleTwitchSim={handleToggleTwitchSim}
+              onToggleNormalBots={handleToggleNormalBots}
               canSimulateTwitchBots={
                 twitchAuth.connected && twitchAuth.user?.login?.toLowerCase() === 'jetrox_'
               }
@@ -1114,6 +1130,7 @@ function QuizClientApp() {
                 myPlayer={me}
                 isHost={isHost}
                 onPlayAgain={handlePlayAgain}
+                onListPlayers={handleListLobbyPlayers}
               />
             </Suspense>
           ) : null}
@@ -1121,7 +1138,7 @@ function QuizClientApp() {
       </AnimatePresence>
 
       <footer className="relative z-10 mx-auto w-full max-w-6xl px-3.5 pb-4 pt-2.5 sm:px-6 sm:pb-5 sm:pt-3">
-        <div className="relative mx-auto flex w-fit flex-wrap items-center justify-center gap-x-2 gap-y-1 rounded-full border border-white/10 bg-[#070A10]/45 px-3.5 py-1.5 text-[11px] text-slate-400 backdrop-blur-md sm:gap-x-2.5 sm:px-4 sm:text-xs">
+        <div className="relative mx-auto flex w-fit flex-wrap items-center justify-center gap-x-2 gap-y-1 rounded-full border border-white/10 bg-[#0B0F19]/96 px-3.5 py-1.5 text-[11px] text-slate-400 sm:bg-[#070A10]/45 sm:backdrop-blur-md sm:gap-x-2.5 sm:px-4 sm:text-xs">
           {/* Fine guirlande discrète le long du bord supérieur du badge copyright */}
           <svg
             viewBox="0 0 260 12"
@@ -1149,11 +1166,9 @@ function QuizClientApp() {
                 <circle
                   cx={bulb.cx}
                   cy={bulb.cy}
-                  r="2.6"
+                  r="2.4"
                   fill={bulb.fill}
                   fillOpacity="0.16"
-                  className="animate-pulse"
-                  style={{ animationDelay: bulb.delay, animationDuration: '3.6s' }}
                 />
                 <circle
                   cx={bulb.cx}

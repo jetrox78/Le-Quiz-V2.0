@@ -166,6 +166,25 @@ class SoundEngine {
     this.tone(180, 0.22, 'sawtooth', 0.06, 0.13, 140);
   }
 
+  public playDrumrollPulse(step: number) {
+    const freq = 180 + Math.min(8, Math.max(0, step)) * 22;
+    this.tone(freq, 0.06, 'triangle', 0.08, 0, freq * 0.85);
+  }
+
+  public playPodiumReveal(place: 1 | 2 | 3) {
+    if (place === 3) {
+      this.tone(392, 0.11, 'triangle', 0.12, 0);
+      this.tone(523.25, 0.22, 'triangle', 0.13, 0.09);
+      return;
+    }
+    if (place === 2) {
+      this.tone(493.88, 0.11, 'triangle', 0.12, 0);
+      this.tone(659.25, 0.24, 'triangle', 0.14, 0.09);
+      return;
+    }
+    this.playVictory();
+  }
+
   public playVictory() {
     const notes = [523.25, 659.25, 783.99, 1046.5, 783.99, 1046.5];
     const delays = [0, 0.1, 0.2, 0.3, 0.46, 0.58];

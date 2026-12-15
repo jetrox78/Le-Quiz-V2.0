@@ -13,8 +13,13 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const ROOT_DIR = path.resolve(__dirname, '..');
 const CACHE_DIR = path.resolve(process.cwd(), '.cache', 'language-audio');
-const memoryWavCache = new Map<string, Buffer>();
-const inFlightClips = new Map<string, Promise<Buffer>>();
+export interface CachedLanguageAudio {
+  buffer: Buffer;
+  mimeType: 'audio/mpeg' | 'audio/wav';
+}
+
+const memoryClipCache = new Map<string, CachedLanguageAudio>();
+const inFlightClips = new Map<string, Promise<CachedLanguageAudio>>();
 
 let cachedAudioAiKey: string | null = null;
 let cachedAudioAiClient: GoogleGenAI | null = null;
@@ -78,17 +83,32 @@ function ensureWavBuffer(raw: Buffer, mimeType?: string): Buffer {
   return wrapPcmAsWav(raw, sampleRate, 1, 16);
 }
 
-function findPrebuiltStaticClip(clipKey: string): string | null {
-  const candidates = [
+function findPrebuiltStaticClip(
+  clipKey: string,
+): { filePath: string; mimeType: 'audio/mpeg' | 'audio/wav' } | null {
+  const mp3Candidates = [
+    path.resolve(ROOT_DIR, 'public', 'media', 'language', `${clipKey}.mp3`),
+    path.resolve(ROOT_DIR, 'dist', 'media', 'language', `${clipKey}.mp3`),
+    path.resolve(process.cwd(), 'public', 'media', 'language', `${clipKey}.mp3`),
+    path.resolve(process.cwd(), 'dist', 'media', 'language', `${clipKey}.mp3`),
+    path.join(CACHE_DIR, `${clipKey}.mp3`),
+  ];
+  for (const candidate of mp3Candidates) {
+    if (fs.existsSync(candidate)) {
+      return { filePath: candidate, mimeType: 'audio/mpeg' };
+    }
+  }
+
+  const wavCandidates = [
     path.resolve(ROOT_DIR, 'public', 'media', 'language', `${clipKey}.wav`),
     path.resolve(ROOT_DIR, 'dist', 'media', 'language', `${clipKey}.wav`),
     path.resolve(process.cwd(), 'public', 'media', 'language', `${clipKey}.wav`),
     path.resolve(process.cwd(), 'dist', 'media', 'language', `${clipKey}.wav`),
     path.join(CACHE_DIR, `${clipKey}.wav`),
   ];
-  for (const candidate of candidates) {
+  for (const candidate of wavCandidates) {
     if (fs.existsSync(candidate)) {
-      return candidate;
+      return { filePath: candidate, mimeType: 'audio/wav' };
     }
   }
   return null;
@@ -186,17 +206,23 @@ async function generateWithFallback(
   throw lastErr;
 }
 
-async function generateAndCacheClip(spec: GuessLanguageTtsSpec): Promise<Buffer> {
-  const existingMem = memoryWavCache.get(spec.clipKey);
+async function generateAndCacheClip(spec: GuessLanguageTtsSpec): Promise<CachedLanguageAudio> {
+  const existingMem = memoryClipCache.get(spec.clipKey);
   if (existingMem) return existingMem;
 
-  const diskPath = findPrebuiltStaticClip(spec.clipKey);
-  if (diskPath) {
-    const fileBuf = await fsp.readFile(diskPath);
-    if (fileBuf.length > 44) {
+  const diskHit = findPrebuiltStaticClip(spec.clipKey);
+  if (diskHit) {
+    const fileBuf = await fsp.readFile(diskHit.filePath);
+    if (diskHit.mimeType === 'audio/mpeg' && fileBuf.length > 128) {
+      const entry: CachedLanguageAudio = { buffer: fileBuf, mimeType: 'audio/mpeg' };
+      memoryClipCache.set(spec.clipKey, entry);
+      return entry;
+    }
+    if (diskHit.mimeType === 'audio/wav' && fileBuf.length > 44) {
       const wavBuf = ensureWavBuffer(fileBuf, 'audio/wav');
-      memoryWavCache.set(spec.clipKey, wavBuf);
-      return wavBuf;
+      const entry: CachedLanguageAudio = { buffer: wavBuf, mimeType: 'audio/wav' };
+      memoryClipCache.set(spec.clipKey, entry);
+      return entry;
     }
   }
 
@@ -211,8 +237,9 @@ async function generateAndCacheClip(spec: GuessLanguageTtsSpec): Promise<Buffer>
 
   const rawBuf = Buffer.from(audioResult.data, 'base64');
   const wavBuf = ensureWavBuffer(rawBuf, audioResult.mimeType);
+  const entry: CachedLanguageAudio = { buffer: wavBuf, mimeType: 'audio/wav' };
 
-  memoryWavCache.set(spec.clipKey, wavBuf);
+  memoryClipCache.set(spec.clipKey, entry);
   try {
     await fsp.mkdir(CACHE_DIR, { recursive: true });
     const targetPath = path.join(CACHE_DIR, `${spec.clipKey}.wav`);
@@ -223,13 +250,13 @@ async function generateAndCacheClip(spec: GuessLanguageTtsSpec): Promise<Buffer>
     console.warn(`[language-audio] Could not persist cache file for ${spec.clipKey}:`, writeErr);
   }
 
-  return wavBuf;
+  return entry;
 }
 
 export function normalizeLanguageClipKey(rawParam: string): string {
   return rawParam
     .trim()
-    .replace(/\.wav$/i, '')
+    .replace(/\.(wav|mp3)$/i, '')
     .toLowerCase();
 }
 
@@ -242,12 +269,14 @@ export function getLanguageClipErrorStatus(err: unknown): number {
   return 503;
 }
 
-export async function getOrGenerateLanguageClipWav(rawClipKey: string): Promise<Buffer | null> {
+export async function getOrGenerateLanguageClip(
+  rawClipKey: string,
+): Promise<CachedLanguageAudio | null> {
   const clipKey = normalizeLanguageClipKey(rawClipKey);
   const spec = GUESS_LANGUAGE_SPECS_BY_KEY.get(clipKey);
   if (!spec) return null;
 
-  const mem = memoryWavCache.get(clipKey);
+  const mem = memoryClipCache.get(clipKey);
   if (mem) return mem;
 
   const pending = inFlightClips.get(clipKey);
@@ -260,9 +289,19 @@ export async function getOrGenerateLanguageClipWav(rawClipKey: string): Promise<
   return task;
 }
 
-export function sendWavWithRangeSupport(req: Request, res: Response, wavBuffer: Buffer): void {
-  const total = wavBuffer.length;
-  res.setHeader('Content-Type', 'audio/wav');
+export async function getOrGenerateLanguageClipWav(rawClipKey: string): Promise<Buffer | null> {
+  const clip = await getOrGenerateLanguageClip(rawClipKey);
+  return clip ? clip.buffer : null;
+}
+
+export function sendAudioWithRangeSupport(
+  req: Request,
+  res: Response,
+  audioBuffer: Buffer,
+  mimeType: 'audio/mpeg' | 'audio/wav' = 'audio/mpeg',
+): void {
+  const total = audioBuffer.length;
+  res.setHeader('Content-Type', mimeType);
   res.setHeader('Accept-Ranges', 'bytes');
   res.setHeader('Cache-Control', 'public, max-age=604800');
 
@@ -279,7 +318,7 @@ export function sendWavWithRangeSupport(req: Request, res: Response, wavBuffer: 
         end >= start &&
         start < total
       ) {
-        const chunk = wavBuffer.subarray(start, end + 1);
+        const chunk = audioBuffer.subarray(start, end + 1);
         res.status(206);
         res.setHeader('Content-Range', `bytes ${start}-${end}/${total}`);
         res.setHeader('Content-Length', chunk.length);
@@ -295,7 +334,11 @@ export function sendWavWithRangeSupport(req: Request, res: Response, wavBuffer: 
 
   res.status(200);
   res.setHeader('Content-Length', total);
-  res.send(wavBuffer);
+  res.send(audioBuffer);
+}
+
+export function sendWavWithRangeSupport(req: Request, res: Response, wavBuffer: Buffer): void {
+  sendAudioWithRangeSupport(req, res, wavBuffer, 'audio/wav');
 }
 
 const prewarmQueue: string[] = [];
@@ -310,9 +353,9 @@ async function drainPrewarmQueue(): Promise<void> {
       const nextKey = prewarmQueue.shift();
       if (!nextKey) continue;
       prewarmQueuedSet.delete(nextKey);
-      if (memoryWavCache.has(nextKey)) continue;
+      if (memoryClipCache.has(nextKey)) continue;
       try {
-        await getOrGenerateLanguageClipWav(nextKey);
+        await getOrGenerateLanguageClip(nextKey);
       } catch (err) {
         console.warn(`[language-audio] Prewarm skipped for ${nextKey}:`, err instanceof Error ? err.message : err);
       }
@@ -327,7 +370,7 @@ export function prewarmLanguageClips(clipKeys: string[]): void {
   for (const rawKey of clipKeys) {
     const clipKey = normalizeLanguageClipKey(rawKey);
     if (!GUESS_LANGUAGE_SPECS_BY_KEY.has(clipKey)) continue;
-    if (memoryWavCache.has(clipKey) || prewarmQueuedSet.has(clipKey)) continue;
+    if (memoryClipCache.has(clipKey) || prewarmQueuedSet.has(clipKey)) continue;
     prewarmQueuedSet.add(clipKey);
     prewarmQueue.push(clipKey);
   }

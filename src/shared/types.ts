@@ -448,6 +448,7 @@ export interface RevealPayload {
   orderResults?: OrderRevealResult[];
   playerResults: PlayerRoundResult[];
   totalResultsCount?: number;
+  correctResultsCount?: number;
   answeredChronosCount?: number;
   fastestResponder?: FastestResponderInfo | null;
   autoAdvanceAt?: number | null;
@@ -482,6 +483,7 @@ export interface RevealDeltaPatch {
   playerResults?: PlayerRoundResult[];
   fastestResponder?: FastestResponderInfo | null;
   totalResultsCount?: number;
+  correctResultsCount?: number;
   answeredChronosCount?: number;
   autoAdvanceAt?: number | null;
 }
@@ -510,6 +512,7 @@ export interface RoomDeltaPayload {
   hostNickname?: string;
   winnerHistory?: StreamerWinnerEntry[];
   isTwitchTestSim?: boolean;
+  isNormalTestBots?: boolean;
   twitchConnected?: boolean;
   twitchStatusText?: string;
   twitchViewerCount?: number;
@@ -528,6 +531,8 @@ export interface RoomStatePayload {
   twitchViewerCount?: number;
   twitchStreamLive?: boolean;
   isTwitchTestSim?: boolean;
+  canTestBots?: boolean;
+  isNormalTestBots?: boolean;
   phase: RoomPhase;
   settings?: RoomSettings;
   players: PlayerInfo[];

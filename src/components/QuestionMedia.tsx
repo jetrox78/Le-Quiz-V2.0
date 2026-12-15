@@ -14,6 +14,7 @@ import { motion, useReducedMotion } from 'motion/react';
 import React, { useEffect, useRef, useState } from 'react';
 import type { MediaType } from '../shared/types.ts';
 import { getPersistentMediaAudio } from '../utils/mediaAudioUnlock.ts';
+import { isLowPowerDevice } from '../utils/perfMode.ts';
 import { TalkingHeadAvatar } from './TalkingHeadAvatar.tsx';
 
 interface QuestionMediaProps {
@@ -87,6 +88,7 @@ export function QuestionMedia({
   presentation = 'default',
 }: QuestionMediaProps) {
   const prefersReducedMotion = Boolean(useReducedMotion());
+  const [isMobilePerf] = useState(() => isLowPowerDevice());
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -338,7 +340,7 @@ export function QuestionMedia({
     };
   }, [mediaType, audioBlocked, paused, playing, audioError]);
 
-  // Real-time 60fps high-DPI mirrored spectrum + peak caps + reactive ambient glow
+  // High-DPI mirrored spectrum + peak caps (runs only while playing/loading; throttled on mobile)
   useEffect(() => {
     if (mediaType !== 'audio') return;
     const canvas = canvasRef.current;
@@ -347,10 +349,21 @@ export function QuestionMedia({
     if (!ctx2d) return;
 
     let rafId = 0;
+    let lastDrawTs = 0;
+    let settleFramesLeft = !playing && !audioLoading ? 14 : 0;
+    const shouldAnimate = (playing || audioLoading) && !prefersReducedMotion;
+    const minFrameMs = isMobilePerf ? 42 : 16;
 
     const drawFrame = (ts: number) => {
+      if (shouldAnimate && document.hidden) return;
+      if (shouldAnimate && lastDrawTs > 0 && ts - lastDrawTs < minFrameMs) {
+        rafId = requestAnimationFrame(drawFrame);
+        return;
+      }
+      lastDrawTs = ts;
+
       const rect = canvas.getBoundingClientRect();
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const dpr = Math.min(window.devicePixelRatio || 1, isMobilePerf ? 1 : 2);
       const targetW = Math.max(220, Math.round(rect.width * dpr));
       const targetH = Math.max(44, Math.round(rect.height * dpr));
       if (canvas.width !== targetW || canvas.height !== targetH) {
@@ -371,6 +384,7 @@ export function QuestionMedia({
       const tSec = ts / 1000;
       const volScale = muted ? 0.25 : 0.35 + volume * 0.65;
       let energyAccum = 0;
+      let maxDelta = 0;
 
       for (let i = 0; i < BAR_COUNT; i++) {
         let targetVal = 0.08;
@@ -388,9 +402,10 @@ export function QuestionMedia({
         }
 
         const prev = bars[i] ?? 0.08;
-        const speed = targetVal > prev ? 0.38 : 0.15;
+        const speed = !playing && !audioLoading ? 0.42 : targetVal > prev ? 0.38 : 0.15;
         const nextVal = prev + (targetVal - prev) * speed;
         bars[i] = nextVal;
+        maxDelta = Math.max(maxDelta, Math.abs(targetVal - nextVal));
 
         const prevPeak = peaks[i] ?? nextVal;
         if (nextVal >= prevPeak) {
@@ -402,8 +417,8 @@ export function QuestionMedia({
         if (i < 16) energyAccum += nextVal;
       }
 
-      // Update GPU-accelerated ambient halo without React re-renders
-      if (ambientGlowRef.current) {
+      // Update GPU-accelerated ambient halo without React re-renders (desktop only)
+      if (ambientGlowRef.current && !isMobilePerf) {
         const avgBass = energyAccum / 16;
         const glowOpacity = playing
           ? Math.min(0.68, 0.2 + avgBass * 0.58)
@@ -513,22 +528,42 @@ export function QuestionMedia({
         ctx2d.fillRect(headX - 1 * dpr, 3 * dpr, 2 * dpr, h - 6 * dpr);
       }
 
-      rafId = requestAnimationFrame(drawFrame);
+      if (shouldAnimate) {
+        rafId = requestAnimationFrame(drawFrame);
+      } else if (settleFramesLeft > 0 && maxDelta > 0.01 && !prefersReducedMotion) {
+        settleFramesLeft -= 1;
+        rafId = requestAnimationFrame(drawFrame);
+      }
     };
 
+    const handleVisibility = () => {
+      if (!shouldAnimate) return;
+      cancelAnimationFrame(rafId);
+      if (!document.hidden) {
+        lastDrawTs = 0;
+        rafId = requestAnimationFrame(drawFrame);
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibility);
     rafId = requestAnimationFrame(drawFrame);
-    return () => cancelAnimationFrame(rafId);
+    return () => {
+      cancelAnimationFrame(rafId);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
   }, [
     mediaType,
     playing,
     audioLoading,
     currentTime,
     seekingTime,
+    hoverInfo?.pct,
     duration,
     volume,
     muted,
     streamerMode,
     prefersReducedMotion,
+    isMobilePerf,
   ]);
 
   if (mediaType === 'none' || !mediaUrl) return null;
@@ -1084,12 +1119,12 @@ export function QuestionMedia({
               : 'border-amber-400/28 bg-gradient-to-br from-[#141C2E]/95 via-[#0B101B] to-[#0E1626] shadow-[0_20px_50px_-20px_rgba(251,191,36,0.22)]'
         }`}
       >
-        {/* Ambient GPU-only audio-reactive radial halo (full player only) */}
+        {/* Ambient GPU-only audio-reactive radial halo (desktop full player only) */}
         {!isCompact && (
           <div
             ref={ambientGlowRef}
             aria-hidden="true"
-            className="pointer-events-none absolute -top-24 left-1/2 h-56 w-[440px] -translate-x-1/2 rounded-full blur-3xl transition-opacity duration-200 will-change-transform"
+            className="hidden sm:block pointer-events-none absolute -top-24 left-1/2 h-64 w-[480px] -translate-x-1/2 rounded-full transition-opacity duration-200 will-change-transform"
             style={{
               opacity: 0.14,
               background: streamerMode

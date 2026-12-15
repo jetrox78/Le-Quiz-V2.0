@@ -72,11 +72,12 @@ import {
 } from './server/adminStore.ts';
 import {
   getLanguageClipErrorStatus,
-  getOrGenerateLanguageClipWav,
+  getOrGenerateLanguageClip,
   prewarmLanguageClips,
-  sendWavWithRangeSupport,
+  sendAudioWithRangeSupport,
 } from './server/languageAudioService.ts';
 import { humographRouter } from './server/humograph/humographRouter.ts';
+import { checkModeration, sanitizeUserText } from './server/moderationFilter.ts';
 import {
   buildBlindtestV2QuestionsForGame,
   buildOrderMusicQuestionsForGame,
@@ -321,6 +322,8 @@ interface InternalRoom {
   reveal: RevealPayload | null;
   fullRevealResults?: PlayerRoundResult[];
   isTestRoom?: boolean;
+  canTestBots?: boolean;
+  isNormalTestBots?: boolean;
   isStarting?: boolean;
   isTwitchTestSim?: boolean;
   gameRunId?: string;
@@ -911,7 +914,7 @@ function getTargetPreviewPlayers(
         ? 30
         : 24;
   if (room.phase === 'LOBBY') {
-    return getLobbyPreviewPlayers(room, sortedAll, limit);
+    return getLobbyPreviewPlayers(room, limit);
   }
   return sortedAll
     .slice(0, limit)
@@ -985,19 +988,23 @@ function computePlayersDelta(
 
 function getLobbyPreviewPlayers(
   room: InternalRoom,
-  sortedAll: InternalPlayer[],
   limit = 24,
 ): PlayerInfo[] {
   const result: PlayerInfo[] = [];
-  const host = sortedAll.find((p) => p.isHost);
-  if (host) {
-    const hostRank = sortedAll.indexOf(host) + 1;
-    result.push(toCompactPlayerInfo(host, hostRank, room.submissions.has(host.id)));
+  let host: InternalPlayer | undefined;
+  for (const p of room.players.values()) {
+    if (p.isHost) {
+      host = p;
+      break;
+    }
   }
-  for (let i = 0; i < sortedAll.length && result.length < limit; i++) {
-    const p = sortedAll[i];
+  if (host) {
+    result.push(toCompactPlayerInfo(host, 1, room.submissions.has(host.id)));
+  }
+  for (const p of room.players.values()) {
+    if (result.length >= limit) break;
     if (host && p.id === host.id) continue;
-    result.push(toCompactPlayerInfo(p, i + 1, room.submissions.has(p.id)));
+    result.push(toCompactPlayerInfo(p, result.length + 1, room.submissions.has(p.id)));
   }
   return result;
 }
@@ -1092,6 +1099,9 @@ function buildRoomState(
     payload.twitchViewerCount = room.twitchViewerCount;
     payload.twitchStreamLive = room.twitchStreamLive;
     if (room.isTwitchTestSim) payload.isTwitchTestSim = true;
+  } else {
+    if (room.canTestBots) payload.canTestBots = true;
+    if (room.isNormalTestBots) payload.isNormalTestBots = true;
   }
 
   if (room.phase === 'QUESTION') {
@@ -2170,6 +2180,7 @@ async function startServer() {
           grant_type: 'authorization_code',
           redirect_uri: getRedirectUri('/auth/callback', req),
         }),
+        signal: AbortSignal.timeout(8000),
       });
 
       const tokenData = (await tokenResp.json()) as {
@@ -2186,6 +2197,7 @@ async function startServer() {
           Authorization: `Bearer ${tokenData.access_token}`,
           'Client-Id': clientId,
         },
+        signal: AbortSignal.timeout(8000),
       });
       const userJson = (await userResp.json()) as {
         data?: Array<{
@@ -2331,12 +2343,12 @@ async function startServer() {
 
   app.get('/api/media/language/:clipKey', async (req, res) => {
     try {
-      const wavBuf = await getOrGenerateLanguageClipWav(req.params.clipKey || '');
-      if (!wavBuf) {
+      const clip = await getOrGenerateLanguageClip(req.params.clipKey || '');
+      if (!clip) {
         res.status(404).send('Language audio clip not found');
         return;
       }
-      sendWavWithRangeSupport(req, res, wavBuf);
+      sendAudioWithRangeSupport(req, res, clip.buffer, clip.mimeType);
     } catch (err) {
       const status = getLanguageClipErrorStatus(err);
       console.error('[language-audio] Failed to serve language clip:', err);
@@ -2476,19 +2488,18 @@ async function startServer() {
   function emitLobbyPresenceNow(room: InternalRoom, forcePlayers = false) {
     if (!rooms.has(room.code) || room.phase !== 'LOBBY') return;
     room.lastLobbyPresenceAt = Date.now();
-    const sortedAll = getSortedRoomPlayers(room);
     let connectedPlayersCount = 0;
     let hostPlayer: InternalPlayer | undefined;
-    for (const p of sortedAll) {
+    for (const p of room.players.values()) {
       if (p.connected) connectedPlayersCount += 1;
       if (p.isHost && !hostPlayer) hostPlayer = p;
     }
-    const totalPlayersCount = sortedAll.length;
+    const totalPlayersCount = room.players.size;
     const countsSig = `${totalPlayersCount}:${connectedPlayersCount}:${hostPlayer?.id ?? ''}`;
     const countsChanged = countsSig !== room.lastLobbyCountsSig;
     room.lastLobbyCountsSig = countsSig;
 
-    const previewPlayers = getLobbyPreviewPlayers(room, sortedAll, 24);
+    const previewPlayers = getLobbyPreviewPlayers(room, 24);
     const sig = previewPlayers
       .map((p) => `${p.id}:${p.connected ? 1 : 0}:${p.isHost ? 1 : 0}:${p.avatarUrl ?? ''}`)
       .join(',');
@@ -2599,7 +2610,7 @@ async function startServer() {
 
   function scheduleQuestionProgressBroadcast(room: InternalRoom) {
     if (room.phase !== 'QUESTION') return;
-    const intervalMs = room.players.size >= 150 ? 750 : 600;
+    const intervalMs = room.players.size >= 150 ? 1100 : room.players.size >= 40 ? 800 : 600;
     const now = Date.now();
     const elapsed = now - (room.lastQuestionProgressAt ?? 0);
     if (elapsed >= intervalMs) {
@@ -3141,6 +3152,7 @@ async function startServer() {
           Authorization: `Bearer ${token}`,
           'Client-Id': clientId,
         },
+        signal: AbortSignal.timeout(8000),
       });
 
       if (resp.status === 429) {
@@ -3275,6 +3287,7 @@ async function startServer() {
                 Authorization: `Bearer ${token}`,
                 'Client-Id': clientId,
               },
+              signal: AbortSignal.timeout(8000),
             },
           );
           if (!resp.ok) return;
@@ -3349,10 +3362,15 @@ async function startServer() {
     };
   }
 
-  function enqueueLobbyTwitchChat(room: InternalRoom, chatEntry: ChatMessage) {
+  function enqueueBatchedChat(
+    room: InternalRoom,
+    chatEntry: ChatMessage,
+    maxHistory = 140,
+    keepHistory = 100,
+  ) {
     room.chat.push(chatEntry);
-    if (room.chat.length > 140) {
-      room.chat = room.chat.slice(-100);
+    if (room.chat.length > maxHistory) {
+      room.chat = room.chat.slice(-keepHistory);
     }
     if (!room.pendingChatBatch) {
       room.pendingChatBatch = [];
@@ -3378,24 +3396,31 @@ async function startServer() {
     if (!rooms.has(room.code)) return;
     const channelLogin = (room.streamerChannel || '').toLowerCase();
     const viewerId = `tw-${twMsg.twitchUserId}`;
-    const viewerNick = twMsg.displayName.slice(0, 20) || twMsg.login;
+    const viewerNick = sanitizeUserText(twMsg.displayName, 20) || twMsg.login;
     const isChannelHost = Boolean(channelLogin && twMsg.login.toLowerCase() === channelLogin);
     const resolvedAvatar =
       twitchAvatarCache.get(twMsg.twitchUserId) || getFallbackAvatarUrl(twMsg.login || viewerNick);
 
     if (room.phase === 'LOBBY') {
+      const cleanLobbyText = sanitizeUserText(twMsg.text, 200);
+      if (!cleanLobbyText) return;
+      if (!isChannelHost) {
+        if (!checkModeration(cleanLobbyText).allowed || !checkModeration(viewerNick).allowed) {
+          return;
+        }
+      }
       const chatEntry: ChatMessage = {
         id: generateId('twm'),
         playerId: viewerId,
         nickname: viewerNick,
         isHost: isChannelHost,
-        text: twMsg.text.slice(0, 200),
+        text: cleanLobbyText,
         timestamp: Date.now(),
         fromTwitch: true,
       };
-      enqueueLobbyTwitchChat(room, chatEntry);
+      enqueueBatchedChat(room, chatEntry);
 
-      if (!isChannelHost && /^!join\b/i.test(twMsg.text.trim()) && !room.players.has(viewerId)) {
+      if (!isChannelHost && /^!join\b/i.test(cleanLobbyText) && !room.players.has(viewerId)) {
         addPlayerToRoom(room, {
           id: viewerId,
           nickname: viewerNick,
@@ -3705,7 +3730,7 @@ async function startServer() {
       roomCode: room.code,
       mode: room.mode,
       streamerChannel: room.streamerChannel,
-      isTestGame: Boolean(room.isTestRoom || room.isTwitchTestSim),
+      isTestGame: Boolean(room.isTestRoom || room.isTwitchTestSim || room.isNormalTestBots),
       questionCount: room.deck.length,
       playedQuestionsCount: room.playedQuestionsCount ?? 0,
       categories: playedCategories,
@@ -3767,7 +3792,7 @@ async function startServer() {
     const languageClipKeys = room.deck
       .map((q) => {
         const match = typeof q.mediaUrl === 'string'
-          ? /\/api\/media\/language\/([^/?#]+?)(?:\.wav)?(?:[?#]|$)/i.exec(q.mediaUrl)
+          ? /\/api\/media\/language\/([^/?#]+?)(?:\.(?:wav|mp3))?(?:[?#]|$)/i.exec(q.mediaUrl)
           : null;
         return match?.[1] ?? null;
       })
@@ -4059,7 +4084,11 @@ async function startServer() {
       (acc, r) => (typeof r.responseTimeMs === 'number' ? acc + 1 : acc),
       0,
     );
-    const playerResults = allResults.slice(0, 25);
+    const correctResultsCount = allResults.reduce(
+      (acc, r) => (r.isCorrect ? acc + 1 : acc),
+      0,
+    );
+    const playerResults = allResults.slice(0, 15);
     const fastestResponder = computeFastestResponder(allResults);
 
     const autoAdvanceAt =
@@ -4109,6 +4138,7 @@ async function startServer() {
       orderResults,
       playerResults,
       totalResultsCount: allResults.length,
+      correctResultsCount,
       answeredChronosCount,
       fastestResponder,
       autoAdvanceAt,
@@ -4350,12 +4380,14 @@ async function startServer() {
   }
 
   function promoteNextHostIfNeeded(room: InternalRoom) {
-    if (room.isTestRoom) return;
+    if (room.isTestRoom || room.mode === 'streamer') return;
     const hasConnectedHost = Array.from(room.players.values()).some(
       (p) => p.isHost && p.connected,
     );
     if (hasConnectedHost) return;
-    const nextCandidate = Array.from(room.players.values()).find((p) => p.connected);
+    const nextCandidate = Array.from(room.players.values()).find(
+      (p) => p.connected && !p.isBot && !p.isTwitchViewer,
+    );
     if (nextCandidate) {
       for (const p of room.players.values()) p.isHost = false;
       nextCandidate.isHost = true;
@@ -4416,13 +4448,13 @@ async function startServer() {
     }
 
     const anyConnected = Array.from(room.players.values()).some(
-      (p) => !p.isTwitchViewer && p.connected,
+      (p) => !p.isTwitchViewer && !p.isBot && p.connected,
     );
     if (!anyConnected) {
       if (room.cleanupTimer) clearTimeout(room.cleanupTimer);
       room.cleanupTimer = setTimeout(() => {
         const stillEmpty = Array.from(room.players.values()).every(
-          (p) => p.isTwitchViewer || !p.connected,
+          (p) => p.isTwitchViewer || p.isBot || !p.connected,
         );
         if (stillEmpty) {
           clearRoomTimers(room);
@@ -4430,7 +4462,7 @@ async function startServer() {
           room.twitchClient?.close();
           rooms.delete(room.code);
         }
-      }, room.mode === 'streamer' ? 60 * 1000 : 15 * 60 * 1000);
+      }, room.mode === 'streamer' ? 5 * 60 * 1000 : 15 * 60 * 1000);
     } else if (room.cleanupTimer) {
       clearTimeout(room.cleanupTimer);
       room.cleanupTimer = undefined;
@@ -4555,18 +4587,28 @@ async function startServer() {
         { nickname }: { nickname: string },
         cb?: (res: { ok: boolean; error?: string; code?: string; playerId?: string }) => void,
       ) => {
-        const cleanNick = String(nickname || '').trim().slice(0, 20);
+        const cleanNick = sanitizeUserText(nickname, 20);
         if (cleanNick.length < 2) {
           cb?.({ ok: false, error: 'Le pseudo doit contenir au moins 2 caractères.' });
+          return;
+        }
+        if (!checkModeration(cleanNick).allowed) {
+          cb?.({
+            ok: false,
+            error: 'Ce pseudo contient un mot interdit ou inapproprié. Merci d’en choisir un autre.',
+          });
           return;
         }
 
         const code = generateRoomCode();
         const playerId = generateId('plr');
+        const canTestBots = cleanNick.toLowerCase() === 'jetroox78';
 
         const room: InternalRoom = {
           code,
           mode: 'normal',
+          canTestBots,
+          isNormalTestBots: false,
           phase: 'LOBBY',
           settings: {
             questionCount: 10,
@@ -4825,6 +4867,69 @@ async function startServer() {
       }));
     });
 
+    socket.on('room:toggleNormalBots', () => {
+      if (!currentRoomCode || !currentPlayerId) return;
+      const room = rooms.get(currentRoomCode);
+      if (!room || room.mode !== 'normal' || room.phase !== 'LOBBY' || room.isTestRoom) return;
+      if (!room.canTestBots) return;
+      const player = room.players.get(currentPlayerId);
+      if (!player?.isHost) return;
+
+      const next = !room.isNormalTestBots;
+      room.isNormalTestBots = next;
+      if (next) {
+        TEST_BOT_NAMES.forEach((name, idx) => {
+          const id = `bot-${String(idx + 1).padStart(3, '0')}`;
+          if (!room.players.has(id)) {
+            addPlayerToRoom(room, {
+              id,
+              nickname: name,
+              isHost: false,
+              isBot: true,
+              connected: true,
+              score: 0,
+              streak: 0,
+              lastDelta: 0,
+              hasAnsweredCurrent: false,
+              lastAnswerCorrect: null,
+              socketId: null,
+            });
+          }
+        });
+        appendSystemChat(
+          room,
+          'Mode test activé : 100 bots ont rejoint la partie.',
+        );
+      } else {
+        for (const [pid, p] of room.players) {
+          if (p.isBot) {
+            room.players.delete(pid);
+          }
+        }
+        room.leaderboardDirty = true;
+        appendSystemChat(
+          room,
+          'Mode test désactivé : les 100 bots ont quitté le salon.',
+        );
+      }
+
+      const sortedAll = getSortedRoomPlayers(room);
+      const connectedPlayersCount = sortedAll.filter((p) => p.connected).length;
+      const playersDelta = computePlayersDelta(
+        room,
+        getTargetPreviewPlayers(room, sortedAll),
+      );
+      broadcastDelta(room, (prevRev, rev) => ({
+        rev,
+        prevRev,
+        serverTime: Date.now(),
+        isNormalTestBots: next,
+        totalPlayersCount: sortedAll.length,
+        connectedPlayersCount,
+        ...(playersDelta ? { playersDelta } : {}),
+      }));
+    });
+
     socket.on(
       'room:join',
       (
@@ -4887,9 +4992,16 @@ async function startServer() {
           return;
         }
 
-        const cleanNick = String(nickname || '').trim().slice(0, 20);
+        const cleanNick = sanitizeUserText(nickname, 20);
         if (cleanNick.length < 2) {
           cb?.({ ok: false, error: 'Le pseudo doit contenir au moins 2 caractères.' });
+          return;
+        }
+        if (!checkModeration(cleanNick).allowed) {
+          cb?.({
+            ok: false,
+            error: 'Ce pseudo contient un mot interdit ou inapproprié. Merci d’en choisir un autre.',
+          });
           return;
         }
 
@@ -5251,8 +5363,21 @@ async function startServer() {
       }
       lastChatAt = now;
 
-      const clean = String(text || '').trim().slice(0, 280);
+      const clean = sanitizeUserText(text, 280);
       if (!clean) return;
+
+      if (!checkModeration(clean).allowed) {
+        emitToSocket(socket, 'chat:message', {
+          id: generateId('mod'),
+          playerId: 'system',
+          nickname: 'Modération',
+          isHost: false,
+          text: 'Message bloqué : merci de rester respectueux dans le chat.',
+          timestamp: now,
+          system: true,
+        });
+        return;
+      }
 
       const msg: ChatMessage = {
         id: generateId('msg'),
@@ -5262,9 +5387,13 @@ async function startServer() {
         text: clean,
         timestamp: now,
       };
-      room.chat.push(msg);
-      if (room.chat.length > 100) room.chat.shift();
-      emitToRoom(room.code, 'chat:message', msg);
+      if (room.players.size >= 15) {
+        enqueueBatchedChat(room, msg, 100, 100);
+      } else {
+        room.chat.push(msg);
+        if (room.chat.length > 100) room.chat.shift();
+        emitToRoom(room.code, 'chat:message', msg);
+      }
     });
 
     socket.on('game:start', async (cb?: (res: { ok: boolean; error?: string }) => void) => {
@@ -5600,7 +5729,11 @@ async function startServer() {
         }
 
         allResults.sort(compareRoundResults);
-        room.reveal.playerResults = allResults.slice(0, 25);
+        room.reveal.playerResults = allResults.slice(0, 15);
+        room.reveal.correctResultsCount = allResults.reduce(
+          (acc, r) => (r.isCorrect ? acc + 1 : acc),
+          0,
+        );
         room.reveal.fastestResponder = computeFastestResponder(allResults);
         room.leaderboardDirty = true;
         const sortedAll = getSortedRoomPlayers(room);
@@ -5615,6 +5748,7 @@ async function startServer() {
           revealPatch: {
             questionId: room.reveal!.questionId,
             playerResults: room.reveal!.playerResults,
+            correctResultsCount: room.reveal!.correctResultsCount,
             fastestResponder: room.reveal!.fastestResponder,
           },
           ...(playersDelta ? { playersDelta } : {}),

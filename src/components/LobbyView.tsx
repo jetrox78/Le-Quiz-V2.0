@@ -63,6 +63,7 @@ interface LobbyViewProps {
   }) => Promise<{ ok: boolean; players: PlayerInfo[]; total: number }>;
   onSendChat: (text: string) => void;
   onToggleTwitchSim: () => void;
+  onToggleNormalBots?: () => void;
   canSimulateTwitchBots?: boolean;
   onStartGame: () => Promise<void>;
   startError: string | null;
@@ -158,6 +159,7 @@ export function LobbyView({
   onListLobbyPlayers,
   onSendChat,
   onToggleTwitchSim,
+  onToggleNormalBots,
   canSimulateTwitchBots = false,
   onStartGame,
   startError,
@@ -354,10 +356,10 @@ export function LobbyView({
                 <section className="streamer-surface relative w-full overflow-hidden rounded-2xl">
                   <div
                     aria-hidden="true"
-                    className="pointer-events-none absolute -left-16 -top-24 h-64 w-80 rounded-full opacity-60 blur-3xl"
+                    className="pointer-events-none absolute -left-16 -top-24 h-72 w-96 rounded-full opacity-60"
                     style={{
                       background:
-                        'radial-gradient(circle, rgba(145,70,255,0.24) 0%, rgba(145,70,255,0) 70%)',
+                        'radial-gradient(circle, rgba(145,70,255,0.22) 0%, rgba(145,70,255,0) 68%)',
                     }}
                   />
 
@@ -879,18 +881,39 @@ export function LobbyView({
 
                     {/* Main Salon Actions */}
                     <div className="flex flex-col gap-2.5 border-t border-white/10 pt-3.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-3 sm:pt-4">
-                      <motion.button
-                        type="button"
-                        whileHover={!prefersReducedMotion ? { y: -1 } : undefined}
-                        whileTap={!prefersReducedMotion ? { scale: 0.97 } : undefined}
-                        onMouseEnter={() => void import('./LobbySettingsView.tsx')}
-                        onFocus={() => void import('./LobbySettingsView.tsx')}
-                        onClick={() => setViewMode('settings')}
-                        className="group inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/6 px-4 py-2.5 text-sm font-semibold text-white hover:border-amber-400/50 hover:bg-white/10 transition-colors cursor-pointer sm:w-auto"
-                      >
-                        <SlidersHorizontal className="h-4 w-4 shrink-0 text-amber-400 transition-transform duration-200 group-hover:rotate-12" />
-                        <span>{isHost ? 'Réglages de la partie' : 'Voir les réglages'}</span>
-                      </motion.button>
+                      <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
+                        <motion.button
+                          type="button"
+                          whileHover={!prefersReducedMotion ? { y: -1 } : undefined}
+                          whileTap={!prefersReducedMotion ? { scale: 0.97 } : undefined}
+                          onMouseEnter={() => void import('./LobbySettingsView.tsx')}
+                          onFocus={() => void import('./LobbySettingsView.tsx')}
+                          onClick={() => setViewMode('settings')}
+                          className="group inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-lg border border-white/15 bg-white/6 px-4 py-2.5 text-sm font-semibold text-white hover:border-amber-400/50 hover:bg-white/10 transition-colors cursor-pointer sm:w-auto whitespace-nowrap shrink-0"
+                        >
+                          <SlidersHorizontal className="h-4 w-4 shrink-0 text-amber-400 transition-transform duration-200 group-hover:rotate-12" />
+                          <span>{isHost ? 'Réglages de la partie' : 'Voir les réglages'}</span>
+                        </motion.button>
+
+                        {isHost && room.canTestBots && room.code !== 'TEST' && onToggleNormalBots && (
+                          <button
+                            type="button"
+                            onClick={onToggleNormalBots}
+                            aria-pressed={Boolean(room.isNormalTestBots)}
+                            title="Ajouter ou retirer 100 bots dans cette partie normale pour tester"
+                            className={`inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-lg border px-4 py-2.5 text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer sm:w-auto ${
+                              room.isNormalTestBots
+                                ? 'border-emerald-400/45 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/20'
+                                : 'arcade-btn-secondary'
+                            }`}
+                          >
+                            <Bot className="h-4 w-4 shrink-0" />
+                            <span>
+                              {room.isNormalTestBots ? '100 Bots : Actifs' : 'Mode test : 100 bots'}
+                            </span>
+                          </button>
+                        )}
+                      </div>
 
                       {isHost ? (
                         <button

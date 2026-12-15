@@ -608,7 +608,7 @@ export function LandingView({
         <motion.div
           initial={{ opacity: 0, y: -4 }}
           animate={{ opacity: 1, y: 0 }}
-          className="mb-5 w-full max-w-md rounded-xl border border-rose-500/40 bg-rose-500/15 px-4 py-3 text-center text-sm text-rose-200 backdrop-blur-md"
+          className="mb-5 w-full max-w-md rounded-xl border border-rose-500/40 bg-[#25101A] px-4 py-3 text-center text-sm text-rose-200"
         >
           {error}
         </motion.div>
@@ -821,7 +821,7 @@ export function LandingView({
                 {!prefersReducedMotion && (
                   <span
                     aria-hidden="true"
-                    className="relative z-10 flex h-3.5 items-end gap-[2px] opacity-75 transition-opacity group-hover:opacity-100"
+                    className="hidden sm:flex relative z-10 h-3.5 items-end gap-[2px] opacity-75 transition-opacity group-hover:opacity-100"
                   >
                     <motion.span
                       variants={{

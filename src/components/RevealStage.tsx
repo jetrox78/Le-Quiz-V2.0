@@ -363,14 +363,15 @@ export function RevealStage({
   })();
 
   const totalResultsCount = reveal.totalResultsCount ?? reveal.playerResults.length;
-  const chronosCount =
-    reveal.answeredChronosCount ??
-    reveal.playerResults.filter((r) => typeof r.responseTimeMs === 'number').length;
-  const hasCompleteResultsList = totalResultsCount <= reveal.playerResults.length;
   const exactCorrectCount = useMemo(
     () => reveal.playerResults.filter((r) => r.isCorrect).length,
     [reveal.playerResults],
   );
+  const correctResultsCount = reveal.correctResultsCount ?? exactCorrectCount;
+  const wrongResultsCount = Math.max(0, totalResultsCount - correctResultsCount);
+  const correctRatePct =
+    totalResultsCount > 0 ? Math.round((correctResultsCount / totalResultsCount) * 100) : 0;
+  const wrongRatePct = totalResultsCount > 0 ? 100 - correctRatePct : 0;
 
   // Stopwatch SVG dial progress for fastest responder
   const fastRatio = fastest
@@ -766,77 +767,87 @@ export function RevealStage({
                       </span>
                     </div>
 
-                    <div className="relative z-10 flex items-center justify-between gap-3">
-                      <div className="flex min-w-0 items-center gap-3">
-                        <motion.div
-                          initial={
-                            prefersReducedMotion ? false : { scale: 0.82, rotate: -4, opacity: 0 }
-                          }
-                          animate={{ scale: 1, rotate: 0, opacity: 1 }}
-                          transition={{ type: 'spring', stiffness: 420, damping: 24, delay: 0.06 }}
-                          className="relative shrink-0"
-                        >
-                          {fastestHasRealAvatar ? (
-                            <img
-                              src={fastest.avatarUrl}
-                              alt={fastest.nickname}
-                              referrerPolicy="no-referrer"
-                              onError={(e) => {
-                                if (e.currentTarget.dataset.fallback) return;
-                                e.currentTarget.dataset.fallback = '1';
-                                e.currentTarget.src = getFallbackAvatarSrc(
-                                  fastest.twitchLogin || fastest.nickname,
-                                );
-                              }}
-                              className="h-12 w-12 rounded-xl border border-[#ECCE82]/40 bg-[#0D111A] object-cover"
-                            />
-                          ) : (
-                            <div
-                              aria-hidden="true"
-                              className="metallic-monogram flex h-12 w-12 items-center justify-center rounded-xl font-display text-base font-extrabold tracking-wider text-slate-100"
-                            >
-                              {fastestInitials}
-                            </div>
-                          )}
-                          <motion.span
-                            aria-hidden="true"
-                            initial={prefersReducedMotion ? false : { scale: 0, y: 3 }}
-                            animate={{ scale: 1, y: 0 }}
-                            transition={{
-                              type: 'spring',
-                              stiffness: 480,
-                              damping: 22,
-                              delay: 0.16,
+                    <div className="relative z-10 flex items-start gap-3">
+                      <motion.div
+                        initial={
+                          prefersReducedMotion ? false : { scale: 0.82, rotate: -4, opacity: 0 }
+                        }
+                        animate={{ scale: 1, rotate: 0, opacity: 1 }}
+                        transition={{ type: 'spring', stiffness: 420, damping: 24, delay: 0.06 }}
+                        className="relative shrink-0"
+                      >
+                        {fastestHasRealAvatar ? (
+                          <img
+                            src={fastest.avatarUrl}
+                            alt={fastest.nickname}
+                            referrerPolicy="no-referrer"
+                            onError={(e) => {
+                              if (e.currentTarget.dataset.fallback) return;
+                              e.currentTarget.dataset.fallback = '1';
+                              e.currentTarget.src = getFallbackAvatarSrc(
+                                fastest.twitchLogin || fastest.nickname,
+                              );
                             }}
-                            className="metallic-gold-crest absolute -bottom-1 -right-1 flex h-5 w-5 items-center justify-center rounded-md"
+                            className="h-12 w-12 rounded-xl border border-[#ECCE82]/40 bg-[#0D111A] object-cover"
+                          />
+                        ) : (
+                          <div
+                            aria-hidden="true"
+                            className="metallic-monogram flex h-12 w-12 items-center justify-center rounded-xl font-display text-base font-extrabold tracking-wider text-slate-100"
                           >
-                            <Crown className="h-3 w-3 fill-current" />
-                          </motion.span>
-                        </motion.div>
-
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-1.5">
-                            <span className="truncate font-display text-base font-extrabold text-white sm:text-lg">
-                              {fastest.nickname}
-                            </span>
-                            {fastest.streak >= 2 && (
-                              <span className="inline-flex shrink-0 items-center gap-0.5 font-mono text-[11px] font-bold tabular-nums text-amber-300">
-                                <Flame className="h-3 w-3" />×{fastest.streak}
-                              </span>
-                            )}
+                            {fastestInitials}
                           </div>
-                          {fastest.twitchLogin && (
-                            <p className="truncate font-mono text-[11px] text-slate-400">
-                              @{fastest.twitchLogin}
-                            </p>
+                        )}
+                        <motion.span
+                          aria-hidden="true"
+                          initial={prefersReducedMotion ? false : { scale: 0, y: 3 }}
+                          animate={{ scale: 1, y: 0 }}
+                          transition={{
+                            type: 'spring',
+                            stiffness: 480,
+                            damping: 22,
+                            delay: 0.16,
+                          }}
+                          className="metallic-gold-crest absolute -bottom-1 -right-1 flex h-5 w-5 items-center justify-center rounded-md"
+                        >
+                          <Crown className="h-3 w-3 fill-current" />
+                        </motion.span>
+                      </motion.div>
+
+                      <div className="min-w-0 flex-1 pt-0.5">
+                        <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                          <span className="break-words font-display text-base font-extrabold leading-snug text-white sm:text-lg">
+                            {fastest.nickname}
+                          </span>
+                          {fastest.streak >= 2 && (
+                            <span className="inline-flex shrink-0 items-center gap-0.5 font-mono text-[11px] font-bold tabular-nums text-amber-300">
+                              <Flame className="h-3 w-3" />×{fastest.streak}
+                            </span>
                           )}
                         </div>
+                        {fastest.twitchLogin && (
+                          <p className="mt-0.5 break-all font-mono text-[11px] text-slate-400">
+                            @{fastest.twitchLogin}
+                          </p>
+                        )}
                       </div>
+                    </div>
+
+                    <div className="relative z-10 flex flex-wrap items-center justify-between gap-2.5 pt-0.5">
+                      <p
+                        className="min-w-0 flex-1 text-xs leading-relaxed text-slate-400"
+                        title={fastest.answerText}
+                      >
+                        Réponse :{' '}
+                        <strong className="break-words font-semibold text-emerald-300">
+                          {fastest.answerText}
+                        </strong>
+                      </p>
 
                       {/* Animated Stopwatch Dial + Chrono */}
-                      <div className="flex shrink-0 items-center gap-2 rounded-xl border border-white/[0.08] bg-[#060911] px-2.5 py-2">
+                      <div className="flex shrink-0 items-center gap-2 rounded-xl border border-white/[0.08] bg-[#060911] px-2.5 py-1.5">
                         <svg
-                          className="h-8 w-8 -rotate-90 shrink-0"
+                          className="h-7 w-7 -rotate-90 shrink-0"
                           viewBox="0 0 36 36"
                           aria-hidden="true"
                         >
@@ -866,21 +877,11 @@ export function RevealStage({
                             transition={{ duration: 0.6, delay: 0.1, ease: EASE_OUT_EXPO }}
                           />
                         </svg>
-                        <span className="font-mono text-lg font-extrabold tabular-nums text-[#ECCE82]">
+                        <span className="font-mono text-base font-extrabold tabular-nums text-[#ECCE82] sm:text-lg">
                           {formatChrono(animatedFastestMs)}
                         </span>
                       </div>
                     </div>
-
-                    <p
-                      className="relative z-10 truncate text-xs text-slate-400"
-                      title={fastest.answerText}
-                    >
-                      Réponse :{' '}
-                      <strong className="font-semibold text-emerald-300">
-                        {fastest.answerText}
-                      </strong>
-                    </p>
                   </div>
                 );
               })()
@@ -893,30 +894,25 @@ export function RevealStage({
               </div>
             )}
 
-            {/* Studio Round Telemetry Strip (Hairline-divided, zero pill spam) */}
+            {/* Studio Round Telemetry Strip (Good vs Bad Answer Rates) */}
             <div className="grid grid-cols-2 divide-x divide-white/[0.08] border-t border-white/[0.08] bg-[#070A12]/80">
               <div className="px-4 py-2.5">
-                <p className="text-[11px] text-slate-400">Participation</p>
-                <p className="mt-0.5 font-mono text-sm font-bold tabular-nums text-white">
-                  {totalResultsCount} réponse{totalResultsCount > 1 ? 's' : ''}
+                <p className="text-[11px] text-slate-400">Bonnes réponses</p>
+                <p className="mt-0.5 flex items-baseline gap-1.5 font-mono text-sm font-bold tabular-nums text-emerald-300">
+                  <span>{correctRatePct}%</span>
+                  <span className="text-[11px] font-medium text-slate-400">
+                    ({correctResultsCount}/{totalResultsCount})
+                  </span>
                 </p>
               </div>
               <div className="px-4 py-2.5">
-                {hasCompleteResultsList ? (
-                  <>
-                    <p className="text-[11px] text-slate-400">Réussite</p>
-                    <p className="mt-0.5 font-mono text-sm font-bold tabular-nums text-emerald-300">
-                      {exactCorrectCount} / {totalResultsCount}
-                    </p>
-                  </>
-                ) : (
-                  <>
-                    <p className="text-[11px] text-slate-400">Chronos mesurés</p>
-                    <p className="mt-0.5 font-mono text-sm font-bold tabular-nums text-amber-300">
-                      {chronosCount}
-                    </p>
-                  </>
-                )}
+                <p className="text-[11px] text-slate-400">Mauvaises réponses</p>
+                <p className="mt-0.5 flex items-baseline gap-1.5 font-mono text-sm font-bold tabular-nums text-rose-300">
+                  <span>{wrongRatePct}%</span>
+                  <span className="text-[11px] font-medium text-slate-400">
+                    ({wrongResultsCount}/{totalResultsCount})
+                  </span>
+                </p>
               </div>
             </div>
           </div>
