@@ -873,14 +873,19 @@ export function LobbySettingsView({
                   </div>
                 </div>
 
-                <div
-                  className="relative z-10 flex shrink-0 items-center gap-2"
-                  onClick={(e) => e.stopPropagation()}
-                >
+                <div className="relative z-10 flex shrink-0 items-center gap-2">
                   {isBlindtestV2 && !room.useCustomBankOnly && (
                     <button
                       type="button"
-                      onClick={() => setEditingBlindtestV2(true)}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setEditingBlindtestV2(true);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.stopPropagation();
+                        }
+                      }}
                       className={`inline-flex h-7 items-center gap-1 rounded-md border px-1.5 text-[10.5px] font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer active:scale-95 ${
                         isStreamerMode
                           ? 'border-[#9146FF]/40 bg-[#9146FF]/15 text-[#DDD6FE] hover:bg-[#9146FF]/28'
@@ -900,18 +905,10 @@ export function LobbySettingsView({
                     {count}
                   </span>
 
-                  <button
-                    type="button"
-                    disabled={!isHost || isDisabledForMode}
-                    onClick={() => toggleCategory(cat)}
-                    aria-label={`${enabled ? 'Désactiver' : 'Activer'} ${displayLabel}`}
-                    className="flex h-5 w-5 items-center justify-center cursor-pointer disabled:cursor-default"
-                  >
-                    <CategoryCheck
-                      checked={enabled}
-                      isStreamerMode={isStreamerMode}
-                    />
-                  </button>
+                  <CategoryCheck
+                    checked={enabled}
+                    isStreamerMode={isStreamerMode}
+                  />
                 </div>
               </div>
             );
@@ -1148,61 +1145,73 @@ export function LobbySettingsView({
                         const isActive = activePresetId === preset.id;
                         const isNewPreset = preset.id === 'new';
                         return (
-                          <motion.button
-                            key={preset.id}
-                            type="button"
-                            disabled={!isHost}
-                            whileTap={isHost && !prefersReducedMotion ? { scale: 0.95 } : undefined}
-                            onClick={() => applyPreset(preset)}
-                            className={`group relative inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                              isActive
-                                ? isStreamerMode
-                                  ? 'text-white'
-                                  : 'text-slate-950'
-                                : isNewPreset
-                                  ? 'border border-emerald-400/30 bg-emerald-400/10 text-emerald-300 hover:border-emerald-400/55 hover:text-emerald-200'
-                                  : 'border border-white/[0.08] bg-white/[0.025] text-slate-300 hover:border-white/20 hover:text-white'
-                            } ${isHost ? 'cursor-pointer' : 'cursor-default opacity-70'}`}
-                          >
-                            {isActive && (
-                              <motion.span
-                                layoutId="quick-preset-bg"
-                                transition={
-                                  prefersReducedMotion
-                                    ? { duration: 0 }
-                                    : { type: 'spring', stiffness: 460, damping: 32 }
+                          <span key={preset.id} className="contents">
+                            <motion.button
+                              type="button"
+                              disabled={!isHost}
+                              whileTap={isHost && !prefersReducedMotion ? { scale: 0.95 } : undefined}
+                              onClick={() => applyPreset(preset)}
+                              className={`group relative inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                                isActive
+                                  ? isStreamerMode
+                                    ? 'text-white'
+                                    : 'text-slate-950'
+                                  : isNewPreset
+                                    ? 'border border-emerald-400/30 bg-emerald-400/10 text-emerald-300 hover:border-emerald-400/55 hover:text-emerald-200'
+                                    : 'border border-white/[0.08] bg-white/[0.025] text-slate-300 hover:border-white/20 hover:text-white'
+                              } ${isHost ? 'cursor-pointer' : 'cursor-default opacity-70'}`}
+                            >
+                              {isActive && (
+                                <motion.span
+                                  layoutId="quick-preset-bg"
+                                  transition={
+                                    prefersReducedMotion
+                                      ? { duration: 0 }
+                                      : { type: 'spring', stiffness: 460, damping: 32 }
+                                  }
+                                  className={`absolute inset-0 rounded-lg ${
+                                    isStreamerMode ? 'bg-[#9146FF]' : 'bg-amber-400'
+                                  }`}
+                                />
+                              )}
+                              {isNewPreset && (
+                                <NewSparkleIcon
+                                  className={`relative z-10 h-2.5 w-2.5 shrink-0 transition-transform duration-300 ease-[cubic-bezier(0.34,1.56,0.64,1)] group-hover:rotate-90 group-hover:scale-110 ${
+                                    isActive
+                                      ? isStreamerMode
+                                        ? 'text-white'
+                                        : 'text-slate-950'
+                                      : 'text-emerald-300'
+                                  }`}
+                                />
+                              )}
+                              <span className="relative z-10">{preset.label}</span>
+                            </motion.button>
+
+                            {preset.id === 'all' && isHost && (
+                              <motion.button
+                                type="button"
+                                disabled={selectedSet.size === 0}
+                                whileTap={
+                                  selectedSet.size > 0 && !prefersReducedMotion
+                                    ? { scale: 0.95 }
+                                    : undefined
                                 }
-                                className={`absolute inset-0 rounded-lg ${
-                                  isStreamerMode ? 'bg-[#9146FF]' : 'bg-amber-400'
+                                onClick={deactivateAllCategories}
+                                title="Désélectionner toutes les catégories"
+                                className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                                  selectedSet.size > 0
+                                    ? 'border-rose-400/35 bg-rose-500/12 text-rose-200 hover:border-rose-400/60 hover:bg-rose-500/20 hover:text-white cursor-pointer'
+                                    : 'border-white/[0.06] bg-white/[0.02] text-slate-600 opacity-50 cursor-not-allowed'
                                 }`}
-                              />
+                              >
+                                <X className="h-3.5 w-3.5 shrink-0" />
+                                <span>Tout décocher</span>
+                              </motion.button>
                             )}
-                            {isNewPreset && (
-                              <NewSparkleIcon
-                                className={`relative z-10 h-2.5 w-2.5 shrink-0 transition-transform duration-300 ease-[cubic-bezier(0.34,1.56,0.64,1)] group-hover:rotate-90 group-hover:scale-110 ${
-                                  isActive
-                                    ? isStreamerMode
-                                      ? 'text-white'
-                                      : 'text-slate-950'
-                                    : 'text-emerald-300'
-                                }`}
-                              />
-                            )}
-                            <span className="relative z-10">{preset.label}</span>
-                          </motion.button>
+                          </span>
                         );
                       })}
-
-                      {isHost && selectedSet.size > 0 && (
-                        <motion.button
-                          type="button"
-                          whileTap={!prefersReducedMotion ? { scale: 0.95 } : undefined}
-                          onClick={deactivateAllCategories}
-                          className="h-8 rounded-lg px-2.5 text-xs font-medium text-slate-400 transition-colors hover:bg-white/[0.04] hover:text-white whitespace-nowrap shrink-0 cursor-pointer"
-                        >
-                          Vider
-                        </motion.button>
-                      )}
                     </div>
 
                     {/* Difficulty Toggles */}
