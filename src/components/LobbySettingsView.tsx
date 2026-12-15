@@ -14,7 +14,6 @@ import {
   SkipForward,
   SlidersHorizontal,
   SpellCheck,
-  Volume2,
   X,
   Zap,
 } from 'lucide-react';
@@ -1660,41 +1659,6 @@ export function LobbySettingsView({
                       onToggle={() =>
                         onQueueUpdate({
                           hideStreamerChoice: !(localSettings.hideStreamerChoice !== false),
-                        })
-                      }
-                    />
-                  </div>
-                )}
-
-                {/* Option mode normal : audio sur l'hôte uniquement */}
-                {!isStreamerMode && (
-                  <div className="flex items-center justify-between gap-3 px-3.5 py-3.5 transition-colors hover:bg-white/[0.015] sm:px-5">
-                    <div className="flex min-w-0 flex-1 items-center gap-3">
-                      <span
-                        className={`hidden h-8 w-8 shrink-0 items-center justify-center rounded-lg border transition-[transform,colors] duration-150 sm:flex ${
-                          localSettings.hostAudioOnly
-                            ? 'scale-100 border-amber-400/35 bg-amber-400/12 text-amber-300'
-                            : 'scale-95 border-white/10 bg-white/[0.03] text-slate-400'
-                        }`}
-                      >
-                        <Volume2 className="h-4 w-4" />
-                      </span>
-                      <div className="min-w-0 flex-1">
-                        <p className="text-sm font-bold text-white">
-                          Audio sur l’hôte uniquement
-                        </p>
-                        <p className="text-xs text-slate-400">
-                          Seul l’hôte lit et charge les sons (utile en stream à nombreux joueurs)
-                        </p>
-                      </div>
-                    </div>
-                    <ToggleSwitch
-                      checked={Boolean(localSettings.hostAudioOnly)}
-                      disabled={!isHost}
-                      accent="amber"
-                      onToggle={() =>
-                        onQueueUpdate({
-                          hostAudioOnly: !localSettings.hostAudioOnly,
                         })
                       }
                     />

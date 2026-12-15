@@ -2757,10 +2757,6 @@ async function startServer() {
       patch.hideStreamerChoice = next.hideStreamerChoice;
       changed = true;
     }
-    if (prev.hostAudioOnly !== next.hostAudioOnly) {
-      patch.hostAudioOnly = next.hostAudioOnly;
-      changed = true;
-    }
     if (prev.ravusMode !== next.ravusMode) {
       patch.ravusMode = next.ravusMode;
       changed = true;
@@ -4420,7 +4416,6 @@ async function startServer() {
         blindtestV2Genres: [...ALL_BLINDTEST_V2_GENRE_IDS],
         blindtestV2AnswerMode: 'mixed',
         blindtestV2GuessTarget: 'artist',
-        hostAudioOnly: false,
         ravusMode: false,
       },
       players,
@@ -4822,7 +4817,6 @@ async function startServer() {
             blindtestV2Genres: [...ALL_BLINDTEST_V2_GENRE_IDS],
             blindtestV2AnswerMode: 'mixed',
             blindtestV2GuessTarget: 'artist',
-            hostAudioOnly: false,
             ravusMode: false,
           },
           players: new Map(),
@@ -5337,9 +5331,6 @@ async function startServer() {
       }
       if (typeof partial.hideStreamerChoice === 'boolean') {
         room.settings.hideStreamerChoice = partial.hideStreamerChoice;
-      }
-      if (typeof partial.hostAudioOnly === 'boolean') {
-        room.settings.hostAudioOnly = room.mode === 'normal' ? partial.hostAudioOnly : false;
       }
       if (typeof partial.ravusMode === 'boolean') {
         room.settings.ravusMode = partial.ravusMode;
