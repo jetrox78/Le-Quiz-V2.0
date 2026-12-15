@@ -26,6 +26,8 @@ import {
   BLINDTEST_V2_GENRES,
   GUESS_LANGUAGE_CATEGORY,
   isBetaCategory,
+  isNewCategory,
+  NEW_CATEGORIES,
   ORDER_GENERAL_CATEGORY,
   ORDER_MUSIC_CATEGORY,
   STREAMER_DISABLED_CATEGORIES,
@@ -107,8 +109,25 @@ interface QuickPreset {
   categories: string[] | 'ALL';
 }
 
+const NEW_CATEGORY_STAGGER_INDEX = new Map<string, number>(
+  Array.from(NEW_CATEGORIES).map((cat, idx) => [cat, idx]),
+);
+
+function NewSparkleIcon({ className = 'h-2.5 w-2.5' }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 16 16" fill="currentColor" className={className} aria-hidden="true">
+      <path d="M8 0.8L9.85 6.15L15.2 8L9.85 9.85L8 15.2L6.15 9.85L0.8 8L6.15 6.15L8 0.8Z" />
+    </svg>
+  );
+}
+
 const QUICK_PRESETS: QuickPreset[] = [
   { id: 'all', label: 'Tout', categories: 'ALL' },
+  {
+    id: 'new',
+    label: 'Nouveautés',
+    categories: Array.from(NEW_CATEGORIES),
+  },
   {
     id: 'culture',
     label: 'Culture & Savoir',
@@ -360,12 +379,14 @@ export function LobbySettingsView({
   const [editingBlindtestV2, setEditingBlindtestV2] = useState(false);
   const [categorySearch, setCategorySearch] = useState('');
   const [onlyActiveFilter, setOnlyActiveFilter] = useState(false);
+  const hasSwitchedTabRef = useRef(false);
 
   const switchTab = (next: SettingsTab) => {
     if (next === activeTab) {
       if (next === 'categories') setEditingBlindtestV2(false);
       return;
     }
+    hasSwitchedTabRef.current = true;
     setTabDirection(next === 'rules' ? 1 : -1);
     setActiveTab(next);
     if (next === 'rules') setEditingBlindtestV2(false);
@@ -383,7 +404,10 @@ export function LobbySettingsView({
 
   const categoryCounts = room.categoryCounts ?? {};
   const knownCatSet = new Set(ALL_CATEGORIES);
-  const extraCustomCats = Object.keys(categoryCounts).filter((c) => !knownCatSet.has(c));
+  const extraCustomCats = useMemo(
+    () => Object.keys(categoryCounts).filter((c) => !knownCatSet.has(c)),
+    [categoryCounts],
+  );
 
   const allGroups: ThemeGroup[] = useMemo(
     () => [
@@ -707,6 +731,8 @@ export function LobbySettingsView({
             const isBlindtestV2 = cat === BLINDTEST_V2_CAT;
             const isOrderMusic = cat === ORDER_MUSIC_CATEGORY;
             const isBeta = isBetaCategory(cat);
+            const isNew = isNewCategory(cat);
+            const newStaggerIdx = NEW_CATEGORY_STAGGER_INDEX.get(cat) ?? 0;
 
             const displayLabel = isBlindtestV2
               ? 'Blindtest V2'
@@ -744,9 +770,15 @@ export function LobbySettingsView({
                     ? 'border-white/[0.04] bg-[#080B13]/40 opacity-40 cursor-not-allowed'
                     : enabled
                       ? isStreamerMode
-                        ? 'border-[#9146FF]/35 bg-[#19132B] hover:border-[#9146FF]/60 hover:bg-[#1E1734]'
-                        : 'border-white/[0.11] bg-[#121827] hover:border-amber-400/35 hover:bg-[#151D2F]'
-                      : 'border-white/[0.05] bg-[#080B13]/65 hover:border-white/15 hover:bg-[#0D121E]'
+                        ? isNew
+                          ? 'border-emerald-400/30 bg-[#19132B] hover:border-emerald-400/55 hover:bg-[#1E1734]'
+                          : 'border-[#9146FF]/35 bg-[#19132B] hover:border-[#9146FF]/60 hover:bg-[#1E1734]'
+                        : isNew
+                          ? 'border-emerald-400/25 bg-[#121827] hover:border-emerald-400/50 hover:bg-[#151D2F]'
+                          : 'border-white/[0.11] bg-[#121827] hover:border-amber-400/35 hover:bg-[#151D2F]'
+                      : isNew
+                        ? 'border-emerald-400/18 bg-[#080B13]/75 hover:border-emerald-400/40 hover:bg-[#0D121E]'
+                        : 'border-white/[0.05] bg-[#080B13]/65 hover:border-white/15 hover:bg-[#0D121E]'
                 } ${isHost && !isDisabledForMode ? 'cursor-pointer hover:translate-x-0.5 active:scale-[0.985]' : ''}`}
               >
                 {/* Inner vertical activation accent bar */}
@@ -765,16 +797,27 @@ export function LobbySettingsView({
                   />
                 )}
 
+                {/* Periodic staggered foil shimmer on highlighted new categories */}
+                {isNew && !isDisabledForMode && !prefersReducedMotion && (
+                  <span
+                    aria-hidden="true"
+                    style={{ animationDelay: `${newStaggerIdx * 0.45}s` }}
+                    className="lequiz-new-cat-sweep pointer-events-none absolute inset-y-0 left-0 w-12 bg-emerald-300"
+                  />
+                )}
+
                 <div className="relative z-10 flex min-w-0 flex-1 items-center gap-2.5">
                   {/* Recessed Illustration Socket */}
                   <span
                     aria-hidden="true"
-                    className={`flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-lg border transition-[transform,opacity,filter,background-color,border-color] duration-150 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:scale-105 group-hover:-rotate-3 ${
+                    className={`relative flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-lg border transition-[transform,opacity,filter,background-color,border-color] duration-150 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:scale-105 group-hover:-rotate-3 ${
                       enabled
                         ? isStreamerMode
                           ? 'lequiz-emoji-pop border-[#9146FF]/40 bg-[#1B1331]'
                           : 'lequiz-emoji-pop border-amber-400/30 bg-[#171B2A]'
-                        : 'border-white/[0.06] bg-[#070A11] opacity-50 grayscale-[55%] group-hover:opacity-90 group-hover:grayscale-0'
+                        : isNew
+                          ? 'border-emerald-400/20 bg-[#070A11] opacity-75 grayscale-[20%] group-hover:opacity-100 group-hover:grayscale-0'
+                          : 'border-white/[0.06] bg-[#070A11] opacity-50 grayscale-[55%] group-hover:opacity-90 group-hover:grayscale-0'
                     }`}
                   >
                     <CategoryIllustration
@@ -784,16 +827,38 @@ export function LobbySettingsView({
                   </span>
 
                   <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex items-center gap-1.5 min-w-0">
                       <span
                         className={`truncate text-[13px] leading-tight transition-colors duration-150 ${
                           enabled
                             ? 'font-semibold text-white'
-                            : 'font-medium text-slate-400 group-hover:text-slate-200'
+                            : isNew
+                              ? 'font-semibold text-slate-200 group-hover:text-white'
+                              : 'font-medium text-slate-400 group-hover:text-slate-200'
                         }`}
                       >
                         {displayLabel}
                       </span>
+                      {isNew && (
+                        <span
+                          className={`inline-flex shrink-0 items-center gap-1 rounded-[5px] border px-1.5 py-[1px] font-mono text-[9px] font-extrabold uppercase tracking-wider transition-colors duration-150 ${
+                            isDisabledForMode
+                              ? 'border-white/10 bg-white/[0.03] text-slate-500'
+                              : enabled
+                                ? 'border-emerald-400/45 bg-emerald-400/15 text-emerald-300'
+                                : 'border-emerald-400/30 bg-emerald-400/10 text-emerald-300/90 group-hover:border-emerald-400/50 group-hover:text-emerald-200'
+                          }`}
+                        >
+                          <NewSparkleIcon
+                            className={`h-2 w-2 shrink-0 transition-transform duration-300 ease-[cubic-bezier(0.34,1.56,0.64,1)] group-hover:rotate-90 group-hover:scale-125 ${
+                              !isDisabledForMode && !prefersReducedMotion
+                                ? 'lequiz-new-star-twinkle'
+                                : ''
+                            }`}
+                          />
+                          <span>Nouveau</span>
+                        </span>
+                      )}
                       {isBeta && !subtitleLabel && (
                         <span className="shrink-0 font-mono text-[10px] text-slate-500">
                           Bêta
@@ -859,10 +924,9 @@ export function LobbySettingsView({
   return (
     <motion.div
       key="lobby-settings"
-      initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, x: 18 }}
+      initial={prefersReducedMotion ? false : { opacity: 0.75, x: 10 }}
       animate={{ opacity: 1, x: 0 }}
-      exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, x: 14 }}
-      transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+      transition={{ duration: 0.12, ease: [0.16, 1, 0.3, 1] }}
       className="mx-auto w-full min-w-0 max-w-6xl space-y-4"
     >
       {/* Top Bar */}
@@ -1064,12 +1128,12 @@ export function LobbySettingsView({
               <motion.div
                 key="categories-panoramic"
                 initial={
-                  prefersReducedMotion
-                    ? { opacity: 0 }
-                    : { opacity: 0, x: tabDirection < 0 ? -12 : 12 }
+                  hasSwitchedTabRef.current && !prefersReducedMotion
+                    ? { opacity: 0.7, x: tabDirection < 0 ? -10 : 10 }
+                    : false
                 }
                 animate={{ opacity: 1, x: 0 }}
-                transition={{ duration: 0.14, ease: [0.16, 1, 0.3, 1] }}
+                transition={{ duration: 0.12, ease: [0.16, 1, 0.3, 1] }}
                 className="space-y-5"
               >
                 {/* Ergonomic Bar 1: Quick Presets + Deck Meter + Difficulties */}
@@ -1082,6 +1146,7 @@ export function LobbySettingsView({
                       </span>
                       {QUICK_PRESETS.map((preset) => {
                         const isActive = activePresetId === preset.id;
+                        const isNewPreset = preset.id === 'new';
                         return (
                           <motion.button
                             key={preset.id}
@@ -1089,12 +1154,14 @@ export function LobbySettingsView({
                             disabled={!isHost}
                             whileTap={isHost && !prefersReducedMotion ? { scale: 0.95 } : undefined}
                             onClick={() => applyPreset(preset)}
-                            className={`relative h-8 rounded-lg px-3 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                            className={`group relative inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
                               isActive
                                 ? isStreamerMode
                                   ? 'text-white'
                                   : 'text-slate-950'
-                                : 'border border-white/[0.08] bg-white/[0.025] text-slate-300 hover:border-white/20 hover:text-white'
+                                : isNewPreset
+                                  ? 'border border-emerald-400/30 bg-emerald-400/10 text-emerald-300 hover:border-emerald-400/55 hover:text-emerald-200'
+                                  : 'border border-white/[0.08] bg-white/[0.025] text-slate-300 hover:border-white/20 hover:text-white'
                             } ${isHost ? 'cursor-pointer' : 'cursor-default opacity-70'}`}
                           >
                             {isActive && (
@@ -1107,6 +1174,17 @@ export function LobbySettingsView({
                                 }
                                 className={`absolute inset-0 rounded-lg ${
                                   isStreamerMode ? 'bg-[#9146FF]' : 'bg-amber-400'
+                                }`}
+                              />
+                            )}
+                            {isNewPreset && (
+                              <NewSparkleIcon
+                                className={`relative z-10 h-2.5 w-2.5 shrink-0 transition-transform duration-300 ease-[cubic-bezier(0.34,1.56,0.64,1)] group-hover:rotate-90 group-hover:scale-110 ${
+                                  isActive
+                                    ? isStreamerMode
+                                      ? 'text-white'
+                                      : 'text-slate-950'
+                                    : 'text-emerald-300'
                                 }`}
                               />
                             )}

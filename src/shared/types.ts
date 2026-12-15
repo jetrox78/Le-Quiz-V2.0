@@ -119,6 +119,19 @@ export function isBetaCategory(category: string): boolean {
   return BETA_CATEGORIES.has(category);
 }
 
+export const NEW_CATEGORIES = new Set<string>([
+  MAP_COUNTRY_CATEGORY,
+  MATH_CATEGORY,
+  'Blindtest V2 (Bêta)',
+  ORDER_GENERAL_CATEGORY,
+  ORDER_MUSIC_CATEGORY,
+  GUESS_LANGUAGE_CATEGORY,
+]);
+
+export function isNewCategory(category: string): boolean {
+  return NEW_CATEGORIES.has(category);
+}
+
 export const ALL_CATEGORIES: string[] = THEME_GROUPS.flatMap((g) => g.categories);
 
 export interface DeezerTrackDto {

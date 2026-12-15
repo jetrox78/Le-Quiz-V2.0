@@ -20,7 +20,7 @@ import {
   Users,
 } from 'lucide-react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
-import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   ALL_CATEGORIES,
   ALL_DIFFICULTIES,
@@ -35,10 +35,7 @@ import type {
   StreamerWinnerEntry,
 } from '../shared/types.ts';
 import { LobbyChat } from './LobbyChat.tsx';
-
-const LobbySettingsView = lazy(() =>
-  import('./LobbySettingsView.tsx').then((m) => ({ default: m.LobbySettingsView })),
-);
+import { LobbySettingsView } from './LobbySettingsView.tsx';
 
 const DEFAULT_FALLBACK_SETTINGS: RoomSettings = {
   questionCount: 15,
@@ -184,6 +181,11 @@ export function LobbyView({
 }: LobbyViewProps) {
   const prefersReducedMotion = Boolean(useReducedMotion());
   const [viewMode, setViewMode] = useState<'salon' | 'settings'>('salon');
+  const hasSwitchedViewRef = useRef(false);
+  const switchViewMode = (next: 'salon' | 'settings') => {
+    hasSwitchedViewRef.current = true;
+    setViewMode(next);
+  };
   const [mobileTab, setMobileTab] = useState<'players' | 'chat'>('players');
   const [copiedCode, setCopiedCode] = useState(false);
   const [codeHover, setCodeHover] = useState(false);
@@ -210,11 +212,7 @@ export function LobbyView({
   }, [room.settings, isHost]);
 
   useEffect(() => {
-    const preloadTimer = setTimeout(() => {
-      void import('./LobbySettingsView.tsx');
-    }, 250);
     return () => {
-      clearTimeout(preloadTimer);
       if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
       if (savedBadgeTimerRef.current) clearTimeout(savedBadgeTimerRef.current);
     };
@@ -363,9 +361,13 @@ export function LobbyView({
       {viewMode === 'salon' ? (
         <motion.div
           key="lobby-salon"
-          initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, x: -12 }}
+          initial={
+            hasSwitchedViewRef.current && !prefersReducedMotion
+              ? { opacity: 0.75, x: -10 }
+              : false
+          }
           animate={{ opacity: 1, x: 0 }}
-          transition={{ duration: 0.14, ease: [0.16, 1, 0.3, 1] }}
+          transition={{ duration: 0.12, ease: [0.16, 1, 0.3, 1] }}
           className="w-full min-w-0 space-y-4 sm:space-y-5"
         >
             {/* FULL-WIDTH BANNER: STREAMER STUDIO OR NORMAL TICKET */}
@@ -476,9 +478,7 @@ export function LobbyView({
                         type="button"
                         whileHover={!prefersReducedMotion ? { y: -1 } : undefined}
                         whileTap={!prefersReducedMotion ? { scale: 0.97 } : undefined}
-                        onMouseEnter={() => void import('./LobbySettingsView.tsx')}
-                        onFocus={() => void import('./LobbySettingsView.tsx')}
-                        onClick={() => setViewMode('settings')}
+                        onClick={() => switchViewMode('settings')}
                         className="group streamer-btn-secondary inline-flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer sm:w-auto sm:text-sm"
                       >
                         <SlidersHorizontal className="h-4 w-4 shrink-0 text-[#ADADB8] transition-transform duration-200 group-hover:rotate-12 group-hover:text-white" />
@@ -939,9 +939,7 @@ export function LobbyView({
                           type="button"
                           whileHover={!prefersReducedMotion ? { y: -1 } : undefined}
                           whileTap={!prefersReducedMotion ? { scale: 0.97 } : undefined}
-                          onMouseEnter={() => void import('./LobbySettingsView.tsx')}
-                          onFocus={() => void import('./LobbySettingsView.tsx')}
-                          onClick={() => setViewMode('settings')}
+                          onClick={() => switchViewMode('settings')}
                           className="group inline-flex min-h-[42px] w-full items-center justify-center gap-2 rounded-lg border border-white/[0.12] bg-white/[0.04] px-4 py-2 text-sm font-semibold text-[#EFEFF1] transition-colors hover:border-white/25 hover:bg-white/[0.08] cursor-pointer sm:w-auto whitespace-nowrap shrink-0"
                         >
                           <SlidersHorizontal className="h-4 w-4 shrink-0 text-amber-400 transition-transform duration-200 group-hover:rotate-12" />
@@ -1146,9 +1144,7 @@ export function LobbyView({
                   {/* Categories & Difficulty shortcut */}
                   <button
                     type="button"
-                    onMouseEnter={() => void import('./LobbySettingsView.tsx')}
-                    onFocus={() => void import('./LobbySettingsView.tsx')}
-                    onClick={() => setViewMode('settings')}
+                    onClick={() => switchViewMode('settings')}
                     className="group flex min-w-0 items-center justify-between gap-3 px-4 py-3 text-left transition-colors hover:bg-white/[0.03] cursor-pointer sm:px-6"
                   >
                     <div className="min-w-0">
@@ -1595,29 +1591,19 @@ export function LobbyView({
             </div>
           </motion.div>
         ) : (
-          <Suspense
-            key="lobby-settings-suspense"
-            fallback={
-              <div className="mx-auto max-w-6xl space-y-4">
-                <div className="h-14 rounded-xl bg-white/[0.04]" />
-                <div className="h-[52vh] rounded-2xl border border-white/[0.08] bg-white/[0.02]" />
-              </div>
-            }
-          >
-            <LobbySettingsView
-              room={room}
-              localSettings={localSettings}
-              isHost={isHost}
-              hostNickname={hostNickname}
-              connectedPlayersCount={connectedCount}
-              saveStatus={saveStatus}
-              starting={starting}
-              startError={startError}
-              onBackToSalon={() => setViewMode('salon')}
-              onQueueUpdate={queueSettingsUpdate}
-              onStartGame={handleStart}
-            />
-          </Suspense>
+          <LobbySettingsView
+            room={room}
+            localSettings={localSettings}
+            isHost={isHost}
+            hostNickname={hostNickname}
+            connectedPlayersCount={connectedCount}
+            saveStatus={saveStatus}
+            starting={starting}
+            startError={startError}
+            onBackToSalon={() => switchViewMode('salon')}
+            onQueueUpdate={queueSettingsUpdate}
+            onStartGame={handleStart}
+          />
         )}
     </main>
   );

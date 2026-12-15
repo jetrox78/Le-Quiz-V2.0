@@ -4,13 +4,14 @@
  */
 
 import { RefreshCw, X } from 'lucide-react';
-import { AnimatePresence, motion } from 'motion/react';
+import { motion } from 'motion/react';
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { io, Socket } from 'socket.io-client';
 import { ArcadeBackdrop } from './components/ArcadeBackdrop.tsx';
 import type { BackdropFlash } from './components/ArcadeBackdrop.tsx';
 import { HeaderBar } from './components/HeaderBar.tsx';
 import { LandingView } from './components/LandingView.tsx';
+import { LobbyView } from './components/LobbyView.tsx';
 import type {
   ChatMessage,
   LobbyPresencePayload,
@@ -99,9 +100,6 @@ const HumographPage = lazy(() => import('./humograph/HumographPage.tsx'));
 const AdminDashboardView = lazy(() =>
   import('./components/AdminDashboardView.tsx').then((m) => ({ default: m.AdminDashboardView })),
 );
-const LobbyView = lazy(() =>
-  import('./components/LobbyView.tsx').then((m) => ({ default: m.LobbyView })),
-);
 const CountdownView = lazy(() =>
   import('./components/CountdownView.tsx').then((m) => ({ default: m.CountdownView })),
 );
@@ -182,17 +180,11 @@ function QuizClientApp() {
   const lastPlayersRevRef = useRef(0);
   const syncRequestedAtRef = useRef(0);
 
-  // Silent background prefetch so Landing stays light while Lobby/Game transitions remain instant
-  useEffect(() => {
-    const t = setTimeout(() => {
-      void import('./components/LobbyView.tsx');
-    }, 900);
-    return () => clearTimeout(t);
-  }, []);
-
+  // Silent background prefetch for game phases once inside a room
   useEffect(() => {
     if (!room) return;
     if (room.phase === 'LOBBY' || room.phase === 'COUNTDOWN') {
+      void import('./components/CountdownView.tsx');
       void import('./components/GameView.tsx');
     }
   }, [room?.phase]);
@@ -1216,85 +1208,80 @@ function QuizClientApp() {
         </div>
       )}
 
-      <AnimatePresence mode="wait">
-        <motion.div
-          key={viewKey}
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
-          transition={{ duration: 0.18 }}
-          className="flex w-full min-w-0 flex-1 flex-col"
-        >
-          {viewKey === 'landing' ? (
-            <LandingView
-              initialInviteCode={inviteCode}
-              twitchAuth={twitchAuth}
-              onRefreshTwitchAuth={refreshTwitchAuth}
-              onTwitchLogout={handleTwitchLogout}
-              onCreateRoom={handleCreateRoom}
-              onCreateStreamerRoom={handleCreateStreamerRoom}
-              onJoinRoom={handleJoinRoom}
-              onPreviewRoom={handlePreviewRoom}
-              onClearInvite={handleClearInvite}
-              error={error}
-              loading={loading}
+      <motion.div
+        key={viewKey}
+        initial={{ opacity: 0.7 }}
+        animate={{ opacity: 1 }}
+        transition={{ duration: 0.1, ease: [0.16, 1, 0.3, 1] }}
+        className="flex w-full min-w-0 flex-1 flex-col"
+      >
+        {viewKey === 'landing' ? (
+          <LandingView
+            initialInviteCode={inviteCode}
+            twitchAuth={twitchAuth}
+            onRefreshTwitchAuth={refreshTwitchAuth}
+            onTwitchLogout={handleTwitchLogout}
+            onCreateRoom={handleCreateRoom}
+            onCreateStreamerRoom={handleCreateStreamerRoom}
+            onJoinRoom={handleJoinRoom}
+            onPreviewRoom={handlePreviewRoom}
+            onClearInvite={handleClearInvite}
+            error={error}
+            loading={loading}
+          />
+        ) : viewKey === 'lobby' && room && playerId ? (
+          <LobbyView
+            room={room}
+            currentPlayerId={playerId}
+            isHost={isHost}
+            onUpdateSettings={handleUpdateSettings}
+            onKickPlayer={handleKickPlayer}
+            onListLobbyPlayers={handleListLobbyPlayers}
+            onSendChat={handleSendChat}
+            onToggleTwitchSim={handleToggleTwitchSim}
+            onToggleNormalBots={handleToggleNormalBots}
+            canSimulateTwitchBots={
+              twitchAuth.connected && twitchAuth.user?.login?.toLowerCase() === 'jetrox_'
+            }
+            onStartGame={handleStartGame}
+            startError={startError}
+          />
+        ) : viewKey === 'countdown' && room ? (
+          <Suspense fallback={<div className="min-h-[60vh]" />}>
+            <CountdownView room={room} />
+          </Suspense>
+        ) : viewKey === 'game' && room && playerId ? (
+          <Suspense fallback={<div className="min-h-[60vh]" />}>
+            <GameView
+              room={room}
+              currentPlayerId={playerId}
+              myPlayer={me}
+              myRevealResult={myRevealResult}
+              isHost={isHost}
+              onSubmitAnswer={handleSubmitAnswer}
+              onUpdateDraft={handleUpdateDraft}
+              onUpdateOrderDraft={handleUpdateOrderDraft}
+              onUpdateMapDraft={handleUpdateMapDraft}
+              onNextQuestion={handleNextQuestion}
+              onCloseQuestion={handleCloseQuestion}
+              onSkipQuestion={handleSkipQuestion}
+              onOverrideAnswer={handleOverrideAnswer}
+              onListRevealResults={handleListRevealResults}
             />
-          ) : viewKey === 'lobby' && room && playerId ? (
-            <Suspense fallback={<div className="min-h-[60vh]" />}>
-              <LobbyView
-                room={room}
-                currentPlayerId={playerId}
-                isHost={isHost}
-                onUpdateSettings={handleUpdateSettings}
-                onKickPlayer={handleKickPlayer}
-                onListLobbyPlayers={handleListLobbyPlayers}
-                onSendChat={handleSendChat}
-                onToggleTwitchSim={handleToggleTwitchSim}
-                onToggleNormalBots={handleToggleNormalBots}
-                canSimulateTwitchBots={
-                  twitchAuth.connected && twitchAuth.user?.login?.toLowerCase() === 'jetrox_'
-                }
-                onStartGame={handleStartGame}
-                startError={startError}
-              />
-            </Suspense>
-          ) : viewKey === 'countdown' && room ? (
-            <Suspense fallback={<div className="min-h-[60vh]" />}>
-              <CountdownView room={room} />
-            </Suspense>
-          ) : viewKey === 'game' && room && playerId ? (
-            <Suspense fallback={<div className="min-h-[60vh]" />}>
-              <GameView
-                room={room}
-                currentPlayerId={playerId}
-                myPlayer={me}
-                myRevealResult={myRevealResult}
-                isHost={isHost}
-                onSubmitAnswer={handleSubmitAnswer}
-                onUpdateDraft={handleUpdateDraft}
-                onUpdateOrderDraft={handleUpdateOrderDraft}
-                onUpdateMapDraft={handleUpdateMapDraft}
-                onNextQuestion={handleNextQuestion}
-                onCloseQuestion={handleCloseQuestion}
-                onSkipQuestion={handleSkipQuestion}
-                onOverrideAnswer={handleOverrideAnswer}
-                onListRevealResults={handleListRevealResults}
-              />
-            </Suspense>
-          ) : room && playerId ? (
-            <Suspense fallback={<div className="min-h-[60vh]" />}>
-              <PodiumView
-                room={room}
-                currentPlayerId={playerId}
-                myPlayer={me}
-                isHost={isHost}
-                onPlayAgain={handlePlayAgain}
-                onListPlayers={handleListLobbyPlayers}
-              />
-            </Suspense>
-          ) : null}
-        </motion.div>
-      </AnimatePresence>
+          </Suspense>
+        ) : room && playerId ? (
+          <Suspense fallback={<div className="min-h-[60vh]" />}>
+            <PodiumView
+              room={room}
+              currentPlayerId={playerId}
+              myPlayer={me}
+              isHost={isHost}
+              onPlayAgain={handlePlayAgain}
+              onListPlayers={handleListLobbyPlayers}
+            />
+          </Suspense>
+        ) : null}
+      </motion.div>
 
       <footer className="relative z-10 mx-auto w-full max-w-6xl px-3.5 pb-4 pt-2.5 sm:px-6 sm:pb-5 sm:pt-3">
         <div className="relative mx-auto flex w-fit flex-wrap items-center justify-center gap-x-2 gap-y-1 rounded-full border border-white/10 bg-[#0B0F19]/96 px-3.5 py-1.5 text-[11px] text-slate-400 sm:bg-[#070A10]/45 sm:backdrop-blur-md sm:gap-x-2.5 sm:px-4 sm:text-xs">
