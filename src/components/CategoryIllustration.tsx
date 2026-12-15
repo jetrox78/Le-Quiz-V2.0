@@ -1,5 +1,6 @@
 import {
   GUESS_LANGUAGE_CATEGORY,
+  MAP_COUNTRY_CATEGORY,
   MATH_CATEGORY,
   ORDER_GENERAL_CATEGORY,
   ORDER_MUSIC_CATEGORY,
@@ -129,6 +130,23 @@ export function CategoryIllustration({
           />
           {/* Subtle sphere rim */}
           <circle cx="15.2" cy="14.5" r="9.2" stroke="#BAE6FD" strokeWidth="1.2" strokeOpacity="0.6" />
+        </svg>
+      );
+
+    case MAP_COUNTRY_CATEGORY:
+      return (
+        <svg viewBox="0 0 32 32" fill="none" className={className} aria-hidden="true">
+          {/* Folded paper atlas panels */}
+          <path d="M4 8.5L11.5 6V23.5L4 26V8.5Z" fill="#EFE4CC" stroke="#6E5A43" strokeWidth="1.2" strokeLinejoin="round" />
+          <path d="M11.5 6L20.5 8.5V26L11.5 23.5V6Z" fill="#DFD1B4" stroke="#6E5A43" strokeWidth="1.2" strokeLinejoin="round" />
+          <path d="M20.5 8.5L28 6V23.5L20.5 26V8.5Z" fill="#F6EEDC" stroke="#6E5A43" strokeWidth="1.2" strokeLinejoin="round" />
+          {/* Continent patches */}
+          <path d="M6.2 12.2C7.8 11.4 9.5 12.2 9.8 13.8C10.1 15.2 8.6 17.5 7 17.2C5.8 16.9 5.3 13.1 6.2 12.2Z" fill="#34D399" />
+          <path d="M14 11.5C16.2 11 18.2 12.5 18.5 14.5C18.8 16.3 16.5 19.2 14.5 18.5C13.2 18 12.7 12.4 14 11.5Z" fill="#10B981" />
+          <path d="M22.2 13.2C24 12.5 25.8 13.6 26 15.2C26.2 16.9 24.4 18.4 22.8 17.6C21.6 17 21.3 13.8 22.2 13.2Z" fill="#34D399" />
+          {/* Red tactile pushpin */}
+          <line x1="16" y1="15.5" x2="16" y2="9.5" stroke="#3B2F23" strokeWidth="1.6" strokeLinecap="round" />
+          <circle cx="16" cy="8.2" r="3.2" fill="#EF4444" stroke="#FFFBEB" strokeWidth="1.2" />
         </svg>
       );
 

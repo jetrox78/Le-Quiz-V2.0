@@ -1,0 +1,1059 @@
+import { Check, Compass, LocateFixed, MapPin, Minus, Plus, Send, ZoomIn } from 'lucide-react';
+import { geoBounds, geoGraticule10, geoNaturalEarth1, geoPath } from 'd3-geo';
+import type { Feature, FeatureCollection, Geometry } from 'geojson';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { feature } from 'topojson-client';
+import type { GeometryCollection, Topology } from 'topojson-specification';
+import type { MapPinCoords, PlayerRoundResult, RoomPhase } from '../shared/types.ts';
+
+interface CountryShape {
+  id: string;
+  d: string;
+  feature: Feature<Geometry>;
+  svgBounds: [[number, number], [number, number]];
+}
+
+interface WorldAtlasData {
+  spherePath: string;
+  graticulePath: string;
+  countries: CountryShape[];
+  byId: Map<string, CountryShape>;
+  project: (lngLat: [number, number]) => [number, number] | null;
+  invert: (xy: [number, number]) => [number, number] | null;
+}
+
+const MAP_W = 960;
+const MAP_H = 500;
+const MIN_ZOOM = 1;
+const MAX_ZOOM = 16;
+
+let cachedAtlasPromise: Promise<WorldAtlasData> | null = null;
+let cachedAtlasSync: WorldAtlasData | null = null;
+
+function normalizeGeoId(raw: string | number | undefined | null): string {
+  if (raw === undefined || raw === null) return '';
+  const s = String(raw).trim();
+  if (/^\d+$/.test(s) && s.length < 3) return s.padStart(3, '0');
+  return s;
+}
+
+function loadWorldAtlas(): Promise<WorldAtlasData> {
+  if (cachedAtlasSync) return Promise.resolve(cachedAtlasSync);
+  if (cachedAtlasPromise) return cachedAtlasPromise;
+
+  cachedAtlasPromise = fetch('/assets/world-110m-v1.topo.json')
+    .then((res) => {
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      return res.json() as Promise<Topology<{ countries: GeometryCollection }>>;
+    })
+    .then((topo) => {
+      const fc = feature(topo, topo.objects.countries) as FeatureCollection<Geometry>;
+      const projection = geoNaturalEarth1().fitExtent(
+        [
+          [14, 14],
+          [MAP_W - 14, MAP_H - 14],
+        ],
+        fc,
+      );
+      const pathGen = geoPath(projection);
+      const spherePath = pathGen({ type: 'Sphere' }) || '';
+      const graticulePath = pathGen(geoGraticule10()) || '';
+
+      const countries: CountryShape[] = [];
+      const byId = new Map<string, CountryShape>();
+
+      for (const feat of fc.features) {
+        const d = pathGen(feat);
+        if (!d) continue;
+        const id = normalizeGeoId(feat.id);
+        const svgBounds = pathGen.bounds(feat);
+        const shape: CountryShape = { id, d, feature: feat, svgBounds };
+        countries.push(shape);
+        if (id) {
+          byId.set(id, shape);
+        }
+      }
+
+      const atlas: WorldAtlasData = {
+        spherePath,
+        graticulePath,
+        countries,
+        byId,
+        project: (lngLat) => {
+          const res = projection(lngLat);
+          return res ? [res[0], res[1]] : null;
+        },
+        invert: (xy) => {
+          if (!projection.invert) return null;
+          const res = projection.invert(xy);
+          return res ? [res[0], res[1]] : null;
+        },
+      };
+      cachedAtlasSync = atlas;
+      return atlas;
+    })
+    .catch((err) => {
+      cachedAtlasPromise = null;
+      throw err;
+    });
+
+  return cachedAtlasPromise;
+}
+
+interface ViewTransform {
+  k: number;
+  tx: number;
+  ty: number;
+}
+
+function clampTransform(k: number, tx: number, ty: number): ViewTransform {
+  const clampedK = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, k));
+  if (clampedK <= 1.001) {
+    return { k: 1, tx: 0, ty: 0 };
+  }
+  const padX = 36;
+  const padY = 24;
+  const minTx = MAP_W * (1 - clampedK) - padX;
+  const maxTx = padX;
+  const minTy = MAP_H * (1 - clampedK) - padY;
+  const maxTy = padY;
+  return {
+    k: clampedK,
+    tx: Math.max(minTx, Math.min(maxTx, tx)),
+    ty: Math.max(minTy, Math.min(maxTy, ty)),
+  };
+}
+
+function computeTargetCountryTransform(
+  atlas: WorldAtlasData,
+  countryId: string | undefined,
+): ViewTransform {
+  const norm = normalizeGeoId(countryId);
+  if (!norm) return { k: 1, tx: 0, ty: 0 };
+  const shape = atlas.byId.get(norm);
+  if (!shape) return { k: 1, tx: 0, ty: 0 };
+
+  const [[x0, y0], [x1, y1]] = shape.svgBounds;
+  if (
+    !Number.isFinite(x0) ||
+    !Number.isFinite(y0) ||
+    !Number.isFinite(x1) ||
+    !Number.isFinite(y1)
+  ) {
+    const [[lng0, lat0], [lng1, lat1]] = geoBounds(shape.feature);
+    const p = atlas.project([(lng0 + lng1) / 2, (lat0 + lat1) / 2]);
+    if (!p) return { k: 1, tx: 0, ty: 0 };
+    return clampTransform(2.5, MAP_W / 2 - p[0] * 2.5, MAP_H / 2 - p[1] * 2.5);
+  }
+
+  const bw = Math.max(8, x1 - x0);
+  const bh = Math.max(8, y1 - y0);
+  // If country wraps across antimeridian (e.g. Fiji / Russia), path bounds span nearly the full width
+  if (bw > MAP_W * 0.72) {
+    return { k: 1, tx: 0, ty: 0 };
+  }
+  const cx = (x0 + x1) / 2;
+  const cy = (y0 + y1) / 2;
+  const desiredScale = Math.min((MAP_W * 0.44) / bw, (MAP_H * 0.48) / bh);
+  const k = Math.max(1.45, Math.min(8.5, desiredScale));
+  return clampTransform(k, MAP_W / 2 - cx * k, MAP_H / 2 - cy * k);
+}
+
+function formatCoords(pin: MapPinCoords): string {
+  const latDir = pin.lat >= 0 ? 'N' : 'S';
+  const lngDir = pin.lng >= 0 ? 'E' : 'O';
+  return `${Math.abs(pin.lat).toFixed(2)}° ${latDir}, ${Math.abs(pin.lng).toFixed(2)}° ${lngDir}`;
+}
+
+interface WorldMapPinStageProps {
+  questionId: string;
+  phase: RoomPhase;
+  hasAnswered: boolean;
+  streamerMode?: boolean;
+  submittedPin?: MapPinCoords | null;
+  revealTargetCountryId?: string;
+  revealTargetCountryName?: string;
+  revealPlayerResults?: PlayerRoundResult[];
+  currentPlayerId?: string;
+  myRevealResult?: PlayerRoundResult | null;
+  remainingMs?: number;
+  onUpdateMapDraft?: (questionId: string, pin: MapPinCoords | null) => void;
+  onSubmitMapPin?: (pin: MapPinCoords) => void;
+}
+
+export function WorldMapPinStage({
+  questionId,
+  phase,
+  hasAnswered,
+  submittedPin,
+  revealTargetCountryId,
+  revealTargetCountryName,
+  revealPlayerResults,
+  currentPlayerId,
+  myRevealResult,
+  remainingMs,
+  onUpdateMapDraft,
+  onSubmitMapPin,
+}: WorldMapPinStageProps) {
+  const [atlas, setAtlas] = useState<WorldAtlasData | null>(() => cachedAtlasSync);
+  const [loadError, setLoadError] = useState(false);
+
+  const [view, setView] = useState<ViewTransform>({ k: 1, tx: 0, ty: 0 });
+  const [draftPin, setDraftPin] = useState<MapPinCoords | null>(submittedPin ?? null);
+  const [hoveredCountryId, setHoveredCountryId] = useState<string | null>(null);
+  const [hoveredRevealResult, setHoveredRevealResult] = useState<PlayerRoundResult | null>(null);
+  const [loupeState, setLoupeState] = useState<{
+    active: boolean;
+    clientX: number;
+    clientY: number;
+    mapX: number;
+    mapY: number;
+    pin: MapPinCoords;
+  } | null>(null);
+
+  const svgRef = useRef<SVGSVGElement | null>(null);
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const pointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
+  const dragModeRef = useRef<'none' | 'pan' | 'pin' | 'pinch'>('none');
+  const dragStartRef = useRef<{
+    clientX: number;
+    clientY: number;
+    tx: number;
+    ty: number;
+    k: number;
+    moved: boolean;
+    pinchDist: number;
+    pinchMidX: number;
+    pinchMidY: number;
+  }>({
+    clientX: 0,
+    clientY: 0,
+    tx: 0,
+    ty: 0,
+    k: 1,
+    moved: false,
+    pinchDist: 0,
+    pinchMidX: 0,
+    pinchMidY: 0,
+  });
+
+  const viewRef = useRef(view);
+  viewRef.current = view;
+  const lastDraftSentRef = useRef<string>('');
+
+  useEffect(() => {
+    let cancelled = false;
+    loadWorldAtlas()
+      .then((data) => {
+        if (!cancelled) setAtlas(data);
+      })
+      .catch(() => {
+        if (!cancelled) setLoadError(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Reset local state when question changes
+  useEffect(() => {
+    setDraftPin(submittedPin ?? null);
+    setLoupeState(null);
+    setHoveredRevealResult(null);
+    lastDraftSentRef.current = '';
+    if (phase === 'QUESTION') {
+      setView({ k: 1, tx: 0, ty: 0 });
+    }
+  }, [questionId]);
+
+  // Sync submittedPin if updated externally
+  useEffect(() => {
+    if (submittedPin) {
+      setDraftPin(submittedPin);
+    }
+  }, [submittedPin]);
+
+  // Auto-focus target country when entering REVEAL
+  useEffect(() => {
+    if (phase === 'REVEAL' && atlas && revealTargetCountryId) {
+      setLoupeState(null);
+      setView(computeTargetCountryTransform(atlas, revealTargetCountryId));
+    }
+  }, [phase, atlas, revealTargetCountryId]);
+
+  // Debounced map draft sync so pin auto-submits if timer expires
+  useEffect(() => {
+    if (phase !== 'QUESTION' || hasAnswered || !onUpdateMapDraft || !draftPin) return;
+    const key = `${questionId}:${draftPin.lat}:${draftPin.lng}`;
+    if (lastDraftSentRef.current === key) return;
+
+    const urgent = typeof remainingMs === 'number' && remainingMs <= 900;
+    if (urgent) {
+      lastDraftSentRef.current = key;
+      onUpdateMapDraft(questionId, draftPin);
+      return;
+    }
+
+    const timer = setTimeout(() => {
+      lastDraftSentRef.current = key;
+      onUpdateMapDraft(questionId, draftPin);
+    }, 650);
+    return () => clearTimeout(timer);
+  }, [phase, hasAnswered, questionId, draftPin, remainingMs, onUpdateMapDraft]);
+
+  const canInteract = phase === 'QUESTION' && !hasAnswered;
+  const activePin: MapPinCoords | null =
+    phase === 'REVEAL'
+      ? (myRevealResult?.mapPin ?? submittedPin ?? draftPin)
+      : (submittedPin ?? draftPin);
+
+  const activePinSvg = useMemo(() => {
+    if (!atlas || !activePin) return null;
+    return atlas.project([activePin.lng, activePin.lat]);
+  }, [atlas, activePin]);
+
+  // Convert client pointer position to base SVG coordinates [0..MAP_W, 0..MAP_H] (untransformed map coords)
+  const clientToSvgViewBox = useCallback((clientX: number, clientY: number): [number, number] | null => {
+    const svg = svgRef.current;
+    if (!svg) return null;
+    const rect = svg.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return null;
+    const vbX = ((clientX - rect.left) / rect.width) * MAP_W;
+    const vbY = ((clientY - rect.top) / rect.height) * MAP_H;
+    return [vbX, vbY];
+  }, []);
+
+  const viewBoxToMapCoords = useCallback((vbX: number, vbY: number, v: ViewTransform): [number, number] => {
+    return [(vbX - v.tx) / v.k, (vbY - v.ty) / v.k];
+  }, []);
+
+  const invertMapToPin = useCallback(
+    (mapX: number, mapY: number): MapPinCoords | null => {
+      if (!atlas) return null;
+      const clampedX = Math.max(14, Math.min(MAP_W - 14, mapX));
+      const clampedY = Math.max(14, Math.min(MAP_H - 14, mapY));
+      const lngLat = atlas.invert([clampedX, clampedY]);
+      if (!lngLat) return null;
+      const [lng, lat] = lngLat;
+      if (!Number.isFinite(lat) || !Number.isFinite(lng) || lat < -86 || lat > 86 || lng < -180 || lng > 180) {
+        return null;
+      }
+      return {
+        lat: Math.round(lat * 1000) / 1000,
+        lng: Math.round(lng * 1000) / 1000,
+      };
+    },
+    [atlas],
+  );
+
+  const zoomAtSvgPoint = useCallback((factor: number, vbX: number, vbY: number) => {
+    setView((prev) => {
+      const nextK = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, prev.k * factor));
+      const ratio = nextK / prev.k;
+      const nextTx = vbX - (vbX - prev.tx) * ratio;
+      const nextTy = vbY - (vbY - prev.ty) * ratio;
+      return clampTransform(nextK, nextTx, nextTy);
+    });
+  }, []);
+
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el || !atlas) return;
+
+    const onNativeWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+
+      const vb = clientToSvgViewBox(e.clientX, e.clientY);
+      if (!vb) return;
+
+      let dy = e.deltaY;
+      if (e.deltaMode === 1) dy *= 16;
+      else if (e.deltaMode === 2) dy *= 240;
+      if (dy === 0) return;
+
+      const clampedDy = Math.max(-180, Math.min(180, dy));
+      const factor = Math.exp(-clampedDy * 0.0022);
+      zoomAtSvgPoint(factor, vb[0], vb[1]);
+    };
+
+    el.addEventListener('wheel', onNativeWheel, { passive: false });
+    return () => {
+      el.removeEventListener('wheel', onNativeWheel);
+    };
+  }, [atlas, clientToSvgViewBox, zoomAtSvgPoint]);
+
+  const handlePointerDown = useCallback(
+    (e: React.PointerEvent<SVGSVGElement>) => {
+      if (e.button !== 0 && e.pointerType === 'mouse') return;
+      const svg = svgRef.current;
+      if (!svg) return;
+      try {
+        svg.setPointerCapture(e.pointerId);
+      } catch {
+        // ignore
+      }
+
+      pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      const pointers = Array.from(pointersRef.current.values());
+
+      if (pointers.length >= 2) {
+        dragModeRef.current = 'pinch';
+        setLoupeState(null);
+        const dx = pointers[1].x - pointers[0].x;
+        const dy = pointers[1].y - pointers[0].y;
+        const midClientX = (pointers[0].x + pointers[1].x) / 2;
+        const midClientY = (pointers[0].y + pointers[1].y) / 2;
+        const vbMid = clientToSvgViewBox(midClientX, midClientY) ?? [MAP_W / 2, MAP_H / 2];
+        dragStartRef.current = {
+          clientX: midClientX,
+          clientY: midClientY,
+          tx: viewRef.current.tx,
+          ty: viewRef.current.ty,
+          k: viewRef.current.k,
+          moved: true,
+          pinchDist: Math.max(10, Math.hypot(dx, dy)),
+          pinchMidX: vbMid[0],
+          pinchMidY: vbMid[1],
+        };
+        return;
+      }
+
+      // Check if pointer grabbed the existing draft pin handle (for precision loupe drag!)
+      const vb = clientToSvgViewBox(e.clientX, e.clientY);
+      const rect = svg.getBoundingClientRect();
+      if (canInteract && vb && activePinSvg && rect.width > 0) {
+        const pinScreenVbX = activePinSvg[0] * viewRef.current.k + viewRef.current.tx;
+        const pinScreenVbY = activePinSvg[1] * viewRef.current.k + viewRef.current.ty;
+        const pxPerVb = rect.width / MAP_W;
+        const distPx = Math.hypot((vb[0] - pinScreenVbX) * pxPerVb, (vb[1] - pinScreenVbY) * pxPerVb);
+        if (distPx <= 26) {
+          dragModeRef.current = 'pin';
+          const [mx, my] = viewBoxToMapCoords(vb[0], vb[1], viewRef.current);
+          const nextPin = invertMapToPin(mx, my);
+          if (nextPin) {
+            setDraftPin(nextPin);
+            const proj = atlas?.project([nextPin.lng, nextPin.lat]);
+            if (proj) {
+              setLoupeState({
+                active: true,
+                clientX: e.clientX,
+                clientY: e.clientY,
+                mapX: proj[0],
+                mapY: proj[1],
+                pin: nextPin,
+              });
+            }
+          }
+          return;
+        }
+      }
+
+      dragModeRef.current = 'pan';
+      dragStartRef.current = {
+        clientX: e.clientX,
+        clientY: e.clientY,
+        tx: viewRef.current.tx,
+        ty: viewRef.current.ty,
+        k: viewRef.current.k,
+        moved: false,
+        pinchDist: 0,
+        pinchMidX: 0,
+        pinchMidY: 0,
+      };
+    },
+    [activePinSvg, atlas, canInteract, clientToSvgViewBox, invertMapToPin, viewBoxToMapCoords],
+  );
+
+  const handlePointerMove = useCallback(
+    (e: React.PointerEvent<SVGSVGElement>) => {
+      if (!pointersRef.current.has(e.pointerId)) return;
+      pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      const pointers = Array.from(pointersRef.current.values());
+      const svg = svgRef.current;
+      if (!svg) return;
+      const rect = svg.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+
+      if (dragModeRef.current === 'pinch' && pointers.length >= 2) {
+        const dx = pointers[1].x - pointers[0].x;
+        const dy = pointers[1].y - pointers[0].y;
+        const dist = Math.max(10, Math.hypot(dx, dy));
+        const midClientX = (pointers[0].x + pointers[1].x) / 2;
+        const midClientY = (pointers[0].y + pointers[1].y) / 2;
+        const vbMid = clientToSvgViewBox(midClientX, midClientY);
+        if (!vbMid) return;
+
+        const scaleFactor = dist / dragStartRef.current.pinchDist;
+        const nextK = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, dragStartRef.current.k * scaleFactor));
+        const startMapX =
+          (dragStartRef.current.pinchMidX - dragStartRef.current.tx) / dragStartRef.current.k;
+        const startMapY =
+          (dragStartRef.current.pinchMidY - dragStartRef.current.ty) / dragStartRef.current.k;
+        const nextTx = vbMid[0] - startMapX * nextK;
+        const nextTy = vbMid[1] - startMapY * nextK;
+        setView(clampTransform(nextK, nextTx, nextTy));
+        return;
+      }
+
+      if (dragModeRef.current === 'pin' && canInteract) {
+        const vb = clientToSvgViewBox(e.clientX, e.clientY);
+        if (!vb) return;
+        const [mx, my] = viewBoxToMapCoords(vb[0], vb[1], viewRef.current);
+        const nextPin = invertMapToPin(mx, my);
+        if (nextPin && atlas) {
+          setDraftPin(nextPin);
+          const proj = atlas.project([nextPin.lng, nextPin.lat]);
+          if (proj) {
+            setLoupeState({
+              active: true,
+              clientX: e.clientX,
+              clientY: e.clientY,
+              mapX: proj[0],
+              mapY: proj[1],
+              pin: nextPin,
+            });
+          }
+        }
+        return;
+      }
+
+      if (dragModeRef.current === 'pan') {
+        const dxPx = e.clientX - dragStartRef.current.clientX;
+        const dyPx = e.clientY - dragStartRef.current.clientY;
+        if (Math.hypot(dxPx, dyPx) >= 5) {
+          dragStartRef.current.moved = true;
+        }
+        if (dragStartRef.current.moved) {
+          const dxVb = (dxPx / rect.width) * MAP_W;
+          const dyVb = (dyPx / rect.height) * MAP_H;
+          setView(
+            clampTransform(
+              dragStartRef.current.k,
+              dragStartRef.current.tx + dxVb,
+              dragStartRef.current.ty + dyVb,
+            ),
+          );
+        }
+      }
+    },
+    [atlas, canInteract, clientToSvgViewBox, invertMapToPin, viewBoxToMapCoords],
+  );
+
+  const handlePointerUpOrCancel = useCallback(
+    (e: React.PointerEvent<SVGSVGElement>) => {
+      const mode = dragModeRef.current;
+      const moved = dragStartRef.current.moved;
+      pointersRef.current.delete(e.pointerId);
+
+      try {
+        svgRef.current?.releasePointerCapture(e.pointerId);
+      } catch {
+        // ignore
+      }
+
+      if (mode === 'pin') {
+        setLoupeState(null);
+      } else if (mode === 'pan' && !moved && canInteract && e.type === 'pointerup') {
+        // Clean tap/click: place/move pin!
+        const vb = clientToSvgViewBox(e.clientX, e.clientY);
+        if (vb) {
+          const [mx, my] = viewBoxToMapCoords(vb[0], vb[1], viewRef.current);
+          const nextPin = invertMapToPin(mx, my);
+          if (nextPin) {
+            setDraftPin(nextPin);
+          }
+        }
+      }
+
+      if (pointersRef.current.size === 0) {
+        dragModeRef.current = 'none';
+      } else if (pointersRef.current.size === 1) {
+        dragModeRef.current = 'none';
+      }
+    },
+    [canInteract, clientToSvgViewBox, invertMapToPin, viewBoxToMapCoords],
+  );
+
+  const handleConfirmPin = () => {
+    if (!canInteract || !draftPin || !onSubmitMapPin) return;
+    onSubmitMapPin(draftPin);
+  };
+
+  const targetNormId = normalizeGeoId(revealTargetCountryId);
+
+  const otherRevealPins = useMemo(() => {
+    if (phase !== 'REVEAL' || !atlas || !revealPlayerResults) return [];
+    return revealPlayerResults
+      .filter((r) => r.playerId !== currentPlayerId && r.mapPin)
+      .slice(0, 15)
+      .map((r) => {
+        const xy = atlas.project([r.mapPin!.lng, r.mapPin!.lat]);
+        if (!xy) return null;
+        return { result: r, x: xy[0], y: xy[1] };
+      })
+      .filter((item): item is { result: PlayerRoundResult; x: number; y: number } => item !== null);
+  }, [phase, atlas, revealPlayerResults, currentPlayerId]);
+
+  // Loupe positioning relative to container
+  const loupeBox = useMemo(() => {
+    if (!loupeState || !containerRef.current) return null;
+    const rect = containerRef.current.getBoundingClientRect();
+    const relX = loupeState.clientX - rect.left;
+    const relY = loupeState.clientY - rect.top;
+    const size = 124;
+    const left = Math.max(8, Math.min(rect.width - size - 8, relX - size / 2));
+    // Place safely above finger/cursor unless too close to top edge
+    const placeBelow = relY < size + 26;
+    const top = placeBelow
+      ? Math.min(rect.height - size - 8, relY + 34)
+      : Math.max(8, relY - size - 34);
+    const loupeZoom = Math.max(3.6, view.k * 2.6);
+    const loupeTx = size / 2 - loupeState.mapX * loupeZoom;
+    const loupeTy = size / 2 - loupeState.mapY * loupeZoom;
+    return { left, top, size, loupeZoom, loupeTx, loupeTy };
+  }, [loupeState, view.k]);
+
+  if (loadError) {
+    return (
+      <div className="mt-4 rounded-xl border border-rose-500/35 bg-rose-500/10 p-5 text-center text-sm text-rose-200">
+        Impossible de charger la carte du monde. Vérifiez votre connexion et réessayez.
+      </div>
+    );
+  }
+
+  if (!atlas) {
+    return (
+      <div className="mt-4 flex h-[300px] items-center justify-center rounded-xl border border-[#7C674F]/45 bg-[#2A2118] text-sm font-medium text-[#E5D7BC] sm:h-[380px]">
+        Dépliage de l’atlas papier...
+      </div>
+    );
+  }
+
+  return (
+    <div className="mt-3.5 space-y-3 sm:mt-4">
+      {/* Archival Paper Atlas Frame */}
+      <div
+        ref={containerRef}
+        className="relative overflow-hidden overscroll-contain rounded-xl border-2 border-[#6B563E] bg-[#251D15] p-1.5 shadow-[0_10px_28px_rgba(0,0,0,0.45)] sm:p-2"
+      >
+        {/* Inner brass rule */}
+        <div className="relative overflow-hidden rounded-lg border border-[#A68B61]/45 bg-[#CFC3A8]">
+          <svg
+            ref={svgRef}
+            viewBox={`0 0 ${MAP_W} ${MAP_H}`}
+            onPointerDown={handlePointerDown}
+            onPointerMove={handlePointerMove}
+            onPointerUp={handlePointerUpOrCancel}
+            onPointerCancel={handlePointerUpOrCancel}
+            onPointerLeave={() => setHoveredCountryId(null)}
+            style={{ touchAction: 'none' }}
+            className={`block h-auto w-full select-none ${
+              canInteract ? 'cursor-crosshair' : 'cursor-grab active:cursor-grabbing'
+            }`}
+            role="img"
+            aria-label="Carte du monde en papier interactive"
+          >
+            <defs>
+              <clipPath id={`world-sphere-clip-${questionId}`}>
+                <path d={atlas.spherePath} />
+              </clipPath>
+            </defs>
+
+            {/* Aged Chart Margin */}
+            <rect x={0} y={0} width={MAP_W} height={MAP_H} fill="#CFC3A8" />
+
+            {/* Map Pan/Zoom Group */}
+            <g transform={`translate(${view.tx}, ${view.ty}) scale(${view.k})`}>
+              {/* Ocean Parchment */}
+              <path d={atlas.spherePath} fill="#DFD7C2" />
+
+              {/* Latitude / Longitude Graticule */}
+              <path
+                d={atlas.graticulePath}
+                fill="none"
+                stroke="#9E8B70"
+                strokeOpacity={0.34}
+                strokeWidth={0.6}
+                vectorEffect="non-scaling-stroke"
+                clipPath={`url(#world-sphere-clip-${questionId})`}
+              />
+
+              {/* Countries Layer */}
+              <g clipPath={`url(#world-sphere-clip-${questionId})`}>
+                {atlas.countries.map((c, idx) => {
+                  const isTarget = phase === 'REVEAL' && targetNormId !== '' && c.id === targetNormId;
+                  const isHovered = canInteract && c.id && c.id === hoveredCountryId;
+
+                  const fill = isTarget
+                    ? '#10B981'
+                    : isHovered
+                      ? '#EEE1BE'
+                      : '#F7F0DF';
+                  const stroke = isTarget ? '#065F46' : '#6D5C46';
+                  const strokeW = isTarget ? 1.8 : 0.75;
+
+                  return (
+                    <path
+                      key={c.id || `c-${idx}`}
+                      d={c.d}
+                      fill={fill}
+                      fillOpacity={isTarget ? 0.68 : 1}
+                      stroke={stroke}
+                      strokeWidth={strokeW}
+                      vectorEffect="non-scaling-stroke"
+                      onPointerEnter={() => {
+                        if (canInteract && c.id) setHoveredCountryId(c.id);
+                      }}
+                    />
+                  );
+                })}
+              </g>
+
+              {/* Globe Ink Perimeter */}
+              <path
+                d={atlas.spherePath}
+                fill="none"
+                stroke="#76634B"
+                strokeWidth={1.35}
+                vectorEffect="non-scaling-stroke"
+              />
+
+              {/* Minimalist Engraved Compass Rose in Bottom-Left Ocean */}
+              <g
+                transform="translate(88, 422)"
+                opacity={0.55}
+                pointerEvents="none"
+                aria-hidden="true"
+              >
+                <circle cx={0} cy={0} r={19} fill="none" stroke="#6B5943" strokeWidth={0.8} />
+                <circle cx={0} cy={0} r={14} fill="none" stroke="#6B5943" strokeWidth={0.5} strokeDasharray="2 2" />
+                <path d="M0 -17 L3.5 -3.5 L17 0 L3.5 3.5 L0 17 L-3.5 3.5 L-17 0 L-3.5 -3.5 Z" fill="#8C765A" fillOpacity={0.28} stroke="#6B5943" strokeWidth={0.8} />
+                <path d="M0 -17 L3.5 -3.5 L0 0 L-3.5 -3.5 Z" fill="#B91C1C" fillOpacity={0.65} />
+                <text x={0} y={-21} textAnchor="middle" fontSize="8" fontWeight="700" fill="#5A4935" fontFamily="serif">N</text>
+              </g>
+
+              {/* Subtle Paper Fold Crease Lines (non-intrusive) */}
+              <g pointerEvents="none" opacity={0.12}>
+                <line x1={MAP_W / 2} y1={0} x2={MAP_W / 2} y2={MAP_H} stroke="#5B4935" strokeWidth={1} vectorEffect="non-scaling-stroke" />
+                <line x1={0} y1={MAP_H / 2} x2={MAP_W} y2={MAP_H / 2} stroke="#5B4935" strokeWidth={1} vectorEffect="non-scaling-stroke" />
+              </g>
+
+              {/* Other Players' Pins (Reveal Mode) */}
+              {phase === 'REVEAL' &&
+                otherRevealPins.map(({ result, x, y }) => {
+                  const inv = 1 / view.k;
+                  return (
+                    <g
+                      key={result.playerId}
+                      transform={`translate(${x}, ${y}) scale(${inv})`}
+                      onPointerEnter={() => setHoveredRevealResult(result)}
+                      onPointerLeave={() => setHoveredRevealResult((prev) => (prev?.playerId === result.playerId ? null : prev))}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setHoveredRevealResult(result);
+                      }}
+                      className="cursor-pointer"
+                    >
+                      <circle cx={0} cy={0} r={9} fill="transparent" />
+                      <circle
+                        cx={0}
+                        cy={0}
+                        r={4.2}
+                        fill={result.isCorrect ? '#10B981' : '#F43F5E'}
+                        stroke="#FFFFFF"
+                        strokeWidth={1.4}
+                      />
+                    </g>
+                  );
+                })}
+
+              {/* Active Player Pushpin (Constant screen-size via inverse scale!) */}
+              {activePinSvg && (
+                <g
+                  transform={`translate(${activePinSvg[0]}, ${activePinSvg[1]}) scale(${1 / view.k})`}
+                  pointerEvents="none"
+                >
+                  {/* Pin ground shadow */}
+                  <ellipse cx={0} cy={1} rx={5.5} ry={2.4} fill="rgba(25,18,12,0.34)" />
+                  {/* Precision crosshair ring */}
+                  <circle
+                    cx={0}
+                    cy={0}
+                    r={10}
+                    fill="none"
+                    stroke={
+                      phase === 'REVEAL'
+                        ? myRevealResult?.isCorrect
+                          ? '#059669'
+                          : '#E11D48'
+                        : hasAnswered
+                          ? '#D97706'
+                          : '#DC2626'
+                    }
+                    strokeOpacity={0.45}
+                    strokeWidth={1.25}
+                    strokeDasharray="2.5 2"
+                  />
+                  {/* Tactile pin needle & head */}
+                  <line x1={0} y1={0} x2={0} y2={-16} stroke="#3B2F23" strokeWidth={2} strokeLinecap="round" />
+                  <circle
+                    cx={0}
+                    cy={-18}
+                    r={7.5}
+                    fill={
+                      phase === 'REVEAL'
+                        ? myRevealResult?.isCorrect
+                          ? '#10B981'
+                          : '#F43F5E'
+                        : hasAnswered
+                          ? '#F59E0B'
+                          : '#EF4444'
+                    }
+                    stroke="#FFFDF7"
+                    strokeWidth={2}
+                  />
+                  <circle cx={-2.2} cy={-20.2} r={2} fill="#FFFFFF" fillOpacity={0.7} />
+                  {phase === 'REVEAL' && (
+                    <g transform="translate(0, -31)">
+                      <rect
+                        x={-22}
+                        y={-10}
+                        width={44}
+                        height={15}
+                        rx={4}
+                        fill="#1F1912"
+                        stroke={myRevealResult?.isCorrect ? '#34D399' : '#FB7185'}
+                        strokeWidth={1}
+                      />
+                      <text
+                        x={0}
+                        y={0.5}
+                        textAnchor="middle"
+                        fontSize="8.5"
+                        fontWeight="700"
+                        fill="#FFFBEB"
+                        fontFamily="sans-serif"
+                      >
+                        Vous
+                      </text>
+                    </g>
+                  )}
+                </g>
+              )}
+            </g>
+          </svg>
+
+          {/* Precision x3 Circular Loupe Overlay (active while dragging pin!) */}
+          {loupeState?.active && loupeBox && (
+            <div
+              aria-hidden="true"
+              style={{
+                left: `${loupeBox.left}px`,
+                top: `${loupeBox.top}px`,
+                width: `${loupeBox.size}px`,
+                height: `${loupeBox.size}px`,
+              }}
+              className="pointer-events-none absolute z-30 overflow-hidden rounded-full border-4 border-[#3B2F23] bg-[#DFD7C2] shadow-[0_12px_28px_rgba(0,0,0,0.55)] ring-2 ring-[#F7F0DF]"
+            >
+              <svg
+                viewBox={`0 0 ${loupeBox.size} ${loupeBox.size}`}
+                className="h-full w-full"
+              >
+                <rect x={0} y={0} width={loupeBox.size} height={loupeBox.size} fill="#DFD7C2" />
+                <g transform={`translate(${loupeBox.loupeTx}, ${loupeBox.loupeTy}) scale(${loupeBox.loupeZoom})`}>
+                  <path
+                    d={atlas.graticulePath}
+                    fill="none"
+                    stroke="#9E8B70"
+                    strokeOpacity={0.35}
+                    strokeWidth={0.5}
+                    vectorEffect="non-scaling-stroke"
+                  />
+                  {atlas.countries.map((c, idx) => (
+                    <path
+                      key={c.id || `lc-${idx}`}
+                      d={c.d}
+                      fill="#F7F0DF"
+                      stroke="#6D5C46"
+                      strokeWidth={0.95}
+                      vectorEffect="non-scaling-stroke"
+                    />
+                  ))}
+                </g>
+                {/* Loupe Crosshair */}
+                <line
+                  x1={loupeBox.size / 2}
+                  y1={12}
+                  x2={loupeBox.size / 2}
+                  y2={loupeBox.size - 12}
+                  stroke="#DC2626"
+                  strokeOpacity={0.55}
+                  strokeWidth={1}
+                />
+                <line
+                  x1={12}
+                  y1={loupeBox.size / 2}
+                  x2={loupeBox.size - 12}
+                  y2={loupeBox.size / 2}
+                  stroke="#DC2626"
+                  strokeOpacity={0.55}
+                  strokeWidth={1}
+                />
+                <circle
+                  cx={loupeBox.size / 2}
+                  cy={loupeBox.size / 2}
+                  r={4.5}
+                  fill="#EF4444"
+                  stroke="#FFFDF7"
+                  strokeWidth={1.5}
+                />
+              </svg>
+              <span className="absolute bottom-1.5 left-1/2 -translate-x-1/2 rounded bg-[#251D15]/85 px-1.5 py-0.5 font-mono text-[9px] font-bold text-[#F7F0DF]">
+                ×{(loupeBox.loupeZoom / Math.max(1, view.k)).toFixed(1)}
+              </span>
+            </div>
+          )}
+
+          {/* Top-Left Subtle Paper Tag (Zoom Level or Reveal Country) */}
+          <div className="pointer-events-none absolute left-2.5 top-2.5 z-10 flex items-center gap-1.5">
+            <span className="inline-flex items-center gap-1 rounded-md border border-[#6B563E]/50 bg-[#F7F0DF]/92 px-2 py-1 font-mono text-[11px] font-bold text-[#3B2F23] shadow-sm">
+              <Compass className="h-3 w-3 text-[#7C5A33]" />
+              <span>{view.k.toFixed(1)}×</span>
+            </span>
+            {phase === 'REVEAL' && revealTargetCountryName && (
+              <span className="inline-flex items-center gap-1 rounded-md border border-emerald-700/45 bg-emerald-50/95 px-2.5 py-1 text-xs font-extrabold text-emerald-900 shadow-sm">
+                <Check className="h-3.5 w-3.5 text-emerald-600" />
+                <span>{revealTargetCountryName}</span>
+              </span>
+            )}
+          </div>
+
+          {/* Top-Right Accessible Zoom & Recenter Controls (>= 40px touch targets) */}
+          <div className="absolute right-2.5 top-2.5 z-20 flex flex-col gap-1.5">
+            <button
+              type="button"
+              onClick={() => zoomAtSvgPoint(1.65, MAP_W / 2, MAP_H / 2)}
+              aria-label="Zoomer sur la carte"
+              title="Zoomer"
+              className="flex h-10 w-10 items-center justify-center rounded-lg border border-[#6B563E]/55 bg-[#F7F0DF]/95 text-[#3B2F23] shadow-sm transition-colors hover:bg-[#FFF9EB] active:scale-95 cursor-pointer"
+            >
+              <Plus className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => zoomAtSvgPoint(1 / 1.65, MAP_W / 2, MAP_H / 2)}
+              disabled={view.k <= 1.02}
+              aria-label="Dézoomer la carte"
+              title="Dézoomer"
+              className="flex h-10 w-10 items-center justify-center rounded-lg border border-[#6B563E]/55 bg-[#F7F0DF]/95 text-[#3B2F23] shadow-sm transition-colors hover:bg-[#FFF9EB] active:scale-95 disabled:opacity-45 cursor-pointer disabled:cursor-default"
+            >
+              <Minus className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                if (phase === 'REVEAL' && revealTargetCountryId) {
+                  setView(computeTargetCountryTransform(atlas, revealTargetCountryId));
+                } else {
+                  setView({ k: 1, tx: 0, ty: 0 });
+                }
+              }}
+              aria-label={phase === 'REVEAL' ? 'Recentrer sur le pays cible' : 'Vue monde entière'}
+              title={phase === 'REVEAL' ? 'Pays cible' : 'Vue monde'}
+              className="flex h-10 w-10 items-center justify-center rounded-lg border border-[#6B563E]/55 bg-[#F7F0DF]/95 text-[#3B2F23] shadow-sm transition-colors hover:bg-[#FFF9EB] active:scale-95 cursor-pointer"
+            >
+              <LocateFixed className="h-4 w-4" />
+            </button>
+          </div>
+
+          {/* Hovered Player Pin Callout in REVEAL */}
+          {phase === 'REVEAL' && hoveredRevealResult && (
+            <div className="pointer-events-none absolute bottom-2.5 left-2.5 z-20 flex items-center gap-2 rounded-lg border border-white/15 bg-[#0D111B]/92 px-3 py-1.5 text-xs text-white shadow-lg">
+              <span
+                className={`h-2.5 w-2.5 rounded-full ${
+                  hoveredRevealResult.isCorrect ? 'bg-emerald-400' : 'bg-rose-400'
+                }`}
+              />
+              <span className="font-semibold">{hoveredRevealResult.nickname}</span>
+              <span className="text-slate-400">·</span>
+              <span className={hoveredRevealResult.isCorrect ? 'text-emerald-300' : 'text-rose-300'}>
+                {hoveredRevealResult.answerText}
+              </span>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Bottom Action & Precision Guide Bar */}
+      {phase === 'QUESTION' && (
+        <div className="flex flex-col gap-2.5 rounded-xl border border-white/10 bg-[#080B14]/85 px-3.5 py-2.5 sm:flex-row sm:items-center sm:justify-between sm:px-4">
+          <div className="flex min-w-0 items-center gap-2.5 text-xs text-slate-300">
+            <MapPin
+              className={`h-4 w-4 shrink-0 ${
+                hasAnswered
+                  ? 'text-amber-400'
+                  : activePin
+                    ? 'text-rose-400'
+                    : 'text-slate-400'
+              }`}
+            />
+            {hasAnswered ? (
+              <span>
+                Épingle verrouillée{' '}
+                {activePin && (
+                  <span className="font-mono text-slate-400">({formatCoords(activePin)})</span>
+                )}{' '}
+                — en attente des autres joueurs...
+              </span>
+            ) : activePin ? (
+              <span className="leading-snug">
+                Épingle posée (<span className="font-mono text-amber-200">{formatCoords(activePin)}</span>)
+                <span className="hidden text-slate-400 sm:inline">
+                  {' '}· Glissez l’épingle pour la loupe ×3 ou validez
+                </span>
+              </span>
+            ) : (
+              <span className="leading-snug text-slate-300">
+                Touchez ou cliquez pour poser votre épingle. Zoomez librement avant de valider.
+              </span>
+            )}
+          </div>
+
+          {!hasAnswered && (
+            <div className="flex shrink-0 items-center gap-2">
+              {activePin && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (activePin && atlas) {
+                      const p = atlas.project([activePin.lng, activePin.lat]);
+                      if (p) {
+                        const targetK = Math.max(view.k, 4.5);
+                        setView(clampTransform(targetK, MAP_W / 2 - p[0] * targetK, MAP_H / 2 - p[1] * targetK));
+                      }
+                    }
+                  }}
+                  className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-white/15 bg-white/[0.06] px-3 py-2 text-xs font-semibold text-slate-200 transition-colors hover:border-amber-400/50 hover:text-white whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <ZoomIn className="h-3.5 w-3.5 text-amber-300" />
+                  <span>Zoom épingle</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                disabled={!draftPin}
+                onClick={handleConfirmPin}
+                className="arcade-btn-amber inline-flex min-h-[42px] flex-1 items-center justify-center gap-2 rounded-xl px-5 py-2 text-sm font-extrabold disabled:cursor-not-allowed disabled:opacity-45 whitespace-nowrap shrink-0 cursor-pointer sm:flex-initial"
+              >
+                <Send className="h-4 w-4" />
+                <span>Valider la position</span>
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

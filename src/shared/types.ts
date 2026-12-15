@@ -1,4 +1,4 @@
-export type AnswerMode = 'qcm' | 'free' | 'order';
+export type AnswerMode = 'qcm' | 'free' | 'order' | 'map';
 export type MediaType = 'none' | 'image' | 'audio' | 'video';
 export type AdvanceMode = 'auto' | 'manual';
 export type FreeTextTolerance = 'strict' | 'normal' | 'permissive';
@@ -31,8 +31,9 @@ export const ORDER_MUSIC_CATEGORY = "Range dans l'ordre (Musique) (Bêta)";
 export const ORDER_GENERAL_CATEGORY = "Range dans l'ordre";
 export const GUESS_LANGUAGE_CATEGORY = 'Devine la langue';
 export const MATH_CATEGORY = 'Mathématiques';
+export const MAP_COUNTRY_CATEGORY = 'Carte du monde';
 
-export const STREAMER_DISABLED_CATEGORIES = new Set<string>();
+export const STREAMER_DISABLED_CATEGORIES = new Set<string>([MAP_COUNTRY_CATEGORY]);
 
 export const THEME_GROUPS: ThemeGroup[] = [
   {
@@ -43,6 +44,7 @@ export const THEME_GROUPS: ThemeGroup[] = [
       'Sciences',
       'Histoire',
       'Géographie',
+      MAP_COUNTRY_CATEGORY,
       MATH_CATEGORY,
     ],
   },
@@ -86,6 +88,7 @@ export const CATEGORY_EMOJIS: Record<string, string> = {
   Sciences: '🔬',
   Histoire: '📜',
   Géographie: '🌍',
+  [MAP_COUNTRY_CATEGORY]: '🗺️',
   [MATH_CATEGORY]: '📐',
   Cinéma: '🎬',
   Séries: '📺',
@@ -330,6 +333,11 @@ export interface OrderRevealResult {
   metricDisplay?: string;
 }
 
+export interface MapPinCoords {
+  lat: number;
+  lng: number;
+}
+
 export interface QuizQuestion {
   id: string;
   shortId?: string;
@@ -347,6 +355,8 @@ export interface QuizQuestion {
   orderItems?: OrderMusicItem[];
   correctOrderIds?: string[];
   orderGenreLabel?: string;
+  mapTargetCountryId?: string;
+  mapTargetCountryName?: string;
   disableTypoTolerance?: boolean;
   explanation?: string;
   explanationMediaType?: MediaType;
@@ -430,6 +440,7 @@ export interface PlayerRoundResult {
   orderCorrectCount?: number;
   orderTotalCount?: number;
   submittedOrderIds?: string[];
+  mapPin?: MapPinCoords;
 }
 
 export interface FastestResponderInfo {
@@ -454,6 +465,7 @@ export interface RevealPayload {
   explanationMediaUrl?: string;
   optionCounts?: number[];
   orderResults?: OrderRevealResult[];
+  mapTargetCountryId?: string;
   playerResults: PlayerRoundResult[];
   totalResultsCount?: number;
   correctResultsCount?: number;

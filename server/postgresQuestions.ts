@@ -2,6 +2,7 @@ import { Pool } from 'pg';
 import { deriveShortIdFromSeed, normalizeShortId } from '../src/shared/shortId.ts';
 import {
   GUESS_LANGUAGE_CATEGORY,
+  MAP_COUNTRY_CATEGORY,
   MATH_CATEGORY,
   ORDER_GENERAL_CATEGORY,
   ORDER_MUSIC_CATEGORY,
@@ -33,6 +34,7 @@ const SLUG_CATEGORY_MAP: Record<string, { category: string; theme: string }> = {
   histoire: { category: 'Histoire', theme: 'Culture' },
   geography: { category: 'Géographie', theme: 'Culture' },
   geographie: { category: 'Géographie', theme: 'Culture' },
+  cartedumonde: { category: MAP_COUNTRY_CATEGORY, theme: 'Culture' },
   mathematiques: { category: MATH_CATEGORY, theme: 'Culture' },
   maths: { category: MATH_CATEGORY, theme: 'Culture' },
   cinema: { category: 'Cinéma', theme: 'Divertissement' },
@@ -262,19 +264,27 @@ function mapQuizContentItem(
     : [];
 
   const rawOrderItems = Array.isArray(raw['orderItems']) ? raw['orderItems'] : [];
-  const isOrderType = rawType.toLowerCase().includes('order') || rawOrderItems.length >= 3;
+  const rawMapCountryId =
+    typeof raw['mapTargetCountryId'] === 'string' && raw['mapTargetCountryId'].trim()
+      ? raw['mapTargetCountryId'].trim()
+      : '';
+  const isMapType = rawType.toLowerCase().includes('map') || rawMapCountryId.length > 0;
+  const isOrderType = !isMapType && (rawType.toLowerCase().includes('order') || rawOrderItems.length >= 3);
 
   const isQcmType =
+    !isMapType &&
     !isOrderType &&
     (rawType.includes('qcm') ||
       rawType.includes('vrai_faux') ||
       (rawChoices.length >= 2 && !rawType.includes('free')));
 
-  const answerMode: AnswerMode = isOrderType
-    ? 'order'
-    : isQcmType && rawChoices.length >= 2
-      ? 'qcm'
-      : 'free';
+  const answerMode: AnswerMode = isMapType
+    ? 'map'
+    : isOrderType
+      ? 'order'
+      : isQcmType && rawChoices.length >= 2
+        ? 'qcm'
+        : 'free';
 
   const isRavus =
     raw['isRavus'] === true ||
@@ -309,6 +319,38 @@ function mapQuizContentItem(
     extractAuthorStr(raw['author_name']) ??
     extractAuthorStr(raw['pseudo']) ??
     extractAuthorStr(raw['username']);
+
+  if (answerMode === 'map') {
+    if (!rawMapCountryId) return null;
+    const countryName =
+      typeof raw['mapTargetCountryName'] === 'string' && raw['mapTargetCountryName'].trim()
+        ? raw['mapTargetCountryName'].trim()
+        : typeof raw['correctAnswerDisplay'] === 'string' && raw['correctAnswerDisplay'].trim()
+          ? raw['correctAnswerDisplay'].trim()
+          : prompt;
+    return {
+      id,
+      shortId,
+      theme,
+      category,
+      difficulty,
+      prompt,
+      answerMode: 'map',
+      mediaType,
+      mediaUrl,
+      mapTargetCountryId: rawMapCountryId,
+      mapTargetCountryName: countryName,
+      correctAnswerDisplay:
+        typeof raw['correctAnswerDisplay'] === 'string' && raw['correctAnswerDisplay'].trim()
+          ? raw['correctAnswerDisplay'].trim()
+          : countryName,
+      explanation,
+      explanationMediaType,
+      explanationMediaUrl,
+      author,
+      isRavus: isRavus || undefined,
+    };
+  }
 
   if (answerMode === 'order') {
     const parsedItems: OrderMusicItem[] = [];

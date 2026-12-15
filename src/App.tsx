@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import { RefreshCw, X } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { io, Socket } from 'socket.io-client';
@@ -16,6 +17,7 @@ import { LobbyView } from './components/LobbyView.tsx';
 import type {
   ChatMessage,
   LobbyPresencePayload,
+  MapPinCoords,
   PlayerDeltaPatch,
   PlayerInfo,
   PlayerMePayload,
@@ -156,13 +158,47 @@ function QuizClientApp() {
     user: null,
   });
 
+  const [updateAvailable, setUpdateAvailable] = useState(false);
+  const [updateBannerDismissed, setUpdateBannerDismissed] = useState(false);
+
   const lastFlashedQuestionIdRef = useRef<string | null>(null);
   const flashTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const playerIdRef = useRef<string | null>(null);
   playerIdRef.current = playerId;
+  const roomRef = useRef<RoomStatePayload | null>(null);
+  roomRef.current = room;
+  const initialBuildIdRef = useRef<string | null>(null);
+  const hasTriggeredReloadRef = useRef(false);
+  const updateAvailableRef = useRef(false);
+  updateAvailableRef.current = updateAvailable;
+  const lastVersionCheckAtRef = useRef(0);
   const lastRevRef = useRef(0);
   const lastPlayersRevRef = useRef(0);
   const syncRequestedAtRef = useRef(0);
+
+  const triggerSafeReload = useCallback(() => {
+    if (hasTriggeredReloadRef.current) return;
+    hasTriggeredReloadRef.current = true;
+    window.location.reload();
+  }, []);
+
+  const handleServerBuildId = useCallback(
+    (nextBuildId?: string) => {
+      if (!nextBuildId || typeof nextBuildId !== 'string') return;
+      if (initialBuildIdRef.current === null) {
+        initialBuildIdRef.current = nextBuildId;
+        return;
+      }
+      if (nextBuildId !== initialBuildIdRef.current) {
+        if (!roomRef.current) {
+          triggerSafeReload();
+        } else {
+          setUpdateAvailable(true);
+        }
+      }
+    },
+    [triggerSafeReload],
+  );
 
   const refreshTwitchAuth = useCallback(async (): Promise<TwitchAuthStatus | null> => {
     try {
@@ -285,6 +321,10 @@ function QuizClientApp() {
       } catch {
         // ignore storage errors
       }
+    });
+
+    socket.on('app:version', (payload?: { buildId?: string }) => {
+      handleServerBuildId(payload?.buildId);
     });
 
     const requestFullSync = () => {
@@ -730,7 +770,41 @@ function QuizClientApp() {
       socket.disconnect();
       socketRef.current = null;
     };
-  }, []);
+  }, [handleServerBuildId]);
+
+  useEffect(() => {
+    let hiddenAt = 0;
+
+    const checkVersion = async () => {
+      const now = Date.now();
+      if (now - lastVersionCheckAtRef.current < 60000) return;
+      lastVersionCheckAtRef.current = now;
+      try {
+        const res = await fetch('/api/version', { cache: 'no-store' });
+        if (!res.ok) return;
+        const data = (await res.json()) as { buildId?: string };
+        handleServerBuildId(data.buildId);
+      } catch {
+        // ignore transient network failures
+      }
+    };
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        hiddenAt = Date.now();
+        return;
+      }
+      if (document.visibilityState === 'visible' && hiddenAt > 0 && Date.now() - hiddenAt >= 60000) {
+        hiddenAt = 0;
+        void checkVersion();
+      }
+    };
+
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, [handleServerBuildId]);
 
   const persistSession = (code: string, id: string, nickname: string) => {
     try {
@@ -906,6 +980,9 @@ function QuizClientApp() {
     setError(null);
     setInviteCode(null);
     window.history.replaceState({}, '', '/');
+    if (updateAvailableRef.current) {
+      triggerSafeReload();
+    }
   };
 
   const handleUpdateSettings = (partial: Partial<RoomSettings>) => {
@@ -971,7 +1048,12 @@ function QuizClientApp() {
   };
 
   const handleSubmitAnswer = useCallback(
-    (payload: { optionIndex?: number; freeText?: string; orderedIds?: string[] }) => {
+    (payload: {
+      optionIndex?: number;
+      freeText?: string;
+      orderedIds?: string[];
+      mapPin?: MapPinCoords;
+    }) => {
       setMyPlayer((mp) => (mp ? { ...mp, hasAnsweredCurrent: true } : mp));
       socketRef.current?.emit('game:submitAnswer', payload);
     },
@@ -984,6 +1066,10 @@ function QuizClientApp() {
 
   const handleUpdateOrderDraft = useCallback((questionId: string, orderedIds: string[]) => {
     socketRef.current?.emit('game:updateOrderDraft', { questionId, orderedIds });
+  }, []);
+
+  const handleUpdateMapDraft = useCallback((questionId: string, mapPin: MapPinCoords | null) => {
+    socketRef.current?.emit('game:updateMapDraft', { questionId, mapPin });
   }, []);
 
   const handleNextQuestion = () => {
@@ -1064,6 +1150,51 @@ function QuizClientApp() {
         onLeaveRoom={room ? handleLeaveRoom : undefined}
       />
 
+      {updateAvailable && !updateBannerDismissed && (
+        <div
+          role="status"
+          className={`relative z-20 border-b px-4 py-2 ${
+            isStreamerMode
+              ? 'border-[#9146FF]/35 bg-[#19132B]'
+              : 'border-amber-400/25 bg-[#121827]'
+          }`}
+        >
+          <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 text-xs">
+            <div className="flex min-w-0 items-center gap-2 text-slate-200">
+              <RefreshCw
+                className={`h-3.5 w-3.5 shrink-0 ${
+                  isStreamerMode ? 'text-[#C49BFF]' : 'text-amber-300'
+                }`}
+              />
+              <span className="truncate font-medium">
+                Une nouvelle version du site est disponible.
+              </span>
+            </div>
+            <div className="flex shrink-0 items-center gap-2">
+              <button
+                type="button"
+                onClick={triggerSafeReload}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                  isStreamerMode
+                    ? 'bg-[#9146FF] text-white hover:bg-[#772CE8]'
+                    : 'bg-amber-400 text-slate-950 hover:bg-amber-300'
+                }`}
+              >
+                Actualiser
+              </button>
+              <button
+                type="button"
+                onClick={() => setUpdateBannerDismissed(true)}
+                aria-label="Masquer la notification de mise à jour"
+                className="flex h-7 w-7 items-center justify-center rounded-lg text-slate-400 hover:bg-white/10 hover:text-white transition-colors cursor-pointer"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       <AnimatePresence mode="wait">
         <motion.div
           key={viewKey}
@@ -1116,6 +1247,7 @@ function QuizClientApp() {
               onSubmitAnswer={handleSubmitAnswer}
               onUpdateDraft={handleUpdateDraft}
               onUpdateOrderDraft={handleUpdateOrderDraft}
+              onUpdateMapDraft={handleUpdateMapDraft}
               onNextQuestion={handleNextQuestion}
               onCloseQuestion={handleCloseQuestion}
               onSkipQuestion={handleSkipQuestion}

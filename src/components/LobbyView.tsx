@@ -1,6 +1,7 @@
 import {
   Bot,
   Check,
+  ChevronRight,
   Copy,
   Crown,
   Eye,
@@ -77,6 +78,23 @@ const AVATAR_GRADIENTS = [
   'from-violet-400 to-fuchsia-500 text-white',
   'from-cyan-400 to-blue-500 text-slate-950',
 ];
+
+const PLAYER_SWATCHES = [
+  'bg-amber-400 text-[#090D16]',
+  'bg-sky-400 text-[#090D16]',
+  'bg-emerald-400 text-[#090D16]',
+  'bg-rose-400 text-white',
+  'bg-violet-400 text-white',
+  'bg-teal-400 text-[#090D16]',
+];
+
+function getPlayerSwatch(name: string): string {
+  let hash = 0;
+  for (let i = 0; i < name.length; i++) {
+    hash = (hash * 31 + name.charCodeAt(i)) >>> 0;
+  }
+  return PLAYER_SWATCHES[hash % PLAYER_SWATCHES.length];
+}
 
 function getAvatarGradient(name: string): string {
   let hash = 0;
@@ -168,6 +186,7 @@ export function LobbyView({
   const [viewMode, setViewMode] = useState<'salon' | 'settings'>('salon');
   const [mobileTab, setMobileTab] = useState<'players' | 'chat'>('players');
   const [copiedCode, setCopiedCode] = useState(false);
+  const [codeHover, setCodeHover] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
   const [copiedViewerGuide, setCopiedViewerGuide] = useState(false);
   const [starting, setStarting] = useState(false);
@@ -783,104 +802,138 @@ export function LobbyView({
             ) : (
               <section className="arcade-surface relative w-full overflow-hidden rounded-2xl">
                 <div className="grid grid-cols-1 lg:grid-cols-12">
-                  {/* Ticket Left: Giant Code */}
-                  <div className="flex min-w-0 flex-col justify-between p-4 sm:p-6 lg:col-span-5">
-                    <div className="flex items-center justify-between">
-                      <span className="font-mono text-[11px] font-bold uppercase tracking-[0.2em] text-amber-400">
-                        Ticket du salon
+                  {/* Ticket Left: Mechanical Split-Flap Room Code */}
+                  <div className="flex min-w-0 flex-col justify-between bg-[#0A0E19]/65 p-5 sm:p-6 lg:col-span-5 lg:border-r lg:border-white/[0.08]">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-display text-xs font-semibold tracking-wide text-slate-400">
+                        Code du salon
+                      </span>
+                      <span className="font-mono text-[11px] font-medium tabular-nums text-slate-500">
+                        {connectedCount} connecté{connectedCount > 1 ? 's' : ''}
                       </span>
                     </div>
 
                     <button
                       type="button"
                       onClick={handleCopyCode}
-                      title="Cliquer pour copier le code"
-                      className="my-2.5 flex w-full items-center justify-center rounded-xl border border-amber-400/35 bg-[#070A10]/85 px-3 py-3 transition-colors hover:border-amber-400/70 cursor-pointer sm:my-4 sm:py-4"
+                      onMouseEnter={() => setCodeHover(true)}
+                      onMouseLeave={() => setCodeHover(false)}
+                      title="Cliquer pour copier le code du salon"
+                      className="group my-4 flex w-full items-center justify-center gap-2 rounded-xl py-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-400 cursor-pointer sm:my-5 sm:gap-2.5"
                     >
-                      <span className="font-mono text-4xl font-extrabold tracking-[0.22em] pl-[0.22em] text-amber-400 sm:text-6xl sm:tracking-[0.28em] sm:pl-[0.28em]">
-                        {room.code}
-                      </span>
+                      {room.code.split('').map((char, idx) => (
+                        <motion.span
+                          key={`${char}-${idx}`}
+                          initial={
+                            prefersReducedMotion
+                              ? false
+                              : { rotateX: -70, opacity: 0, y: 6 }
+                          }
+                          animate={
+                            prefersReducedMotion
+                              ? { opacity: 1 }
+                              : {
+                                  rotateX: 0,
+                                  opacity: 1,
+                                  y: copiedCode ? -4 : codeHover ? -3 : 0,
+                                  scale: copiedCode ? 1.05 : 1,
+                                }
+                          }
+                          transition={{
+                            type: 'spring',
+                            stiffness: 400,
+                            damping: 22,
+                            delay: idx * 0.035,
+                          }}
+                          className={`relative flex h-14 w-12 items-center justify-center overflow-hidden rounded-lg border bg-[#070A11] font-mono text-3xl font-extrabold transition-colors sm:h-16 sm:w-14 sm:text-4xl ${
+                            copiedCode
+                              ? 'border-emerald-400/50 text-emerald-300'
+                              : 'border-white/[0.11] text-amber-400 group-hover:border-amber-400/45'
+                          }`}
+                        >
+                          <span
+                            aria-hidden="true"
+                            className="pointer-events-none absolute inset-x-0 top-1/2 h-px bg-white/[0.06]"
+                          />
+                          <span className="relative">{char}</span>
+                        </motion.span>
+                      ))}
                     </button>
 
-                    <p className="text-center text-xs text-slate-400">
-                      {copiedCode ? 'Code copié !' : 'Touchez le code pour le copier'}
-                    </p>
+                    <div className="flex h-5 items-center justify-center overflow-hidden">
+                      <AnimatePresence mode="wait" initial={false}>
+                        {copiedCode ? (
+                          <motion.span
+                            key="code-copied"
+                            initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 6 }}
+                            animate={{ opacity: 1, y: 0 }}
+                            exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -6 }}
+                            transition={{ duration: 0.14 }}
+                            className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-400"
+                          >
+                            <Check className="h-3.5 w-3.5" />
+                            <span>Code copié dans le presse-papiers</span>
+                          </motion.span>
+                        ) : (
+                          <motion.span
+                            key="code-idle"
+                            initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 6 }}
+                            animate={{ opacity: 1, y: 0 }}
+                            exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -6 }}
+                            transition={{ duration: 0.14 }}
+                            className="inline-flex items-center gap-1.5 text-xs text-slate-400"
+                          >
+                            <Copy className="h-3 w-3 opacity-70" />
+                            <span>Cliquer sur le code pour le copier</span>
+                          </motion.span>
+                        )}
+                      </AnimatePresence>
+                    </div>
                   </div>
 
-                  {/* Perforated Divider (mobile) */}
-                  <div className="relative flex items-center lg:hidden">
-                    <span
-                      aria-hidden="true"
-                      className="absolute -left-2.5 h-5 w-5 rounded-full border border-white/10 bg-[#090C15]"
-                    />
-                    <div className="mx-4 w-full border-t-2 border-dashed border-white/15" />
-                    <span
-                      aria-hidden="true"
-                      className="absolute -right-2.5 h-5 w-5 rounded-full border border-white/10 bg-[#090C15]"
-                    />
-                  </div>
-
-                  {/* Ticket Right: Invite Link + Summary Pills + Actions */}
-                  <div className="relative flex min-w-0 flex-col justify-between gap-4 p-4 sm:gap-5 sm:p-6 lg:col-span-7 lg:border-l-2 lg:border-dashed lg:border-white/15">
-                    <span
-                      aria-hidden="true"
-                      className="hidden lg:block absolute -left-3 -top-3 h-6 w-6 rounded-full border-b border-white/10 bg-[#090C15]"
-                    />
-                    <span
-                      aria-hidden="true"
-                      className="hidden lg:block absolute -left-3 -bottom-3 h-6 w-6 rounded-full border-t border-white/10 bg-[#090C15]"
-                    />
-
+                  {/* Ticket Right: Invite Link & Primary Action */}
+                  <div className="flex min-w-0 flex-col justify-between gap-5 p-5 sm:p-6 lg:col-span-7">
                     <div className="min-w-0">
-                      <span className="block text-xs font-medium text-slate-400">
-                        Lien d’invitation directe
-                      </span>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-semibold text-slate-400">
+                          Lien d’invitation directe
+                        </span>
+                        {isHost && saveStatus !== 'idle' && (
+                          <span className="font-mono text-[11px] text-slate-400">
+                            {saveStatus === 'saving' ? 'Enregistrement...' : 'Enregistré'}
+                          </span>
+                        )}
+                      </div>
+
                       <div className="mt-2 flex min-w-0 items-center gap-2">
-                        <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden rounded-xl border border-white/10 bg-[#070A10]/85 px-3 py-2.5 text-xs">
-                          <Link2 className="h-4 w-4 shrink-0 text-sky-400" />
+                        <div className="flex min-w-0 flex-1 items-center gap-2.5 overflow-hidden rounded-lg border border-white/[0.09] bg-[#080B12] px-3 py-2.5 text-xs">
+                          <Link2 className="h-3.5 w-3.5 shrink-0 text-slate-400" />
                           <span className="min-w-0 flex-1 truncate font-mono text-slate-300">
                             {shareUrl}
                           </span>
                         </div>
-                        <button
+                        <motion.button
                           type="button"
+                          whileTap={!prefersReducedMotion ? { scale: 0.96 } : undefined}
                           onClick={handleCopyLink}
-                          className={`inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl px-3.5 py-2.5 text-xs font-extrabold whitespace-nowrap shrink-0 transition-all cursor-pointer sm:px-4 ${
-                            copiedLink ? 'bg-emerald-400 text-slate-950' : 'arcade-btn-sky'
+                          className={`inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg border px-3.5 py-2 text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer sm:px-4 ${
+                            copiedLink
+                              ? 'border-emerald-400/45 bg-emerald-500/15 text-emerald-300'
+                              : 'border-white/[0.14] bg-white/[0.06] text-[#EFEFF1] hover:border-white/25 hover:bg-white/[0.11]'
                           }`}
                         >
-                          {copiedLink ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-                          <span>{copiedLink ? 'Copié !' : 'Copier'}</span>
-                        </button>
+                          {copiedLink ? (
+                            <Check className="h-3.5 w-3.5" />
+                          ) : (
+                            <Copy className="h-3.5 w-3.5" />
+                          )}
+                          <span>{copiedLink ? 'Copié' : 'Copier'}</span>
+                        </motion.button>
                       </div>
                     </div>
 
-                    {/* Pastilles résumé */}
-                    <div className="flex flex-wrap gap-1.5 sm:gap-2">
-                      <span className="rounded-lg border border-white/10 bg-white/5 px-2.5 py-1 font-mono text-[11px] font-semibold tabular-nums text-slate-200 sm:px-3 sm:py-1.5 sm:text-xs">
-                        {localSettings.questionCount} questions
-                      </span>
-                      <span className="rounded-lg border border-white/10 bg-white/5 px-2.5 py-1 font-mono text-[11px] font-semibold tabular-nums text-slate-200 sm:px-3 sm:py-1.5 sm:text-xs">
-                        {localSettings.timePerQuestion} s / q.
-                      </span>
-                      <span className="rounded-lg border border-white/10 bg-white/5 px-2.5 py-1 font-mono text-[11px] font-semibold tabular-nums text-slate-200 sm:px-3 sm:py-1.5 sm:text-xs">
-                        Média {localSettings.mediaTimeSec} s
-                      </span>
-                      <span className="rounded-lg border border-amber-400/25 bg-amber-400/10 px-2.5 py-1 font-mono text-[11px] font-semibold tabular-nums text-amber-300 sm:px-3 sm:py-1.5 sm:text-xs">
-                        {selectedSet.size}/{totalKnownCategories} cat.
-                      </span>
-                      <span className="rounded-lg border border-white/10 bg-white/5 px-2.5 py-1 font-mono text-[11px] font-semibold text-slate-200 sm:px-3 sm:py-1.5 sm:text-xs">
-                        {difficultySummary}
-                      </span>
-                      {localSettings.ravusMode && (
-                        <span className="rounded-lg border border-amber-400/35 bg-amber-400/12 px-2.5 py-1 font-mono text-[11px] font-semibold text-amber-300 sm:px-3 sm:py-1.5 sm:text-xs">
-                          Mode Ravus actif
-                        </span>
-                      )}
-                    </div>
-
-                    {/* Main Salon Actions */}
-                    <div className="flex flex-col gap-2.5 border-t border-white/10 pt-3.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-3 sm:pt-4">
+                    {/* Main Salon Actions (Single Dominant Primary CTA) */}
+                    <div className="flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-3">
                       <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
                         <motion.button
                           type="button"
@@ -889,10 +942,10 @@ export function LobbyView({
                           onMouseEnter={() => void import('./LobbySettingsView.tsx')}
                           onFocus={() => void import('./LobbySettingsView.tsx')}
                           onClick={() => setViewMode('settings')}
-                          className="group inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-lg border border-white/15 bg-white/6 px-4 py-2.5 text-sm font-semibold text-white hover:border-amber-400/50 hover:bg-white/10 transition-colors cursor-pointer sm:w-auto whitespace-nowrap shrink-0"
+                          className="group inline-flex min-h-[42px] w-full items-center justify-center gap-2 rounded-lg border border-white/[0.12] bg-white/[0.04] px-4 py-2 text-sm font-semibold text-[#EFEFF1] transition-colors hover:border-white/25 hover:bg-white/[0.08] cursor-pointer sm:w-auto whitespace-nowrap shrink-0"
                         >
                           <SlidersHorizontal className="h-4 w-4 shrink-0 text-amber-400 transition-transform duration-200 group-hover:rotate-12" />
-                          <span>{isHost ? 'Réglages de la partie' : 'Voir les réglages'}</span>
+                          <span>{isHost ? 'Réglages complets' : 'Voir les réglages'}</span>
                         </motion.button>
 
                         {isHost && room.canTestBots && room.code !== 'TEST' && onToggleNormalBots && (
@@ -901,7 +954,7 @@ export function LobbyView({
                             onClick={onToggleNormalBots}
                             aria-pressed={Boolean(room.isNormalTestBots)}
                             title="Ajouter ou retirer 100 bots dans cette partie normale pour tester"
-                            className={`inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-lg border px-4 py-2.5 text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer sm:w-auto ${
+                            className={`inline-flex min-h-[42px] w-full items-center justify-center gap-2 rounded-lg border px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer sm:w-auto sm:text-sm ${
                               room.isNormalTestBots
                                 ? 'border-emerald-400/45 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/20'
                                 : 'arcade-btn-secondary'
@@ -916,13 +969,23 @@ export function LobbyView({
                       </div>
 
                       {isHost ? (
-                        <button
+                        <motion.button
                           type="button"
                           disabled={starting || loadedQuestionCount === 0}
+                          whileHover={
+                            !(starting || loadedQuestionCount === 0) && !prefersReducedMotion
+                              ? { y: -1 }
+                              : undefined
+                          }
+                          whileTap={
+                            !(starting || loadedQuestionCount === 0) && !prefersReducedMotion
+                              ? { scale: 0.97 }
+                              : undefined
+                          }
                           onClick={handleStart}
-                          className="launch-btn-amber inline-flex min-h-[44px] w-full items-center justify-center gap-2.5 rounded-lg px-5 py-2.5 text-sm font-bold tracking-tight focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-300 disabled:cursor-not-allowed disabled:opacity-45 whitespace-nowrap shrink-0 cursor-pointer sm:w-auto"
+                          className="group launch-btn-amber inline-flex min-h-[44px] w-full items-center justify-center gap-2.5 rounded-lg px-5 py-2.5 text-sm font-bold tracking-tight focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-300 disabled:cursor-not-allowed disabled:opacity-45 whitespace-nowrap shrink-0 cursor-pointer sm:w-auto"
                         >
-                          <Play className="h-4 w-4 shrink-0 fill-current" />
+                          <Play className="h-4 w-4 shrink-0 fill-current transition-transform duration-150 group-hover:translate-x-0.5" />
                           <span>{starting ? 'Lancement...' : 'Lancer la partie'}</span>
                           {!starting && (
                             <>
@@ -932,14 +995,175 @@ export function LobbyView({
                               </span>
                             </>
                           )}
-                        </button>
+                        </motion.button>
                       ) : (
-                        <p className="text-center text-xs text-slate-300 sm:text-left">
-                          En attente de <strong className="text-amber-400">{hostNickname}</strong>...
+                        <p className="text-center text-xs text-slate-300 sm:text-right">
+                          En attente de <strong className="text-amber-400">{hostNickname}</strong>…
                         </p>
                       )}
                     </div>
                   </div>
+                </div>
+
+                {/* Seamless 3-Column Parameter & Quick-Edit Bar (Zero Pill Spam) */}
+                <div className="grid grid-cols-1 divide-y divide-white/[0.07] border-t border-white/[0.08] bg-[#0B0F1A]/75 sm:grid-cols-3 sm:divide-x sm:divide-y-0">
+                  {/* Questions */}
+                  <div className="flex items-center justify-between gap-3 px-4 py-3 sm:px-6">
+                    <div className="min-w-0">
+                      <span className="block text-xs font-semibold text-[#EFEFF1]">Questions</span>
+                      <span className="font-mono text-[11px] tabular-nums text-slate-400">
+                        {liveAvailableCount} disponibles
+                      </span>
+                    </div>
+                    {isHost ? (
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        <motion.button
+                          type="button"
+                          disabled={localSettings.questionCount <= 1}
+                          whileTap={
+                            localSettings.questionCount > 1 && !prefersReducedMotion
+                              ? { scale: 0.9 }
+                              : undefined
+                          }
+                          onClick={() =>
+                            queueSettingsUpdate({
+                              questionCount: Math.max(1, localSettings.questionCount - 1),
+                            })
+                          }
+                          aria-label="Diminuer le nombre de questions"
+                          className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/10 bg-white/[0.04] text-[#EFEFF1] transition-colors hover:border-amber-400/50 hover:bg-amber-400/15 disabled:opacity-35 cursor-pointer"
+                        >
+                          <Minus className="h-3.5 w-3.5" />
+                        </motion.button>
+                        <span className="min-w-[2.25rem] overflow-hidden text-center font-mono text-sm font-bold tabular-nums text-white">
+                          <AnimatePresence mode="popLayout" initial={false}>
+                            <motion.span
+                              key={localSettings.questionCount}
+                              initial={prefersReducedMotion ? false : { y: 8, opacity: 0 }}
+                              animate={{ y: 0, opacity: 1 }}
+                              exit={prefersReducedMotion ? undefined : { y: -8, opacity: 0 }}
+                              transition={{ duration: 0.14, ease: [0.16, 1, 0.3, 1] }}
+                              className="inline-block"
+                            >
+                              {localSettings.questionCount}
+                            </motion.span>
+                          </AnimatePresence>
+                        </span>
+                        <motion.button
+                          type="button"
+                          disabled={localSettings.questionCount >= 100}
+                          whileTap={
+                            localSettings.questionCount < 100 && !prefersReducedMotion
+                              ? { scale: 0.9 }
+                              : undefined
+                          }
+                          onClick={() =>
+                            queueSettingsUpdate({
+                              questionCount: Math.min(100, localSettings.questionCount + 1),
+                            })
+                          }
+                          aria-label="Augmenter le nombre de questions"
+                          className="flex h-8 w-8 items-center justify-center rounded-lg border border-amber-400/35 bg-amber-400/15 text-amber-300 transition-colors hover:bg-amber-400 hover:text-[#090D16] disabled:opacity-35 cursor-pointer"
+                        >
+                          <Plus className="h-3.5 w-3.5" />
+                        </motion.button>
+                      </div>
+                    ) : (
+                      <span className="font-mono text-sm font-bold tabular-nums text-white">
+                        {localSettings.questionCount}
+                      </span>
+                    )}
+                  </div>
+
+                  {/* Time per question */}
+                  <div className="flex items-center justify-between gap-3 px-4 py-3 sm:px-6">
+                    <div className="min-w-0">
+                      <span className="block text-xs font-semibold text-[#EFEFF1]">Chrono</span>
+                      <span className="font-mono text-[11px] tabular-nums text-slate-400">
+                        Média {localSettings.mediaTimeSec} s
+                      </span>
+                    </div>
+                    {isHost ? (
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        <motion.button
+                          type="button"
+                          disabled={localSettings.timePerQuestion <= 5}
+                          whileTap={
+                            localSettings.timePerQuestion > 5 && !prefersReducedMotion
+                              ? { scale: 0.9 }
+                              : undefined
+                          }
+                          onClick={() =>
+                            queueSettingsUpdate({
+                              timePerQuestion: Math.max(5, localSettings.timePerQuestion - 5),
+                            })
+                          }
+                          aria-label="Réduire le temps par question"
+                          className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/10 bg-white/[0.04] text-[#EFEFF1] transition-colors hover:border-amber-400/50 hover:bg-amber-400/15 disabled:opacity-35 cursor-pointer"
+                        >
+                          <Minus className="h-3.5 w-3.5" />
+                        </motion.button>
+                        <span className="min-w-[2.75rem] overflow-hidden text-center font-mono text-sm font-bold tabular-nums text-white">
+                          <AnimatePresence mode="popLayout" initial={false}>
+                            <motion.span
+                              key={localSettings.timePerQuestion}
+                              initial={prefersReducedMotion ? false : { y: 8, opacity: 0 }}
+                              animate={{ y: 0, opacity: 1 }}
+                              exit={prefersReducedMotion ? undefined : { y: -8, opacity: 0 }}
+                              transition={{ duration: 0.14, ease: [0.16, 1, 0.3, 1] }}
+                              className="inline-block"
+                            >
+                              {localSettings.timePerQuestion} s
+                            </motion.span>
+                          </AnimatePresence>
+                        </span>
+                        <motion.button
+                          type="button"
+                          disabled={localSettings.timePerQuestion >= 120}
+                          whileTap={
+                            localSettings.timePerQuestion < 120 && !prefersReducedMotion
+                              ? { scale: 0.9 }
+                              : undefined
+                          }
+                          onClick={() =>
+                            queueSettingsUpdate({
+                              timePerQuestion: Math.min(120, localSettings.timePerQuestion + 5),
+                            })
+                          }
+                          aria-label="Augmenter le temps par question"
+                          className="flex h-8 w-8 items-center justify-center rounded-lg border border-amber-400/35 bg-amber-400/15 text-amber-300 transition-colors hover:bg-amber-400 hover:text-[#090D16] disabled:opacity-35 cursor-pointer"
+                        >
+                          <Plus className="h-3.5 w-3.5" />
+                        </motion.button>
+                      </div>
+                    ) : (
+                      <span className="font-mono text-sm font-bold tabular-nums text-white">
+                        {localSettings.timePerQuestion} s
+                      </span>
+                    )}
+                  </div>
+
+                  {/* Categories & Difficulty shortcut */}
+                  <button
+                    type="button"
+                    onMouseEnter={() => void import('./LobbySettingsView.tsx')}
+                    onFocus={() => void import('./LobbySettingsView.tsx')}
+                    onClick={() => setViewMode('settings')}
+                    className="group flex min-w-0 items-center justify-between gap-3 px-4 py-3 text-left transition-colors hover:bg-white/[0.03] cursor-pointer sm:px-6"
+                  >
+                    <div className="min-w-0">
+                      <span className="block truncate text-xs font-semibold text-[#EFEFF1]">
+                        {selectedSet.size}/{totalKnownCategories} catégories
+                        {localSettings.ravusMode && (
+                          <span className="ml-1.5 text-amber-400">· Mode Ravus</span>
+                        )}
+                      </span>
+                      <span className="block truncate text-[11px] text-slate-400">
+                        {difficultySummary}
+                      </span>
+                    </div>
+                    <ChevronRight className="h-4 w-4 shrink-0 text-slate-400 transition-transform duration-150 group-hover:translate-x-0.5 group-hover:text-amber-400" />
+                  </button>
                 </div>
               </section>
             )}
@@ -951,22 +1175,35 @@ export function LobbyView({
             )}
 
             {/* Mobile Tab Switcher (Gagnants / Joueurs vs Chat) */}
-            <div className={`grid grid-cols-2 gap-1.5 rounded-xl border p-1 lg:hidden ${
+            <div className={`relative grid grid-cols-2 gap-1 rounded-xl border p-1 lg:hidden ${
               isStreamerMode
                 ? 'border-[#9146FF]/30 bg-[#151223]'
-                : 'border-white/10 bg-[#070A10]/80'
+                : 'border-white/10 bg-[#0A0E19]'
             }`}>
               <button
                 type="button"
                 onClick={() => setMobileTab('players')}
-                className={`flex min-h-[42px] items-center justify-center gap-2 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                className={`relative z-10 flex min-h-[42px] items-center justify-center gap-2 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
                   mobileTab === 'players'
                     ? isStreamerMode
-                      ? 'bg-[#9146FF] text-white'
-                      : 'bg-amber-400 text-slate-950'
+                      ? 'text-white'
+                      : 'text-[#090D16]'
                     : 'text-slate-300 hover:text-white'
                 }`}
               >
+                {mobileTab === 'players' && (
+                  <motion.span
+                    layoutId="lobby-mobile-tab-indicator"
+                    transition={
+                      prefersReducedMotion
+                        ? { duration: 0 }
+                        : { type: 'spring', stiffness: 460, damping: 32 }
+                    }
+                    className={`absolute inset-0 -z-10 rounded-lg ${
+                      isStreamerMode ? 'bg-[#9146FF]' : 'bg-amber-400'
+                    }`}
+                  />
+                )}
                 {isStreamerMode ? (
                   <>
                     <Trophy className="h-4 w-4" />
@@ -982,14 +1219,27 @@ export function LobbyView({
               <button
                 type="button"
                 onClick={() => setMobileTab('chat')}
-                className={`flex min-h-[42px] items-center justify-center gap-2 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                className={`relative z-10 flex min-h-[42px] items-center justify-center gap-2 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
                   mobileTab === 'chat'
                     ? isStreamerMode
-                      ? 'bg-[#9146FF] text-white'
-                      : 'bg-sky-400 text-slate-950'
+                      ? 'text-white'
+                      : 'text-[#090D16]'
                     : 'text-slate-300 hover:text-white'
                 }`}
               >
+                {mobileTab === 'chat' && (
+                  <motion.span
+                    layoutId="lobby-mobile-tab-indicator"
+                    transition={
+                      prefersReducedMotion
+                        ? { duration: 0 }
+                        : { type: 'spring', stiffness: 460, damping: 32 }
+                    }
+                    className={`absolute inset-0 -z-10 rounded-lg ${
+                      isStreamerMode ? 'bg-[#9146FF]' : 'bg-amber-400'
+                    }`}
+                  />
+                )}
                 <MessageSquare className="h-4 w-4" />
                 <span>
                   {isStreamerMode
@@ -1112,105 +1362,155 @@ export function LobbyView({
                   )}
                 </section>
               ) : (
-                /* Normal Mode: Connected Players Roster */
+                /* Normal Mode: Connected Players Roster (Matte Hairline Layout, Zero Nested Cards) */
                 <section
-                  className={`arcade-surface min-w-0 flex-col rounded-2xl p-4 sm:p-6 lg:col-span-7 ${
-                    mobileTab === 'players' ? 'flex' : 'hidden lg:flex'
+                  className={`arcade-surface min-w-0 flex-col overflow-hidden rounded-2xl lg:col-span-7 lg:h-[440px] ${
+                    mobileTab === 'players' ? 'flex h-[380px]' : 'hidden lg:flex'
                   }`}
                 >
-                  <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.08] pb-3.5 sm:gap-4 sm:pb-4">
-                    <div className="flex items-center gap-3 min-w-0">
-                      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-sky-400/35 bg-sky-400/15 text-sky-400 sm:h-11 sm:w-11">
-                        <Users className="h-5 w-5" />
-                      </div>
-                      <div className="min-w-0">
-                        <h1 className="font-display text-base font-bold text-[#EFEFF1] sm:text-lg">
-                          Salon d’attente
-                        </h1>
-                        <p className="truncate text-xs text-[#ADADB8]">
-                          Connectés en direct
-                        </p>
-                      </div>
+                  <div className="flex items-center justify-between gap-3 border-b border-white/[0.08] px-4 py-3.5 sm:px-6 sm:py-4">
+                    <div className="min-w-0">
+                      <h1 className="font-display text-base font-bold text-[#EFEFF1]">
+                        Salon d’attente
+                      </h1>
+                      <p className="truncate text-xs text-slate-400">
+                        Joueurs prêts pour le lancement
+                      </p>
                     </div>
 
-                    <div className="flex shrink-0 items-center gap-2 rounded-xl border border-amber-400/30 bg-[#070A10]/85 px-3 py-1.5 sm:gap-2.5 sm:px-4 sm:py-2">
+                    <div className="flex shrink-0 items-baseline gap-1.5">
                       <AnimatePresence mode="popLayout" initial={false}>
                         <motion.span
                           key={connectedCount}
-                          initial={{ y: -12, opacity: 0, scale: 0.8 }}
+                          initial={prefersReducedMotion ? false : { y: -10, opacity: 0, scale: 0.85 }}
                           animate={{ y: 0, opacity: 1, scale: 1 }}
-                          exit={{ y: 12, opacity: 0, scale: 0.8 }}
+                          exit={prefersReducedMotion ? undefined : { y: 10, opacity: 0, scale: 0.85 }}
                           transition={{ type: 'spring', stiffness: 420, damping: 24 }}
-                          className="font-mono text-xl font-extrabold tabular-nums text-amber-400 sm:text-2xl"
+                          className="font-mono text-2xl font-extrabold tabular-nums text-amber-400"
                         >
                           {connectedCount}
                         </motion.span>
                       </AnimatePresence>
-                      <span className="text-xs font-semibold text-[#ADADB8]">
+                      <span className="text-xs font-medium text-slate-400">
                         joueur{connectedCount > 1 ? 's' : ''}
                       </span>
                     </div>
                   </div>
 
-                  <ul className="mt-4 grid grid-cols-1 gap-2.5 sm:mt-5 sm:grid-cols-2 sm:gap-3 max-h-[340px] overflow-y-auto pr-1">
-                    {displayedPlayers.map((p) => {
-                      const isMe = p.id === currentPlayerId;
-                      const initials = p.nickname.trim().slice(0, 2).toUpperCase();
-                      const gradient = getAvatarGradient(p.nickname);
+                  <div className="flex-1 overflow-y-auto px-4 py-4 sm:px-6">
+                    <ul className="grid grid-cols-1 gap-2 sm:grid-cols-2 sm:gap-2.5">
+                      <AnimatePresence mode="popLayout" initial={false}>
+                        {displayedPlayers.map((p) => {
+                          const isMe = p.id === currentPlayerId;
+                          const initials = p.nickname.trim().slice(0, 2).toUpperCase();
+                          const swatch = getPlayerSwatch(p.nickname);
 
-                      return (
-                        <li
-                          key={p.id}
-                          className={`group flex min-w-0 items-center justify-between gap-2.5 rounded-xl border bg-[#070A10]/75 p-3 transition-colors hover:border-white/20 sm:gap-3 sm:p-3.5 ${
-                            isMe ? 'border-sky-400/50' : 'border-white/[0.08]'
-                          } ${p.connected ? 'opacity-100' : 'opacity-45'}`}
-                        >
-                          <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
-                            <span
-                              className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br font-display text-xs font-extrabold shadow-sm sm:h-10 sm:w-10 sm:text-sm ${gradient}`}
+                          return (
+                            <motion.li
+                              key={p.id}
+                              layout={!prefersReducedMotion}
+                              initial={
+                                prefersReducedMotion
+                                  ? { opacity: 0 }
+                                  : { opacity: 0, scale: 0.94, y: 8 }
+                              }
+                              animate={{
+                                opacity: p.connected ? 1 : 0.45,
+                                scale: 1,
+                                y: 0,
+                              }}
+                              exit={
+                                prefersReducedMotion
+                                  ? { opacity: 0 }
+                                  : { opacity: 0, scale: 0.92, y: -6 }
+                              }
+                              whileHover={
+                                p.connected && !prefersReducedMotion ? { y: -1 } : undefined
+                              }
+                              transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
+                              className={`group flex min-w-0 items-center justify-between gap-2.5 rounded-lg px-3 py-2.5 transition-colors ${
+                                isMe
+                                  ? 'bg-sky-400/[0.08] ring-1 ring-inset ring-sky-400/25'
+                                  : 'bg-white/[0.03] hover:bg-white/[0.06]'
+                              }`}
                             >
-                              {initials}
-                            </span>
-                            <div className="min-w-0">
-                              <p className="truncate text-sm font-bold text-[#EFEFF1]">
-                                {p.nickname}
-                              </p>
-                              <div className="mt-0.5 flex items-center gap-1.5 text-[11px]">
-                                {p.isHost && (
-                                  <span className="rounded bg-amber-400/20 px-1.5 py-0.5 font-bold uppercase tracking-wide text-amber-300">
-                                    Hôte
-                                  </span>
-                                )}
-                                {isMe && !p.isHost && (
-                                  <span className="font-semibold text-sky-400">Vous</span>
-                                )}
-                                {!p.isHost && !isMe && p.connected && (
-                                  <span className="text-slate-400">Prêt</span>
-                                )}
-                                {!p.connected && (
-                                  <span className="text-slate-500">Hors ligne</span>
-                                )}
+                              <div className="flex min-w-0 items-center gap-3">
+                                <span
+                                  className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg font-display text-xs font-extrabold shadow-[inset_0_1px_0_rgba(255,255,255,0.28)] transition-transform duration-150 group-hover:-rotate-6 group-hover:scale-105 ${swatch}`}
+                                >
+                                  {initials}
+                                </span>
+                                <div className="min-w-0">
+                                  <p className="truncate text-sm font-semibold text-[#EFEFF1]">
+                                    {p.nickname}
+                                  </p>
+                                  <div className="mt-0.5 flex items-center gap-1.5 text-[11px]">
+                                    {p.isHost && (
+                                      <span className="inline-flex items-center gap-1 font-semibold text-amber-400">
+                                        <Crown className="h-3 w-3" />
+                                        <span>Hôte</span>
+                                      </span>
+                                    )}
+                                    {isMe && !p.isHost && (
+                                      <span className="font-semibold text-sky-400">Vous</span>
+                                    )}
+                                    {!p.isHost && !isMe && p.connected && (
+                                      <span className="text-slate-400">Prêt</span>
+                                    )}
+                                    {!p.connected && (
+                                      <span className="text-slate-500">Hors ligne</span>
+                                    )}
+                                  </div>
+                                </div>
                               </div>
-                            </div>
-                          </div>
 
-                          {isHost && !p.isHost && (
+                              {isHost && !p.isHost && (
+                                <button
+                                  type="button"
+                                  onClick={() => onKickPlayer(p.id)}
+                                  title={`Exclure ${p.nickname}`}
+                                  className="inline-flex min-h-[32px] items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-slate-400 transition-colors hover:bg-rose-500/15 hover:text-rose-300 lg:opacity-65 lg:group-hover:opacity-100 lg:focus-visible:opacity-100 shrink-0 cursor-pointer"
+                                >
+                                  <UserMinus className="h-3.5 w-3.5" />
+                                  <span>Exclure</span>
+                                </button>
+                              )}
+                            </motion.li>
+                          );
+                        })}
+                      </AnimatePresence>
+
+                      {/* Clean Empty Seats so small lobbies feel welcoming instead of empty void */}
+                      {!allPlayersOpen &&
+                        displayedPlayers.length < 4 &&
+                        Array.from({ length: 4 - displayedPlayers.length }).map((_, seatIdx) => (
+                          <li key={`empty-seat-${seatIdx}`} className="min-w-0">
                             <button
                               type="button"
-                              onClick={() => onKickPlayer(p.id)}
-                              title={`Exclure ${p.nickname}`}
-                              className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-white/10 bg-white/5 px-2.5 py-1.5 text-xs font-medium text-slate-300 hover:border-rose-500/50 hover:bg-rose-500/15 hover:text-rose-300 transition-colors shrink-0 cursor-pointer"
+                              onClick={handleCopyCode}
+                              className="flex w-full items-center gap-3 rounded-lg border border-dashed border-white/[0.08] px-3 py-2.5 text-left transition-colors hover:border-amber-400/30 hover:bg-white/[0.02] cursor-pointer"
                             >
-                              <UserMinus className="h-3.5 w-3.5" />
-                              <span>Exclure</span>
+                              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-dashed border-white/[0.1] text-slate-600">
+                                <Plus className="h-3.5 w-3.5" />
+                              </span>
+                              <div className="min-w-0">
+                                <p className="truncate text-xs font-medium text-slate-400">
+                                  Place libre
+                                </p>
+                                <p className="truncate text-[11px] text-slate-500">
+                                  {copiedCode
+                                    ? 'Code copié !'
+                                    : `Inviter avec le code ${room.code}`}
+                                </p>
+                              </div>
                             </button>
-                          )}
-                        </li>
-                      );
-                    })}
-                  </ul>
+                          </li>
+                        ))}
+                    </ul>
+                  </div>
+
                   {room.totalPlayersCount > room.players.length && (
-                    <div className="mt-3 space-y-2 border-t border-white/[0.07] pt-3">
+                    <div className="border-t border-white/[0.08] bg-[#0B0F1A]/65 px-4 py-3 sm:px-6">
                       {!allPlayersOpen ? (
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <p className="text-xs text-slate-400 tabular-nums">
@@ -1223,7 +1523,7 @@ export function LobbyView({
                               onClick={() =>
                                 void fetchLobbyPlayersPage({ search: '', offset: 0, append: false })
                               }
-                              className="inline-flex items-center gap-1.5 rounded-lg border border-sky-400/35 bg-sky-400/12 px-3 py-1.5 text-xs font-semibold text-sky-300 hover:bg-sky-400/20 cursor-pointer disabled:opacity-50"
+                              className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.12] bg-white/[0.05] px-3 py-1.5 text-xs font-semibold text-slate-200 hover:border-white/25 hover:bg-white/[0.09] cursor-pointer disabled:opacity-50"
                             >
                               <Search className="h-3.5 w-3.5" />
                               <span>
@@ -1243,7 +1543,7 @@ export function LobbyView({
                               value={playerSearch}
                               onChange={(e) => setPlayerSearch(e.target.value)}
                               placeholder="Rechercher un joueur par pseudo..."
-                              className="w-full rounded-lg border border-white/15 bg-[#070A10] py-1.5 pl-8 pr-3 text-xs text-white placeholder:text-slate-500 focus:border-sky-400 focus:outline-none"
+                              className="w-full rounded-lg border border-white/15 bg-[#080B12] py-1.5 pl-8 pr-3 text-xs text-white placeholder:text-slate-500 focus:border-amber-400/70 focus:outline-none"
                             />
                           </div>
                           {extraPlayersTotal !== null &&

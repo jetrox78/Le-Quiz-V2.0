@@ -6,6 +6,7 @@ import {
   Eye,
   Flame,
   ImageOff,
+  MapPin,
   Search,
   Timer,
   Users,
@@ -21,6 +22,7 @@ import {
   ORDER_MUSIC_CATEGORY,
 } from '../shared/types.ts';
 import type {
+  MapPinCoords,
   PlayerRoundResult,
   RevealPayload,
   RoomStatePayload,
@@ -37,6 +39,9 @@ const OrderGeneralStage = lazy(() =>
 );
 const MathOrderStage = lazy(() =>
   import('./MathOrderStage.tsx').then((m) => ({ default: m.MathOrderStage })),
+);
+const WorldMapPinStage = lazy(() =>
+  import('./WorldMapPinStage.tsx').then((m) => ({ default: m.WorldMapPinStage })),
 );
 
 const OPTION_LABELS = ['A', 'B', 'C', 'D'];
@@ -56,6 +61,7 @@ interface RevealStageProps {
   selectedOption: number | null;
   submittedFreeText: string | null;
   submittedOrderIds: string[] | null;
+  submittedMapPin?: MapPinCoords | null;
   hasAnswered: boolean;
   remainingSec: number;
   remainingMs: number;
@@ -182,6 +188,7 @@ export function RevealStage({
   selectedOption,
   submittedFreeText,
   submittedOrderIds,
+  submittedMapPin,
   hasAnswered,
   remainingSec,
   remainingMs,
@@ -368,6 +375,10 @@ export function RevealStage({
       }
       return `0 / ${orderTotalCount} ${isMusicOrder ? 'bien placée' : 'bien placé'}`;
     }
+    if (question.answerMode === 'map') {
+      if (myRevealResult?.isCorrect) return 'Dans les frontières !';
+      return myRevealResult?.mapPin ? 'Hors des frontières' : 'Aucune épingle posée';
+    }
     return myRevealResult?.isCorrect ? 'Bonne réponse !' : 'Raté pour cette manche';
   })();
 
@@ -393,7 +404,8 @@ export function RevealStage({
   const shouldPauseQuestionMedia =
     hasExplanationMedia &&
     (reveal.explanationMediaType === 'audio' || reveal.explanationMediaType === 'video');
-  const showFastestPanel = !isOrderQuestion && Boolean(fastest || totalResultsCount > 0);
+  const showFastestPanel =
+    !isOrderQuestion && question.answerMode !== 'map' && Boolean(fastest || totalResultsCount > 0);
 
   return (
     <motion.div
@@ -767,11 +779,79 @@ export function RevealStage({
               )}
             </Suspense>
           )}
+
+          {question.answerMode === 'map' && (
+            <div className="space-y-3">
+              <motion.div
+                initial={prefersReducedMotion ? false : { opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.24, delay: 0.05, ease: EASE_OUT_EXPO }}
+                className="rounded-xl border border-emerald-400/35 bg-emerald-500/10 px-4 py-3"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5 text-[11px] font-semibold text-emerald-300/90">
+                      <MapPin className="h-3.5 w-3.5 shrink-0" />
+                      <span>Pays à localiser</span>
+                    </div>
+                    <p className="mt-0.5 font-display text-lg font-extrabold text-emerald-200 sm:text-xl [text-wrap:balance]">
+                      {reveal.correctAnswerDisplay}
+                    </p>
+                  </div>
+
+                  {myRevealResult && (
+                    <span
+                      className={`inline-flex shrink-0 items-center gap-1 rounded-md border px-2.5 py-1 text-xs font-bold ${
+                        myRevealResult.isCorrect
+                          ? 'border-emerald-400/45 bg-emerald-500/15 text-emerald-200'
+                          : myRevealResult.mapPin
+                            ? 'border-rose-400/45 bg-rose-500/15 text-rose-200'
+                            : 'border-white/15 bg-white/[0.05] text-slate-300'
+                      }`}
+                    >
+                      {myRevealResult.isCorrect ? (
+                        <>
+                          <CheckCircle2 className="h-3.5 w-3.5" />
+                          <span>Dans les frontières</span>
+                        </>
+                      ) : myRevealResult.mapPin ? (
+                        <>
+                          <XCircle className="h-3.5 w-3.5" />
+                          <span>Hors frontières</span>
+                        </>
+                      ) : (
+                        <span>Non posée</span>
+                      )}
+                    </span>
+                  )}
+                </div>
+              </motion.div>
+
+              <Suspense
+                fallback={
+                  <div className="h-[320px] rounded-xl border border-[#6B563E]/40 bg-[#251D15]" />
+                }
+              >
+                <WorldMapPinStage
+                  questionId={question.id}
+                  phase="REVEAL"
+                  hasAnswered={hasAnswered}
+                  streamerMode={isStreamerMode}
+                  submittedPin={myRevealResult?.mapPin ?? submittedMapPin ?? null}
+                  revealTargetCountryId={reveal.mapTargetCountryId}
+                  revealTargetCountryName={reveal.correctAnswerDisplay}
+                  revealPlayerResults={reveal.playerResults}
+                  currentPlayerId={currentPlayerId}
+                  myRevealResult={myRevealResult}
+                />
+              </Suspense>
+            </div>
+          )}
             </>
           )}
         </div>
 
-        {/* Right: Fastest Responder "Photo-Finish" Spotlight + Compact Round Stats (omitted on Order questions) */}
+        {/* Right: Fastest Responder "Photo-Finish" Spotlight + Compact Round Stats (omitted on Order & Map questions) */}
         {showFastestPanel && (
           <div className="flex flex-col justify-between border-t border-white/[0.08] bg-[#0A0E18]/75 md:col-span-5 md:border-l md:border-t-0">
             {fastest ? (

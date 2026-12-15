@@ -3,6 +3,7 @@ import { Pool } from 'pg';
 import { ORDER_COUNTRY_QUESTIONS } from '../src/shared/orderCountries.ts';
 import { GUESS_LANGUAGE_QUESTIONS } from '../src/shared/guessLanguageQuestions.ts';
 import { MATH_QUESTIONS } from '../src/shared/mathQuestions.ts';
+import { MAP_QUESTIONS } from '../src/shared/mapQuestions.ts';
 import {
   allocateUniqueShortId,
   deriveShortIdFromSeed,
@@ -11,6 +12,7 @@ import {
 import {
   ALL_DIFFICULTIES,
   GUESS_LANGUAGE_CATEGORY,
+  MAP_COUNTRY_CATEGORY,
   MATH_CATEGORY,
   ORDER_GENERAL_CATEGORY,
   ORDER_MUSIC_CATEGORY,
@@ -37,6 +39,7 @@ const CATEGORY_TO_SLUG: Record<string, string> = {
   Sciences: 'science',
   Histoire: 'history',
   Géographie: 'geography',
+  [MAP_COUNTRY_CATEGORY]: 'cartedumonde',
   [MATH_CATEGORY]: 'mathematiques',
   Cinéma: 'cinema',
   Séries: 'series',
@@ -347,6 +350,8 @@ export interface AdminQuestionInput {
   orderItems?: OrderMusicItem[];
   correctOrderIds?: string[];
   orderGenreLabel?: string;
+  mapTargetCountryId?: string;
+  mapTargetCountryName?: string;
   disableTypoTolerance?: boolean;
   explanation?: string;
   explanationMediaType?: MediaType;
@@ -405,7 +410,9 @@ export function validateAdminQuestionInput(
       ? 'qcm'
       : obj['answerMode'] === 'order'
         ? 'order'
-        : 'free';
+        : obj['answerMode'] === 'map'
+          ? 'map'
+          : 'free';
   const mediaTypeRaw = obj['mediaType'];
   const mediaType: MediaType =
     mediaTypeRaw === 'image' || mediaTypeRaw === 'audio' || mediaTypeRaw === 'video'
@@ -466,6 +473,40 @@ export function validateAdminQuestionInput(
         options,
         correctIndex,
         correctAnswerDisplay: options[correctIndex],
+        explanation,
+        explanationMediaType,
+        explanationMediaUrl: explanationMediaType === 'none' ? undefined : explMediaCheck.value,
+        author,
+        isRavus,
+      },
+    };
+  }
+
+  if (answerMode === 'map') {
+    const mapTargetCountryId =
+      typeof obj['mapTargetCountryId'] === 'string' ? obj['mapTargetCountryId'].trim().slice(0, 16) : '';
+    if (!mapTargetCountryId) {
+      return { ok: false, error: 'Identifiant du pays cible manquant.' };
+    }
+    const mapTargetCountryName =
+      typeof obj['mapTargetCountryName'] === 'string' && obj['mapTargetCountryName'].trim()
+        ? obj['mapTargetCountryName'].trim().slice(0, 80)
+        : undefined;
+    const correctAnswerDisplay =
+      typeof obj['correctAnswerDisplay'] === 'string' && obj['correctAnswerDisplay'].trim()
+        ? obj['correctAnswerDisplay'].trim().slice(0, 80)
+        : mapTargetCountryName || prompt;
+    return {
+      ok: true,
+      data: {
+        prompt,
+        category,
+        difficulty,
+        answerMode: 'map',
+        mediaType: 'none',
+        mapTargetCountryId,
+        mapTargetCountryName,
+        correctAnswerDisplay,
         explanation,
         explanationMediaType,
         explanationMediaUrl: explanationMediaType === 'none' ? undefined : explMediaCheck.value,
@@ -653,7 +694,14 @@ function buildRawQuizContentItem(
   shortId?: string,
 ): Record<string, unknown> {
   const mediaPrefix = data.mediaType && data.mediaType !== 'none' ? `${data.mediaType}_` : '';
-  const modeSlug = data.answerMode === 'qcm' ? 'qcm' : data.answerMode === 'order' ? 'order' : 'free';
+  const modeSlug =
+    data.answerMode === 'qcm'
+      ? 'qcm'
+      : data.answerMode === 'order'
+        ? 'order'
+        : data.answerMode === 'map'
+          ? 'map'
+          : 'free';
   const type = `${mediaPrefix}${modeSlug}`;
   const storedCategory = resolveCategorySlugForStorage(data.category, existingRaw?.['category']);
   const resolvedShortId =
@@ -742,6 +790,21 @@ function buildRawQuizContentItem(
     delete next['correctIndex'];
     delete next['acceptedAnswers'];
     delete next['disableTypoTolerance'];
+  } else if (data.answerMode === 'map') {
+    next['mapTargetCountryId'] = data.mapTargetCountryId ?? '';
+    if (data.mapTargetCountryName) {
+      next['mapTargetCountryName'] = data.mapTargetCountryName;
+    } else {
+      delete next['mapTargetCountryName'];
+    }
+    next['correctAnswerDisplay'] = data.correctAnswerDisplay ?? data.mapTargetCountryName ?? '';
+    delete next['choices'];
+    delete next['correctIndex'];
+    delete next['acceptedAnswers'];
+    delete next['disableTypoTolerance'];
+    delete next['orderItems'];
+    delete next['correctOrderIds'];
+    delete next['orderGenreLabel'];
   } else {
     next['acceptedAnswers'] = data.acceptedAnswers ?? [];
     next['correctAnswerDisplay'] = data.correctAnswerDisplay ?? data.acceptedAnswers?.[0] ?? '';
@@ -755,6 +818,8 @@ function buildRawQuizContentItem(
     delete next['orderItems'];
     delete next['correctOrderIds'];
     delete next['orderGenreLabel'];
+    delete next['mapTargetCountryId'];
+    delete next['mapTargetCountryName'];
   }
 
   return next;
@@ -790,6 +855,8 @@ export function buildQuizQuestionFromInput(
     orderItems: data.answerMode === 'order' ? data.orderItems : undefined,
     correctOrderIds: data.answerMode === 'order' ? data.correctOrderIds : undefined,
     orderGenreLabel: data.answerMode === 'order' ? data.orderGenreLabel : undefined,
+    mapTargetCountryId: data.answerMode === 'map' ? data.mapTargetCountryId : undefined,
+    mapTargetCountryName: data.answerMode === 'map' ? data.mapTargetCountryName : undefined,
     correctAnswerDisplay: data.correctAnswerDisplay,
     disableTypoTolerance: data.disableTypoTolerance || undefined,
     explanation: data.explanation,
@@ -1040,7 +1107,7 @@ export async function seedDefaultGuessLanguageQuestionsIfNeeded(): Promise<boole
 export async function seedDefaultMathQuestionsIfNeeded(): Promise<boolean> {
   const pool = getPool();
   if (!pool) return false;
-  const SEED_KEY = 'seeded_math_v1';
+  const SEED_KEY = 'seeded_math_v3';
   try {
     await initAdminSchema();
     const flagRes = await pool.query<{ value: string }>(
@@ -1133,6 +1200,105 @@ export async function seedDefaultMathQuestionsIfNeeded(): Promise<boolean> {
     }
   } catch (err) {
     console.error('[admin] Math seed check failed:', err);
+    return false;
+  }
+}
+
+export async function seedDefaultMapQuestionsIfNeeded(): Promise<boolean> {
+  const pool = getPool();
+  if (!pool) return false;
+  const SEED_KEY = 'seeded_map_v1';
+  try {
+    await initAdminSchema();
+    const flagRes = await pool.query<{ value: string }>(
+      `SELECT value FROM public.quiz_admin_config WHERE key = $1 LIMIT 1`,
+      [SEED_KEY],
+    );
+    if (flagRes.rows[0]?.value === '1') {
+      return false;
+    }
+
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const res = await client.query<{ id: number; content: unknown; col_type: string }>(
+        `SELECT id, content, pg_typeof(content)::text AS col_type FROM public.quiz_content ORDER BY id ASC LIMIT 1 FOR UPDATE`,
+      );
+      const row = res.rows[0];
+      const parsedContent = parseJsonObjectColumn(row?.content);
+      if (!row || !parsedContent) {
+        await client.query('ROLLBACK');
+        return false;
+      }
+      const existingArr = Array.isArray(parsedContent['questions'])
+        ? [...parsedContent['questions']]
+        : [];
+      const existingIds = new Set<string>();
+      const seenShortIds = new Set<string>();
+      for (const entry of existingArr) {
+        if (entry && typeof entry === 'object') {
+          const rec = entry as Record<string, unknown>;
+          if (typeof rec['id'] === 'string') {
+            existingIds.add(rec['id'].trim());
+          }
+          const sid = normalizeShortId(rec['shortId']);
+          if (sid) seenShortIds.add(sid);
+        }
+      }
+
+      const toInsert: Record<string, unknown>[] = [];
+      for (const q of MAP_QUESTIONS) {
+        if (existingIds.has(q.id)) continue;
+        const shortId = allocateUniqueShortId(q.id, seenShortIds);
+        toInsert.push(
+          buildRawQuizContentItem(
+            q.id,
+            {
+              prompt: q.prompt,
+              category: q.category,
+              difficulty: q.difficulty ?? 'moyen',
+              answerMode: 'map',
+              mediaType: 'none',
+              mapTargetCountryId: q.mapTargetCountryId,
+              mapTargetCountryName: q.mapTargetCountryName,
+              correctAnswerDisplay: q.correctAnswerDisplay,
+              explanation: q.explanation,
+            },
+            undefined,
+            shortId,
+          ),
+        );
+      }
+
+      if (toInsert.length > 0) {
+        const nextContent = {
+          ...parsedContent,
+          questions: [...toInsert, ...existingArr],
+        };
+        const valueExpr = sqlCastExprForType(row.col_type);
+        await client.query(
+          `UPDATE public.quiz_content SET content = ${valueExpr} WHERE id = $2`,
+          [JSON.stringify(nextContent), row.id],
+        );
+      }
+
+      await client.query(
+        `INSERT INTO public.quiz_admin_config (key, value, updated_at)
+         VALUES ($1, $2, $3)
+         ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = EXCLUDED.updated_at`,
+        [SEED_KEY, '1', Date.now()],
+      );
+      await client.query('COMMIT');
+      return toInsert.length > 0;
+    } catch (err) {
+      await client.query('ROLLBACK').catch(() => undefined);
+      console.error('[admin] Failed to seed default map questions:', err);
+      return false;
+    } finally {
+      client.release();
+    }
+  } catch (err) {
+    console.error('[admin] Map seed check failed:', err);
     return false;
   }
 }

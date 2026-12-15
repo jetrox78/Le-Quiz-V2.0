@@ -7,7 +7,7 @@ import {
   MATH_CATEGORY,
   ORDER_MUSIC_CATEGORY,
 } from '../shared/types.ts';
-import type { PlayerInfo, PlayerRoundResult, RoomStatePayload } from '../shared/types.ts';
+import type { MapPinCoords, PlayerInfo, PlayerRoundResult, RoomStatePayload } from '../shared/types.ts';
 import { isLowPowerDevice } from '../utils/perfMode.ts';
 import { soundFx } from '../utils/soundFx.ts';
 import { CategoryIllustration } from './CategoryIllustration.tsx';
@@ -25,6 +25,9 @@ const OrderGeneralStage = lazy(() =>
 const MathOrderStage = lazy(() =>
   import('./MathOrderStage.tsx').then((m) => ({ default: m.MathOrderStage })),
 );
+const WorldMapPinStage = lazy(() =>
+  import('./WorldMapPinStage.tsx').then((m) => ({ default: m.WorldMapPinStage })),
+);
 
 interface GameViewProps {
   room: RoomStatePayload;
@@ -32,9 +35,15 @@ interface GameViewProps {
   myPlayer?: PlayerInfo | null;
   myRevealResult?: PlayerRoundResult | null;
   isHost: boolean;
-  onSubmitAnswer: (payload: { optionIndex?: number; freeText?: string; orderedIds?: string[] }) => void;
+  onSubmitAnswer: (payload: {
+    optionIndex?: number;
+    freeText?: string;
+    orderedIds?: string[];
+    mapPin?: MapPinCoords;
+  }) => void;
   onUpdateDraft: (questionId: string, text: string) => void;
   onUpdateOrderDraft: (questionId: string, orderedIds: string[]) => void;
+  onUpdateMapDraft: (questionId: string, mapPin: MapPinCoords | null) => void;
   onNextQuestion: () => void;
   onCloseQuestion: () => void;
   onSkipQuestion: () => Promise<boolean> | void;
@@ -63,6 +72,7 @@ export function GameView({
   onSubmitAnswer,
   onUpdateDraft,
   onUpdateOrderDraft,
+  onUpdateMapDraft,
   onNextQuestion,
   onCloseQuestion,
   onSkipQuestion,
@@ -80,6 +90,7 @@ export function GameView({
   const [submittedFreeText, setSubmittedFreeText] = useState<string | null>(null);
   const [submittedOrderIds, setSubmittedOrderIds] = useState<string[] | null>(null);
   const [draftOrderIds, setDraftOrderIds] = useState<string[] | null>(null);
+  const [submittedMapPin, setSubmittedMapPin] = useState<MapPinCoords | null>(null);
   const [skipping, setSkipping] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const clockOffsetRef = useRef(0);
@@ -97,6 +108,7 @@ export function GameView({
     setSubmittedFreeText(null);
     setSubmittedOrderIds(null);
     setDraftOrderIds(null);
+    setSubmittedMapPin(null);
     setSkipping(false);
     lastSecondTickRef.current = null;
     if (room.phase === 'QUESTION') {
@@ -208,7 +220,8 @@ export function GameView({
     Boolean(me?.hasAnsweredCurrent) ||
     selectedOption !== null ||
     submittedFreeText !== null ||
-    submittedOrderIds !== null;
+    submittedOrderIds !== null ||
+    submittedMapPin !== null;
 
   useEffect(() => {
     if (
@@ -263,6 +276,12 @@ export function GameView({
     if (room.phase !== 'QUESTION' || hasAnswered) return;
     setSubmittedOrderIds(orderedIds);
     onSubmitAnswer({ orderedIds });
+  };
+
+  const handleSubmitMapPin = (mapPin: MapPinCoords) => {
+    if (room.phase !== 'QUESTION' || hasAnswered) return;
+    setSubmittedMapPin(mapPin);
+    onSubmitAnswer({ mapPin });
   };
 
   const handleCloseRound = () => {
@@ -489,7 +508,9 @@ export function GameView({
                   ? 'QCM'
                   : question.answerMode === 'order'
                     ? 'Classement'
-                    : 'Réponse libre'}
+                    : question.answerMode === 'map'
+                      ? 'Carte'
+                      : 'Réponse libre'}
               </span>
             </motion.div>
           </div>
@@ -625,6 +646,7 @@ export function GameView({
                 selectedOption={selectedOption}
                 submittedFreeText={submittedFreeText}
                 submittedOrderIds={submittedOrderIds ?? draftOrderIds}
+                submittedMapPin={submittedMapPin}
                 hasAnswered={hasAnswered}
                 remainingSec={remainingSec}
                 remainingMs={remainingMs}
@@ -903,6 +925,26 @@ export function GameView({
                     onSubmitOrder={handleSubmitOrder}
                   />
                 )}
+              </Suspense>
+            )}
+
+            {/* Carte du monde (Pin Country) */}
+            {question.answerMode === 'map' && (
+              <Suspense
+                fallback={
+                  <div className="mt-4 h-[340px] rounded-xl border border-[#6B563E]/40 bg-[#251D15]" />
+                }
+              >
+                <WorldMapPinStage
+                  questionId={question.id}
+                  phase={room.phase}
+                  hasAnswered={hasAnswered}
+                  streamerMode={isStreamerMode}
+                  submittedPin={submittedMapPin}
+                  remainingMs={remainingMs}
+                  onUpdateMapDraft={onUpdateMapDraft}
+                  onSubmitMapPin={handleSubmitMapPin}
+                />
               </Suspense>
             )}
 

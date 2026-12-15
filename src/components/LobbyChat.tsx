@@ -1,5 +1,5 @@
 import { Send } from 'lucide-react';
-import { motion } from 'motion/react';
+import { motion, useReducedMotion } from 'motion/react';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { ChatMessage } from '../shared/types.ts';
 
@@ -18,6 +18,7 @@ export function LobbyChat({
   streamerMode = false,
   streamerChannel,
 }: LobbyChatProps) {
+  const prefersReducedMotion = Boolean(useReducedMotion());
   const [draft, setDraft] = useState('');
   const listRef = useRef<HTMLDivElement>(null);
 
@@ -41,34 +42,30 @@ export function LobbyChat({
     setDraft('');
   };
 
-  const skipItemAnimation = streamerMode || messages.length > 25;
+  const skipItemAnimation = prefersReducedMotion || streamerMode || messages.length > 25;
 
   return (
     <div
       className={`${
-        streamerMode ? 'streamer-surface' : 'arcade-surface'
-      } flex h-[360px] flex-col rounded-2xl sm:h-[420px]`}
+        streamerMode ? 'streamer-surface h-[360px] sm:h-[420px]' : 'arcade-surface h-[380px] lg:h-[440px]'
+      } flex flex-col overflow-hidden rounded-2xl`}
     >
-      <div
-        className={`flex items-center justify-between gap-2 border-b px-4 py-3.5 sm:px-5 ${
-          streamerMode ? 'border-white/[0.08]' : 'border-white/[0.08]'
-        }`}
-      >
-        <div className="flex min-w-0 items-center gap-2">
-          <h3 className="truncate font-display text-sm font-bold text-[#EFEFF1]">
+      <div className="flex items-center justify-between gap-3 border-b border-white/[0.08] px-4 py-3.5 sm:px-5 sm:py-4">
+        <div className="min-w-0">
+          <h3 className="truncate font-display text-base font-bold text-[#EFEFF1]">
             {streamerMode
               ? `Chat Twitch${streamerChannel ? ` · #${streamerChannel}` : ''}`
               : 'Chat du salon'}
           </h3>
         </div>
-        <span className="shrink-0 font-mono text-xs tabular-nums text-[#ADADB8]">
+        <span className="shrink-0 font-mono text-xs font-medium tabular-nums text-[#ADADB8]">
           {nonSystemCount} msg
         </span>
       </div>
 
-      <div ref={listRef} className="flex-1 space-y-2.5 overflow-y-auto px-4 py-3 text-sm">
+      <div ref={listRef} className="flex-1 space-y-2.5 overflow-y-auto px-4 py-3.5 text-sm sm:px-5">
         {messages.length === 0 && (
-          <p className="py-8 text-center text-xs text-slate-500">
+          <p className="py-10 text-center text-xs text-slate-500">
             {streamerMode
               ? 'Les messages de votre chat Twitch apparaîtront ici en direct.'
               : 'Dites bonjour en attendant le lancement !'}
@@ -87,8 +84,9 @@ export function LobbyChat({
             return (
               <motion.div
                 key={msg.id}
-                initial={{ opacity: 0, x: -4 }}
+                initial={{ opacity: 0, x: -6 }}
                 animate={{ opacity: 1, x: 0 }}
+                transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
                 className="text-xs italic text-[#ADADB8]/80"
               >
                 {msg.text}
@@ -134,9 +132,9 @@ export function LobbyChat({
           return (
             <motion.div
               key={msg.id}
-              initial={{ opacity: 0, y: 4 }}
+              initial={{ opacity: 0, y: 6 }}
               animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.14 }}
+              transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
               className="leading-snug break-words"
             >
               {content}
@@ -147,8 +145,8 @@ export function LobbyChat({
 
       <form
         onSubmit={handleSubmit}
-        className={`flex items-center gap-2 border-t p-3 ${
-          streamerMode ? 'border-[#9146FF]/22' : 'border-white/[0.08]'
+        className={`flex items-center gap-2 border-t px-3.5 py-3 sm:px-4 ${
+          streamerMode ? 'border-[#9146FF]/22 bg-[#0F0D18]/45' : 'border-white/[0.08] bg-[#0B0F1A]/65'
         }`}
       >
         <input
@@ -159,24 +157,27 @@ export function LobbyChat({
           placeholder={
             streamerMode ? 'Note locale dans le salon...' : 'Écrire un message...'
           }
-          className={`min-w-0 flex-1 rounded-xl border px-3.5 py-2.5 text-base text-white placeholder:text-slate-500 focus:outline-none sm:py-2 sm:text-sm ${
+          className={`min-w-0 flex-1 rounded-lg border px-3 py-2 text-base text-white placeholder:text-slate-500 transition-colors focus:outline-none sm:text-sm ${
             streamerMode
               ? 'border-[#9146FF]/28 bg-[#0F0D18] focus:border-[#A970FF]'
-              : 'border-white/10 bg-[#070A10]/85 focus:border-amber-400'
+              : 'border-white/10 bg-[#090D16] focus:border-amber-400/70'
           }`}
         />
-        <button
+        <motion.button
           type="submit"
           disabled={!draft.trim()}
+          whileHover={draft.trim() && !prefersReducedMotion ? { scale: 1.04 } : undefined}
+          whileTap={draft.trim() && !prefersReducedMotion ? { scale: 0.92 } : undefined}
+          transition={{ duration: 0.12 }}
           aria-label="Envoyer le message"
-          className={`inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl transition-colors disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer sm:h-9 sm:w-9 ${
+          className={`group inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg transition-colors disabled:cursor-not-allowed disabled:opacity-35 cursor-pointer sm:h-9 sm:w-9 ${
             streamerMode
               ? 'bg-[#9146FF] text-white hover:bg-[#772CE8]'
-              : 'bg-amber-400 text-slate-950 hover:bg-amber-300'
+              : 'bg-amber-400 text-[#090D16] hover:bg-amber-300'
           }`}
         >
-          <Send className="h-4 w-4" />
-        </button>
+          <Send className="h-4 w-4 transition-transform duration-150 group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
+        </motion.button>
       </form>
     </div>
   );

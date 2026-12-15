@@ -65,12 +65,18 @@ import {
   revokeAdminToken,
   saveGameHistoryRecord,
   seedDefaultGuessLanguageQuestionsIfNeeded,
+  seedDefaultMapQuestionsIfNeeded,
   seedDefaultMathQuestionsIfNeeded,
   seedDefaultOrderCountryQuestionsIfNeeded,
   setDeezerRavusFlag,
   validateAdminQuestionInput,
   verifyAdminPassword,
 } from './server/adminStore.ts';
+import {
+  getCountryInsidePoint,
+  getRandomWrongPinNearOrGlobal,
+  isPointInsideCountry,
+} from './server/mapGeo.ts';
 import {
   getLanguageClipErrorStatus,
   getOrGenerateLanguageClip,
@@ -95,6 +101,7 @@ import {
   warmBlindtestV2Cache,
 } from './server/deezerService.ts';
 import { PROTOTYPE_QUESTIONS } from './src/shared/prototypeQuestions.ts';
+import { MAP_QUESTIONS } from './src/shared/mapQuestions.ts';
 import {
   allocateUniqueShortId,
   deriveShortIdFromSeed,
@@ -104,6 +111,7 @@ import {
   ALL_BLINDTEST_V2_GENRE_IDS,
   ALL_CATEGORIES,
   ALL_DIFFICULTIES,
+  MAP_COUNTRY_CATEGORY,
   ORDER_MUSIC_CATEGORY,
   STREAMER_DISABLED_CATEGORIES,
 } from './src/shared/types.ts';
@@ -113,6 +121,7 @@ import type {
   FreeTextTolerance,
   GameHistoryPlayerEntry,
   LobbyPresencePayload,
+  MapPinCoords,
   OrderRevealResult,
   PlayerDeltaPatch,
   PlayerInfo,
@@ -137,6 +146,25 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT || 3000);
+
+function computeServerBuildId(): string {
+  const envBuild = process.env.APP_BUILD_ID?.trim();
+  if (envBuild) return envBuild;
+  if (process.env.NODE_ENV === 'production') {
+    try {
+      const distIndex = path.resolve(__dirname, 'dist', 'index.html');
+      if (fs.existsSync(distIndex)) {
+        const html = fs.readFileSync(distIndex);
+        return crypto.createHash('sha256').update(html).digest('hex').slice(0, 16);
+      }
+    } catch {
+      // ignore fallback to boot timestamp
+    }
+  }
+  return String(Date.now());
+}
+
+const SERVER_BUILD_ID = computeServerBuildId();
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const AUTO_REVEAL_MS = 5500;
 const START_COUNTDOWN_MS = 3000;
@@ -277,6 +305,7 @@ interface PlayerSubmission {
   orderedIds?: string[];
   orderCorrectCount?: number;
   orderTotalCount?: number;
+  mapPin?: MapPinCoords;
   submittedAt: number;
   isCorrect: boolean;
   pointsEarned: number;
@@ -289,6 +318,7 @@ interface InternalPlayer extends PlayerInfo {
   isTwitchViewer?: boolean;
   pendingFreeDraft?: { questionId: string; text: string };
   pendingOrderDraft?: { questionId: string; orderedIds: string[] };
+  pendingMapDraft?: { questionId: string; lat: number; lng: number };
   disconnectTimer?: ReturnType<typeof setTimeout>;
   lastSentMeSnapshot?: PlayerInfo;
 }
@@ -421,16 +451,19 @@ function getGlobalQuestionBank(): QuizQuestion[] {
   if (postgresQuestions.length === 0) {
     return runtimeFallbackQuestions;
   }
-  const hasBlindtestV2 = postgresQuestions.some(
-    (q) => q.category === 'Blindtest V2 (Bêta)',
-  );
-  if (hasBlindtestV2) {
+  const extraDefaults: QuizQuestion[] = [];
+  if (!postgresQuestions.some((q) => q.category === 'Blindtest V2 (Bêta)')) {
+    extraDefaults.push(
+      ...PROTOTYPE_QUESTIONS.filter((q) => q.category === 'Blindtest V2 (Bêta)'),
+    );
+  }
+  if (!postgresQuestions.some((q) => q.category === MAP_COUNTRY_CATEGORY)) {
+    extraDefaults.push(...MAP_QUESTIONS);
+  }
+  if (extraDefaults.length === 0) {
     return postgresQuestions;
   }
-  const betaDefaults = PROTOTYPE_QUESTIONS.filter(
-    (q) => q.category === 'Blindtest V2 (Bêta)',
-  );
-  return ensureUniqueShortIds([...betaDefaults, ...postgresQuestions]);
+  return ensureUniqueShortIds([...extraDefaults, ...postgresQuestions]);
 }
 
 function getRoomQuestionPool(room: InternalRoom): QuizQuestion[] {
@@ -1309,6 +1342,7 @@ async function startServer() {
   const seededCountries = await seedDefaultOrderCountryQuestionsIfNeeded();
   const seededLanguages = await seedDefaultGuessLanguageQuestionsIfNeeded();
   const seededMath = await seedDefaultMathQuestionsIfNeeded();
+  const seededMap = await seedDefaultMapQuestionsIfNeeded();
   const backfilledIds = await ensurePostgresQuestionIds();
   const pgLoaded = await loadQuestionsFromPostgres();
   postgresQuestions = ensureUniqueShortIds(pgLoaded.questions);
@@ -1321,6 +1355,9 @@ async function startServer() {
   }
   if (seededMath) {
     console.log('[postgres] Seeded default "Mathématiques" questions');
+  }
+  if (seededMap) {
+    console.log('[postgres] Seeded default "Carte du monde" questions');
   }
   if (backfilledIds > 0) {
     console.log(`[postgres] Assigned permanent IDs to ${backfilledIds} questions`);
@@ -1478,9 +1515,15 @@ async function startServer() {
   app.use(cookieParser());
   app.use('/api/humograph', humographRouter);
 
+  app.get('/api/version', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    res.json({ buildId: SERVER_BUILD_ID });
+  });
+
   app.get('/api/health', (_req, res) => {
     res.json({
       ok: true,
+      buildId: SERVER_BUILD_ID,
       rooms: rooms.size,
       postgres: postgresStatus,
       bandwidth: bandwidthStats,
@@ -2386,6 +2429,25 @@ async function startServer() {
     res.send(svg);
   });
 
+  let cachedWorldTopoJson: Buffer | null = null;
+  app.get('/assets/world-110m-v1.topo.json', (_req, res) => {
+    if (!cachedWorldTopoJson) {
+      const candidates = [
+        path.resolve(__dirname, 'public', 'assets', 'world-110m-v1.topo.json'),
+        path.resolve(__dirname, 'dist', 'assets', 'world-110m-v1.topo.json'),
+      ];
+      const found = candidates.find((p) => fs.existsSync(p));
+      if (!found) {
+        res.status(404).send('World map topology not found');
+        return;
+      }
+      cachedWorldTopoJson = fs.readFileSync(found);
+    }
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    res.send(cachedWorldTopoJson);
+  });
+
   function broadcastDelta(
     room: InternalRoom,
     buildDelta: (prevRev: number, nextRev: number) => RoomDeltaPayload,
@@ -3000,6 +3062,44 @@ async function startServer() {
             answerText: evaluated.answerText,
           });
         }
+        continue;
+      }
+
+      if (question.answerMode === 'map') {
+        let pin: MapPinCoords;
+        if (isCorrect) {
+          const base = getCountryInsidePoint(question.mapTargetCountryId) ?? { lat: 0, lng: 0 };
+          let picked = base;
+          for (let attempt = 0; attempt < 3; attempt++) {
+            const jLat = Number((base.lat + (Math.random() - 0.5) * 0.8).toFixed(3));
+            const jLng = Number((base.lng + (Math.random() - 0.5) * 0.8).toFixed(3));
+            if (isPointInsideCountry(question.mapTargetCountryId, jLat, jLng)) {
+              picked = { lat: jLat, lng: jLng };
+              break;
+            }
+          }
+          pin = picked;
+        } else {
+          pin = getRandomWrongPinNearOrGlobal(question.mapTargetCountryId);
+        }
+        const validatedCorrect = isPointInsideCountry(
+          question.mapTargetCountryId,
+          pin.lat,
+          pin.lng,
+        );
+        const pointsEarned = computeAnswerPoints(
+          validatedCorrect,
+          room.settings.speedBonus,
+          speedRatio,
+          question.difficulty,
+        );
+        room.submissions.set(bot.id, {
+          mapPin: pin,
+          submittedAt: now,
+          isCorrect: validatedCorrect,
+          pointsEarned,
+          answerText: validatedCorrect ? 'Dans les frontières' : 'Hors frontières',
+        });
         continue;
       }
 
@@ -3857,6 +3957,7 @@ async function startServer() {
       player.lastAnswerCorrect = null;
       player.pendingFreeDraft = undefined;
       player.pendingOrderDraft = undefined;
+      player.pendingMapDraft = undefined;
       if (player.lastSentMeSnapshot) {
         player.lastSentMeSnapshot.hasAnsweredCurrent = false;
         player.lastSentMeSnapshot.lastDelta = 0;
@@ -3873,9 +3974,11 @@ async function startServer() {
     const effectiveSec =
       activeQ.answerMode === 'order'
         ? 60
-        : isMediaQ
-          ? room.settings.mediaTimeSec
-          : room.settings.timePerQuestion;
+        : activeQ.answerMode === 'map'
+          ? Math.max(20, room.settings.timePerQuestion)
+          : isMediaQ
+            ? room.settings.mediaTimeSec
+            : room.settings.timePerQuestion;
 
     const now = Date.now();
     const durationMs = effectiveSec * 1000;
@@ -3981,6 +4084,7 @@ async function startServer() {
         const orderDraft = player.pendingOrderDraft;
         player.pendingFreeDraft = undefined;
         player.pendingOrderDraft = undefined;
+        player.pendingMapDraft = undefined;
         if (!orderDraft || orderDraft.questionId !== question.id) continue;
 
         const evaluated = evaluateOrderSubmission(
@@ -4001,10 +4105,39 @@ async function startServer() {
           answerText: evaluated.answerText,
         });
       }
+    } else if (question.answerMode === 'map') {
+      for (const player of room.players.values()) {
+        if (room.submissions.has(player.id)) continue;
+        const mapDraft = player.pendingMapDraft;
+        player.pendingFreeDraft = undefined;
+        player.pendingOrderDraft = undefined;
+        player.pendingMapDraft = undefined;
+        if (!mapDraft || mapDraft.questionId !== question.id) continue;
+
+        const isCorrect = isPointInsideCountry(
+          question.mapTargetCountryId,
+          mapDraft.lat,
+          mapDraft.lng,
+        );
+        const pointsEarned = computeAnswerPoints(
+          isCorrect,
+          room.settings.speedBonus,
+          speedRatio,
+          question.difficulty,
+        );
+        room.submissions.set(player.id, {
+          mapPin: { lat: mapDraft.lat, lng: mapDraft.lng },
+          submittedAt: autoSubmittedAt,
+          isCorrect,
+          pointsEarned,
+          answerText: isCorrect ? 'Dans les frontières' : 'Hors frontières',
+        });
+      }
     } else {
       for (const player of room.players.values()) {
         player.pendingFreeDraft = undefined;
         player.pendingOrderDraft = undefined;
+        player.pendingMapDraft = undefined;
       }
     }
 
@@ -4058,6 +4191,7 @@ async function startServer() {
             orderCorrectCount: sub.orderCorrectCount,
             orderTotalCount: sub.orderTotalCount,
             submittedOrderIds: sub.orderedIds,
+            ...(sub.mapPin ? { mapPin: sub.mapPin } : {}),
           },
         });
       } else {
@@ -4141,6 +4275,9 @@ async function startServer() {
       explanationMediaUrl: question.explanationMediaUrl,
       optionCounts,
       orderResults,
+      ...(question.answerMode === 'map' && question.mapTargetCountryId
+        ? { mapTargetCountryId: question.mapTargetCountryId }
+        : {}),
       playerResults,
       totalResultsCount: allResults.length,
       correctResultsCount,
@@ -4478,6 +4615,8 @@ async function startServer() {
     let currentRoomCode: string | null = null;
     let currentPlayerId: string | null = null;
     let lastChatAt = 0;
+
+    socket.emit('app:version', { buildId: SERVER_BUILD_ID });
 
     socket.on('room:sync', () => {
       if (!currentRoomCode || !currentPlayerId) return;
@@ -5512,15 +5651,58 @@ async function startServer() {
     );
 
     socket.on(
+      'game:updateMapDraft',
+      ({
+        questionId,
+        mapPin,
+      }: {
+        questionId?: string;
+        mapPin?: { lat?: number; lng?: number } | null;
+      }) => {
+        if (!currentRoomCode || !currentPlayerId) return;
+        const room = rooms.get(currentRoomCode);
+        if (!room || room.phase !== 'QUESTION') return;
+        const player = room.players.get(currentPlayerId);
+        if (!player || room.submissions.has(player.id)) return;
+        const question = room.deck[room.currentQuestionIndex];
+        if (!question || question.answerMode !== 'map' || question.id !== questionId) return;
+
+        if (!mapPin) {
+          player.pendingMapDraft = undefined;
+          return;
+        }
+        const lat = typeof mapPin.lat === 'number' ? mapPin.lat : Number.NaN;
+        const lng = typeof mapPin.lng === 'number' ? mapPin.lng : Number.NaN;
+        if (
+          !Number.isFinite(lat) ||
+          !Number.isFinite(lng) ||
+          lat < -90 ||
+          lat > 90 ||
+          lng < -180 ||
+          lng > 180
+        ) {
+          return;
+        }
+        player.pendingMapDraft = {
+          questionId: question.id,
+          lat: Math.round(lat * 1000) / 1000,
+          lng: Math.round(lng * 1000) / 1000,
+        };
+      },
+    );
+
+    socket.on(
       'game:submitAnswer',
       ({
         optionIndex,
         freeText,
         orderedIds,
+        mapPin,
       }: {
         optionIndex?: number;
         freeText?: string;
         orderedIds?: string[];
+        mapPin?: { lat?: number; lng?: number };
       }) => {
         if (!currentRoomCode || !currentPlayerId) return;
         const room = rooms.get(currentRoomCode);
@@ -5547,6 +5729,7 @@ async function startServer() {
 
           player.pendingFreeDraft = undefined;
           player.pendingOrderDraft = undefined;
+          player.pendingMapDraft = undefined;
           room.submissions.set(player.id, {
             orderedIds: evaluated.normalizedOrderedIds,
             orderCorrectCount: evaluated.correctCount,
@@ -5555,6 +5738,38 @@ async function startServer() {
             isCorrect: evaluated.isCorrect,
             pointsEarned: evaluated.pointsEarned,
             answerText: evaluated.answerText,
+          });
+        } else if (question.answerMode === 'map') {
+          const rawLat = mapPin && typeof mapPin.lat === 'number' ? mapPin.lat : Number.NaN;
+          const rawLng = mapPin && typeof mapPin.lng === 'number' ? mapPin.lng : Number.NaN;
+          if (
+            !Number.isFinite(rawLat) ||
+            !Number.isFinite(rawLng) ||
+            rawLat < -90 ||
+            rawLat > 90 ||
+            rawLng < -180 ||
+            rawLng > 180
+          ) {
+            return;
+          }
+          const lat = Math.round(rawLat * 1000) / 1000;
+          const lng = Math.round(rawLng * 1000) / 1000;
+          const isCorrect = isPointInsideCountry(question.mapTargetCountryId, lat, lng);
+          const pointsEarned = computeAnswerPoints(
+            isCorrect,
+            room.settings.speedBonus,
+            speedRatio,
+            question.difficulty,
+          );
+          player.pendingFreeDraft = undefined;
+          player.pendingOrderDraft = undefined;
+          player.pendingMapDraft = undefined;
+          room.submissions.set(player.id, {
+            mapPin: { lat, lng },
+            submittedAt: now,
+            isCorrect,
+            pointsEarned,
+            answerText: isCorrect ? 'Dans les frontières' : 'Hors frontières',
           });
         } else {
           let isCorrect = false;
@@ -5580,6 +5795,7 @@ async function startServer() {
 
           player.pendingFreeDraft = undefined;
           player.pendingOrderDraft = undefined;
+          player.pendingMapDraft = undefined;
           const pointsEarned = computeAnswerPoints(
             isCorrect,
             room.settings.speedBonus,
@@ -5928,7 +6144,7 @@ async function startServer() {
       express.static(distPath, {
         setHeaders: (res, filePath) => {
           if (filePath.endsWith('.html')) {
-            res.setHeader('Cache-Control', 'no-cache');
+            res.setHeader('Cache-Control', 'no-cache, must-revalidate');
           } else if (filePath.includes(`${path.sep}assets${path.sep}`) && !filePath.includes(`${path.sep}aistudio${path.sep}`)) {
             res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
           } else {
@@ -5946,7 +6162,7 @@ async function startServer() {
         next();
         return;
       }
-      res.setHeader('Cache-Control', 'no-cache');
+      res.setHeader('Cache-Control', 'no-cache, must-revalidate');
       res.sendFile(path.join(distPath, 'index.html'));
     });
   } else {

@@ -714,11 +714,13 @@ export function LobbySettingsView({
                 ? "Range dans l'ordre"
                 : cat;
 
-            const subtitleLabel = isBlindtestV2 && !isDisabledForMode
-              ? `${selectedGenres.size}/${BLINDTEST_V2_GENRES.length} styles · ${btAnswerLabel}/${btTargetLabel}${isBeta ? ' · Bêta' : ''}`
-              : isOrderMusic
-                ? `Musique${isBeta ? ' · Bêta' : ''}`
-                : null;
+            const subtitleLabel = isDisabledForMode
+              ? 'Mode Normal uniquement'
+              : isBlindtestV2
+                ? `${selectedGenres.size}/${BLINDTEST_V2_GENRES.length} styles · ${btAnswerLabel}/${btTargetLabel}${isBeta ? ' · Bêta' : ''}`
+                : isOrderMusic
+                  ? `Musique${isBeta ? ' · Bêta' : ''}`
+                  : null;
 
             return (
               <div
