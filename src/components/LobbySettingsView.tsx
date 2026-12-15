@@ -24,7 +24,6 @@ import {
   ALL_CATEGORIES,
   ALL_DIFFICULTIES,
   BLINDTEST_V2_GENRES,
-  CATEGORY_EMOJIS,
   GUESS_LANGUAGE_CATEGORY,
   isBetaCategory,
   ORDER_GENERAL_CATEGORY,
@@ -43,6 +42,7 @@ import type {
   ThemeGroup,
 } from '../shared/types.ts';
 import { BlindtestV2SettingsPanel } from './BlindtestV2SettingsPanel.tsx';
+import { CategoryIllustration } from './CategoryIllustration.tsx';
 
 interface LobbySettingsViewProps {
   room: RoomStatePayload;
@@ -704,7 +704,6 @@ export function LobbySettingsView({
             const isDisabledForMode = isCatDisabledInMode(cat);
             const enabled = !isDisabledForMode && selectedSet.has(cat);
             const count = getCategoryDisplayCount(cat);
-            const emoji = CATEGORY_EMOJIS[cat] ?? '✨';
             const isBlindtestV2 = cat === BLINDTEST_V2_CAT;
             const isOrderMusic = cat === ORDER_MUSIC_CATEGORY;
             const isBeta = isBetaCategory(cat);
@@ -765,18 +764,21 @@ export function LobbySettingsView({
                 )}
 
                 <div className="relative z-10 flex min-w-0 flex-1 items-center gap-2.5">
-                  {/* Recessed Emoji Socket */}
+                  {/* Recessed Illustration Socket */}
                   <span
                     aria-hidden="true"
-                    className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border text-[15px] leading-none transition-[transform,opacity,background-color,border-color] duration-150 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:scale-105 group-hover:-rotate-3 ${
+                    className={`flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-lg border transition-[transform,opacity,filter,background-color,border-color] duration-150 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:scale-105 group-hover:-rotate-3 ${
                       enabled
                         ? isStreamerMode
-                          ? 'lequiz-emoji-pop border-[#9146FF]/40 bg-[#9146FF]/15'
-                          : 'lequiz-emoji-pop border-amber-400/30 bg-amber-400/10'
-                        : 'border-white/[0.06] bg-[#070A11] opacity-55 grayscale-[35%] group-hover:opacity-90'
+                          ? 'lequiz-emoji-pop border-[#9146FF]/40 bg-[#1B1331]'
+                          : 'lequiz-emoji-pop border-amber-400/30 bg-[#171B2A]'
+                        : 'border-white/[0.06] bg-[#070A11] opacity-50 grayscale-[55%] group-hover:opacity-90 group-hover:grayscale-0'
                     }`}
                   >
-                    {emoji}
+                    <CategoryIllustration
+                      category={cat}
+                      className={cat === 'RAVUS' || cat === 'Meme' ? 'h-full w-full' : 'h-6 w-6'}
+                    />
                   </span>
 
                   <div className="min-w-0 flex-1">
@@ -1656,21 +1658,25 @@ export function LobbySettingsView({
                   scale: ravusEnabled ? [1, 1.12, 1] : 1,
                 }}
                 transition={{ duration: 0.4, ease: [0.16, 1, 0.3, 1] }}
-                className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border transition-colors ${
+                className={`relative flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-xl border transition-colors ${
                   ravusEnabled
                     ? isStreamerMode
-                      ? 'border-[#9146FF]/60 bg-[#9146FF]/20 text-[#C49BFF]'
-                      : 'border-amber-400/50 bg-amber-400/15 text-amber-300'
+                      ? 'border-[#9146FF]/60 bg-[#9146FF]/20'
+                      : 'border-amber-400/50 bg-amber-400/15'
                     : isStreamerMode
-                      ? 'border-[#9146FF]/25 bg-[#0F0D18] text-[#ADADB8]'
-                      : 'border-white/12 bg-[#080B14]/80 text-slate-400'
+                      ? 'border-[#9146FF]/25 bg-[#0F0D18]'
+                      : 'border-white/12 bg-[#080B14]/80'
                 }`}
               >
-                {ravusEnabled ? (
-                  <ShieldBan className="h-4.5 w-4.5" />
-                ) : (
-                  <Zap className="h-4.5 w-4.5" />
-                )}
+                <img
+                  src="/assets/aistudio/ravus_bw_compact.webp"
+                  alt=""
+                  referrerPolicy="no-referrer"
+                  aria-hidden="true"
+                  className={`h-full w-full object-cover object-top grayscale contrast-125 select-none transition-opacity duration-200 ${
+                    ravusEnabled ? 'opacity-65' : 'opacity-100'
+                  }`}
+                />
               </motion.div>
 
               <div className="min-w-0">

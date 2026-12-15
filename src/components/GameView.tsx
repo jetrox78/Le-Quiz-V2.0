@@ -2,7 +2,6 @@ import { Eye, EyeOff, Lock, Radio, Send, SkipForward } from 'lucide-react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import React, { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  CATEGORY_EMOJIS,
   GUESS_LANGUAGE_CATEGORY,
   isBetaCategory,
   MATH_CATEGORY,
@@ -11,6 +10,7 @@ import {
 import type { PlayerInfo, PlayerRoundResult, RoomStatePayload } from '../shared/types.ts';
 import { isLowPowerDevice } from '../utils/perfMode.ts';
 import { soundFx } from '../utils/soundFx.ts';
+import { CategoryIllustration } from './CategoryIllustration.tsx';
 import { LeaderboardPanel } from './LeaderboardPanel.tsx';
 import { MathChalkboardFrame } from './MathOrderStage.tsx';
 import { QuestionMedia } from './QuestionMedia.tsx';
@@ -296,7 +296,6 @@ export function GameView({
   const ringCircumference = 2 * Math.PI * 18;
   const ringOffset = ringCircumference * (1 - timerRatio);
 
-  const categoryEmoji = CATEGORY_EMOJIS[question.category];
   const difficultyMeta =
     question.difficulty === 'facile'
       ? { label: 'Facile', textClass: 'text-emerald-400' }
@@ -452,11 +451,10 @@ export function GameView({
               className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-xs sm:text-sm"
             >
               <span className="inline-flex min-w-0 items-center gap-1.5 font-display font-bold text-white">
-                {categoryEmoji && (
-                  <span aria-hidden="true" className="text-sm sm:text-base leading-none">
-                    {categoryEmoji}
-                  </span>
-                )}
+                <CategoryIllustration
+                  category={question.category}
+                  className="h-5 w-5 shrink-0"
+                />
                 <span className="truncate">
                   {question.category === 'Blindtest V2 (Bêta)'
                     ? 'Blindtest V2'
