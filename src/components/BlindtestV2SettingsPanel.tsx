@@ -494,7 +494,7 @@ export function BlindtestV2SettingsPanel({
             <div className="min-w-0">
               <p className="font-display text-sm font-bold text-white">Élément à deviner</p>
               <p className="text-xs text-slate-400">
-                Titre du morceau, nom de l’artiste ou mélange des deux
+                Nom de l’artiste (conseillé), titre du morceau ou mélange des deux
               </p>
             </div>
           </div>
@@ -504,8 +504,13 @@ export function BlindtestV2SettingsPanel({
               [
                 { id: 'mixed', label: 'Mix', icon: Disc3 },
                 { id: 'title', label: 'Titre', icon: Music2 },
-                { id: 'artist', label: 'Artiste', icon: Mic2 },
-              ] as Array<{ id: BlindtestV2GuessTarget; label: string; icon: typeof Disc3 }>
+                { id: 'artist', label: 'Artiste', icon: Mic2, recommended: true },
+              ] as Array<{
+                id: BlindtestV2GuessTarget;
+                label: string;
+                icon: typeof Disc3;
+                recommended?: boolean;
+              }>
             ).map((opt) => {
               const active = btGuessTarget === opt.id;
               const Icon = opt.icon;
@@ -515,7 +520,7 @@ export function BlindtestV2SettingsPanel({
                   type="button"
                   disabled={!isHost}
                   onClick={() => onChangeGuessTarget(opt.id)}
-                  className={`relative flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-xs font-bold transition-colors whitespace-nowrap ${
+                  className={`relative flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-xs font-bold transition-colors whitespace-nowrap ${
                     active
                       ? isStreamerMode
                         ? 'text-white'
@@ -537,7 +542,22 @@ export function BlindtestV2SettingsPanel({
                     />
                   )}
                   <Icon className="relative z-10 h-3.5 w-3.5 shrink-0" />
-                  <span className="relative z-10">{opt.label}</span>
+                  <span className="relative z-10 flex flex-col items-start leading-none">
+                    <span>{opt.label}</span>
+                    {opt.recommended && (
+                      <span
+                        className={`mt-0.5 font-mono text-[9px] font-semibold tracking-normal ${
+                          active
+                            ? isStreamerMode
+                              ? 'text-white/85'
+                              : 'text-[#120E05]/75'
+                            : 'text-emerald-300/90'
+                        }`}
+                      >
+                        (conseillé)
+                      </span>
+                    )}
+                  </span>
                 </button>
               );
             })}

@@ -46,6 +46,7 @@ const DEFAULT_FALLBACK_SETTINGS: RoomSettings = {
   freeTextTolerance: 'permissive',
   selectedCategories: [...ALL_CATEGORIES],
   selectedDifficulties: [...ALL_DIFFICULTIES],
+  blindtestV2GuessTarget: 'artist',
 };
 
 interface LobbyViewProps {

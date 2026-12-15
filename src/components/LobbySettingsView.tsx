@@ -400,7 +400,7 @@ export function LobbySettingsView({
     localSettings.blindtestV2Genres ?? ALL_BLINDTEST_V2_GENRE_IDS,
   );
   const btAnswerMode: BlindtestV2AnswerMode = localSettings.blindtestV2AnswerMode ?? 'mixed';
-  const btGuessTarget: BlindtestV2GuessTarget = localSettings.blindtestV2GuessTarget ?? 'mixed';
+  const btGuessTarget: BlindtestV2GuessTarget = localSettings.blindtestV2GuessTarget ?? 'artist';
 
   const categoryCounts = room.categoryCounts ?? {};
   const knownCatSet = new Set(ALL_CATEGORIES);
@@ -743,7 +743,7 @@ export function LobbySettingsView({
             const subtitleLabel = isDisabledForMode
               ? 'Mode Normal uniquement'
               : isBlindtestV2
-                ? `${selectedGenres.size}/${BLINDTEST_V2_GENRES.length} styles · ${btAnswerLabel}/${btTargetLabel}${isBeta ? ' · Bêta' : ''}`
+                ? `${selectedGenres.size}/${BLINDTEST_V2_GENRES.length} · ${btAnswerLabel}/${btTargetLabel}${isBeta ? ' · Bêta' : ''}`
                 : isOrderMusic
                   ? `Musique${isBeta ? ' · Bêta' : ''}`
                   : null;
@@ -802,7 +802,7 @@ export function LobbySettingsView({
                   <span
                     aria-hidden="true"
                     style={{ animationDelay: `${newStaggerIdx * 0.45}s` }}
-                    className="lequiz-new-cat-sweep pointer-events-none absolute inset-y-0 left-0 w-12 bg-emerald-300"
+                    className="lequiz-new-cat-sweep pointer-events-none absolute inset-y-0 left-0 w-12 bg-emerald-300 opacity-0"
                   />
                 )}
 
@@ -841,7 +841,7 @@ export function LobbySettingsView({
                       </span>
                       {isNew && (
                         <span
-                          className={`inline-flex shrink-0 items-center gap-1 rounded-[5px] border px-1.5 py-[1px] font-mono text-[9px] font-extrabold uppercase tracking-wider transition-colors duration-150 ${
+                          className={`inline-flex shrink-0 items-center gap-1 rounded-[5px] border px-1.5 py-[1px] font-mono text-[8.5px] font-extrabold uppercase tracking-[0.04em] transition-colors duration-150 ${
                             isDisabledForMode
                               ? 'border-white/10 bg-white/[0.03] text-slate-500'
                               : enabled
@@ -881,7 +881,7 @@ export function LobbySettingsView({
                     <button
                       type="button"
                       onClick={() => setEditingBlindtestV2(true)}
-                      className={`inline-flex h-7 items-center gap-1 rounded-md border px-2 text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer active:scale-95 ${
+                      className={`inline-flex h-7 items-center gap-1 rounded-md border px-1.5 text-[10.5px] font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer active:scale-95 ${
                         isStreamerMode
                           ? 'border-[#9146FF]/40 bg-[#9146FF]/15 text-[#DDD6FE] hover:bg-[#9146FF]/28'
                           : 'border-white/15 bg-white/[0.06] text-slate-100 hover:border-amber-400/50 hover:text-white'
