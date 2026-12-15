@@ -1,6 +1,6 @@
 import { Eye, EyeOff, Lock, Radio, Send, SkipForward } from 'lucide-react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
-import React, { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   GUESS_LANGUAGE_CATEGORY,
   isBetaCategory,
@@ -14,8 +14,10 @@ import { CategoryIllustration } from './CategoryIllustration.tsx';
 import { LeaderboardPanel } from './LeaderboardPanel.tsx';
 import { MathChalkboardFrame } from './MathOrderStage.tsx';
 import { QuestionMedia } from './QuestionMedia.tsx';
-import { RevealStage } from './RevealStage.tsx';
 
+const RevealStage = lazy(() =>
+  import('./RevealStage.tsx').then((m) => ({ default: m.RevealStage })),
+);
 const OrderMusicStage = lazy(() =>
   import('./OrderMusicStage.tsx').then((m) => ({ default: m.OrderMusicStage })),
 );
@@ -250,6 +252,30 @@ export function GameView({
     onUpdateDraft,
   ]);
 
+  useEffect(() => {
+    if (room.phase === 'QUESTION') {
+      void import('./RevealStage.tsx');
+    }
+  }, [room.phase]);
+
+  const handleSubmitOrder = useCallback(
+    (orderedIds: string[]) => {
+      if (room.phase !== 'QUESTION' || hasAnswered) return;
+      setSubmittedOrderIds(orderedIds);
+      onSubmitAnswer({ orderedIds });
+    },
+    [room.phase, hasAnswered, onSubmitAnswer],
+  );
+
+  const handleSubmitMapPin = useCallback(
+    (mapPin: MapPinCoords) => {
+      if (room.phase !== 'QUESTION' || hasAnswered) return;
+      setSubmittedMapPin(mapPin);
+      onSubmitAnswer({ mapPin });
+    },
+    [room.phase, hasAnswered, onSubmitAnswer],
+  );
+
   if (!question) return null;
 
   const isStreamerMode = room.mode === 'streamer';
@@ -270,18 +296,6 @@ export function GameView({
     if (!trimmed) return;
     setSubmittedFreeText(trimmed);
     onSubmitAnswer({ freeText: trimmed });
-  };
-
-  const handleSubmitOrder = (orderedIds: string[]) => {
-    if (room.phase !== 'QUESTION' || hasAnswered) return;
-    setSubmittedOrderIds(orderedIds);
-    onSubmitAnswer({ orderedIds });
-  };
-
-  const handleSubmitMapPin = (mapPin: MapPinCoords) => {
-    if (room.phase !== 'QUESTION' || hasAnswered) return;
-    setSubmittedMapPin(mapPin);
-    onSubmitAnswer({ mapPin });
   };
 
   const handleCloseRound = () => {
@@ -633,29 +647,35 @@ export function GameView({
         <section className="min-w-0 space-y-4 sm:space-y-5 lg:col-span-8">
           <AnimatePresence mode="wait" initial={false}>
             {room.phase === 'REVEAL' && reveal ? (
-              <RevealStage
-                key={`reveal-${reveal.questionId}`}
-                room={room}
-                question={question}
-                reveal={reveal}
-                currentPlayerId={currentPlayerId}
-                myRevealResult={myRevealResult}
-                isHost={isHost}
-                isStreamerMode={isStreamerMode}
-                hideChoiceLive={hideChoiceLive}
-                selectedOption={selectedOption}
-                submittedFreeText={submittedFreeText}
-                submittedOrderIds={submittedOrderIds ?? draftOrderIds}
-                submittedMapPin={submittedMapPin}
-                hasAnswered={hasAnswered}
-                remainingSec={remainingSec}
-                remainingMs={remainingMs}
-                onUpdateOrderDraft={onUpdateOrderDraft}
-                onSubmitOrder={handleSubmitOrder}
-                onNextQuestion={onNextQuestion}
-                onOverrideAnswer={onOverrideAnswer}
-                onListRevealResults={onListRevealResults}
-              />
+              <Suspense
+                fallback={
+                  <div className="min-h-[340px] rounded-2xl border border-white/10 bg-[#0A0E17]/70" />
+                }
+              >
+                <RevealStage
+                  key={`reveal-${reveal.questionId}`}
+                  room={room}
+                  question={question}
+                  reveal={reveal}
+                  currentPlayerId={currentPlayerId}
+                  myRevealResult={myRevealResult}
+                  isHost={isHost}
+                  isStreamerMode={isStreamerMode}
+                  hideChoiceLive={hideChoiceLive}
+                  selectedOption={selectedOption}
+                  submittedFreeText={submittedFreeText}
+                  submittedOrderIds={submittedOrderIds ?? draftOrderIds}
+                  submittedMapPin={submittedMapPin}
+                  hasAnswered={hasAnswered}
+                  remainingSec={remainingSec}
+                  remainingMs={remainingMs}
+                  onUpdateOrderDraft={onUpdateOrderDraft}
+                  onSubmitOrder={handleSubmitOrder}
+                  onNextQuestion={onNextQuestion}
+                  onOverrideAnswer={onOverrideAnswer}
+                  onListRevealResults={onListRevealResults}
+                />
+              </Suspense>
             ) : (
               <motion.div
                 key={`question-${question.id}`}
@@ -941,7 +961,7 @@ export function GameView({
                   hasAnswered={hasAnswered}
                   streamerMode={isStreamerMode}
                   submittedPin={submittedMapPin}
-                  remainingMs={remainingMs}
+                  isClosingSoon={remainingMs <= 900}
                   onUpdateMapDraft={onUpdateMapDraft}
                   onSubmitMapPin={handleSubmitMapPin}
                 />

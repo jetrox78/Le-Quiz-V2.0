@@ -1,5 +1,6 @@
 import { Check, Crown, Flame, Trophy, X } from 'lucide-react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
+import { memo, useMemo } from 'react';
 import type { PlayerInfo, RoomPhase } from '../shared/types.ts';
 
 interface LeaderboardPanelProps {
@@ -27,7 +28,7 @@ function getInitials(name: string): string {
   );
 }
 
-export function LeaderboardPanel({
+export const LeaderboardPanel = memo(function LeaderboardPanel({
   players,
   totalPlayersCount,
   currentPlayerId,
@@ -37,19 +38,28 @@ export function LeaderboardPanel({
 }: LeaderboardPanelProps) {
   const prefersReducedMotion = Boolean(useReducedMotion());
 
-  const sorted = [...players].sort((a, b) => {
-    const rankA = a.rank ?? 999999;
-    const rankB = b.rank ?? 999999;
-    if (rankA !== rankB) return rankA - rankB;
-    if (b.score !== a.score) return b.score - a.score;
-    return a.nickname.localeCompare(b.nickname);
-  });
+  const { top10, leaderScore, myPlayer, myRank, isMeInTop10 } = useMemo(() => {
+    const sorted = [...players].sort((a, b) => {
+      const rankA = a.rank ?? 999999;
+      const rankB = b.rank ?? 999999;
+      if (rankA !== rankB) return rankA - rankB;
+      if (b.score !== a.score) return b.score - a.score;
+      return a.nickname.localeCompare(b.nickname);
+    });
+    const top = sorted.slice(0, 10);
+    const leader = Math.max(1, top[0]?.score ?? 1);
+    const me = myPlayerProp ?? sorted.find((p) => p.id === currentPlayerId) ?? null;
+    const rank = me?.rank ?? (sorted.findIndex((p) => p.id === currentPlayerId) + 1 || null);
+    const inTop = top.some((p) => p.id === currentPlayerId);
+    return {
+      top10: top,
+      leaderScore: leader,
+      myPlayer: me,
+      myRank: rank,
+      isMeInTop10: inTop,
+    };
+  }, [players, myPlayerProp, currentPlayerId]);
 
-  const top10 = sorted.slice(0, 10);
-  const leaderScore = Math.max(1, top10[0]?.score ?? 1);
-  const myPlayer = myPlayerProp ?? sorted.find((p) => p.id === currentPlayerId) ?? null;
-  const myRank = myPlayer?.rank ?? (sorted.findIndex((p) => p.id === currentPlayerId) + 1 || null);
-  const isMeInTop10 = top10.some((p) => p.id === currentPlayerId);
   const useMotionLayout = !prefersReducedMotion && top10.length <= 10;
 
   const renderPlayerRow = (player: PlayerInfo, rank: number, animateLayout: boolean) => {
@@ -354,4 +364,4 @@ export function LeaderboardPanel({
       )}
     </aside>
   );
-}
+});

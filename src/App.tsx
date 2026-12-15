@@ -9,11 +9,8 @@ import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { io, Socket } from 'socket.io-client';
 import { ArcadeBackdrop } from './components/ArcadeBackdrop.tsx';
 import type { BackdropFlash } from './components/ArcadeBackdrop.tsx';
-import { CountdownView } from './components/CountdownView.tsx';
-import { GameView } from './components/GameView.tsx';
 import { HeaderBar } from './components/HeaderBar.tsx';
 import { LandingView } from './components/LandingView.tsx';
-import { LobbyView } from './components/LobbyView.tsx';
 import type {
   ChatMessage,
   LobbyPresencePayload,
@@ -102,6 +99,15 @@ const HumographPage = lazy(() => import('./humograph/HumographPage.tsx'));
 const AdminDashboardView = lazy(() =>
   import('./components/AdminDashboardView.tsx').then((m) => ({ default: m.AdminDashboardView })),
 );
+const LobbyView = lazy(() =>
+  import('./components/LobbyView.tsx').then((m) => ({ default: m.LobbyView })),
+);
+const CountdownView = lazy(() =>
+  import('./components/CountdownView.tsx').then((m) => ({ default: m.CountdownView })),
+);
+const GameView = lazy(() =>
+  import('./components/GameView.tsx').then((m) => ({ default: m.GameView })),
+);
 const PodiumView = lazy(() =>
   import('./components/PodiumView.tsx').then((m) => ({ default: m.PodiumView })),
 );
@@ -175,6 +181,21 @@ function QuizClientApp() {
   const lastRevRef = useRef(0);
   const lastPlayersRevRef = useRef(0);
   const syncRequestedAtRef = useRef(0);
+
+  // Silent background prefetch so Landing stays light while Lobby/Game transitions remain instant
+  useEffect(() => {
+    const t = setTimeout(() => {
+      void import('./components/LobbyView.tsx');
+    }, 900);
+    return () => clearTimeout(t);
+  }, []);
+
+  useEffect(() => {
+    if (!room) return;
+    if (room.phase === 'LOBBY' || room.phase === 'COUNTDOWN') {
+      void import('./components/GameView.tsx');
+    }
+  }, [room?.phase]);
 
   const triggerSafeReload = useCallback(() => {
     if (hasTriggeredReloadRef.current) return;
@@ -1219,41 +1240,47 @@ function QuizClientApp() {
               loading={loading}
             />
           ) : viewKey === 'lobby' && room && playerId ? (
-            <LobbyView
-              room={room}
-              currentPlayerId={playerId}
-              isHost={isHost}
-              onUpdateSettings={handleUpdateSettings}
-              onKickPlayer={handleKickPlayer}
-              onListLobbyPlayers={handleListLobbyPlayers}
-              onSendChat={handleSendChat}
-              onToggleTwitchSim={handleToggleTwitchSim}
-              onToggleNormalBots={handleToggleNormalBots}
-              canSimulateTwitchBots={
-                twitchAuth.connected && twitchAuth.user?.login?.toLowerCase() === 'jetrox_'
-              }
-              onStartGame={handleStartGame}
-              startError={startError}
-            />
+            <Suspense fallback={<div className="min-h-[60vh]" />}>
+              <LobbyView
+                room={room}
+                currentPlayerId={playerId}
+                isHost={isHost}
+                onUpdateSettings={handleUpdateSettings}
+                onKickPlayer={handleKickPlayer}
+                onListLobbyPlayers={handleListLobbyPlayers}
+                onSendChat={handleSendChat}
+                onToggleTwitchSim={handleToggleTwitchSim}
+                onToggleNormalBots={handleToggleNormalBots}
+                canSimulateTwitchBots={
+                  twitchAuth.connected && twitchAuth.user?.login?.toLowerCase() === 'jetrox_'
+                }
+                onStartGame={handleStartGame}
+                startError={startError}
+              />
+            </Suspense>
           ) : viewKey === 'countdown' && room ? (
-            <CountdownView room={room} />
+            <Suspense fallback={<div className="min-h-[60vh]" />}>
+              <CountdownView room={room} />
+            </Suspense>
           ) : viewKey === 'game' && room && playerId ? (
-            <GameView
-              room={room}
-              currentPlayerId={playerId}
-              myPlayer={me}
-              myRevealResult={myRevealResult}
-              isHost={isHost}
-              onSubmitAnswer={handleSubmitAnswer}
-              onUpdateDraft={handleUpdateDraft}
-              onUpdateOrderDraft={handleUpdateOrderDraft}
-              onUpdateMapDraft={handleUpdateMapDraft}
-              onNextQuestion={handleNextQuestion}
-              onCloseQuestion={handleCloseQuestion}
-              onSkipQuestion={handleSkipQuestion}
-              onOverrideAnswer={handleOverrideAnswer}
-              onListRevealResults={handleListRevealResults}
-            />
+            <Suspense fallback={<div className="min-h-[60vh]" />}>
+              <GameView
+                room={room}
+                currentPlayerId={playerId}
+                myPlayer={me}
+                myRevealResult={myRevealResult}
+                isHost={isHost}
+                onSubmitAnswer={handleSubmitAnswer}
+                onUpdateDraft={handleUpdateDraft}
+                onUpdateOrderDraft={handleUpdateOrderDraft}
+                onUpdateMapDraft={handleUpdateMapDraft}
+                onNextQuestion={handleNextQuestion}
+                onCloseQuestion={handleCloseQuestion}
+                onSkipQuestion={handleSkipQuestion}
+                onOverrideAnswer={handleOverrideAnswer}
+                onListRevealResults={handleListRevealResults}
+              />
+            </Suspense>
           ) : room && playerId ? (
             <Suspense fallback={<div className="min-h-[60vh]" />}>
               <PodiumView

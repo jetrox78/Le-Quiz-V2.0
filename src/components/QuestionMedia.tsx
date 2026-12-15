@@ -77,7 +77,7 @@ function formatTime(sec: number): string {
   return `${m}:${s.toString().padStart(2, '0')}`;
 }
 
-export function QuestionMedia({
+export const QuestionMedia = React.memo(function QuestionMedia({
   questionId,
   mediaType,
   mediaUrl,
@@ -1482,4 +1482,4 @@ export function QuestionMedia({
       )}
     </div>
   );
-}
+});

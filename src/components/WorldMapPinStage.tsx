@@ -165,6 +165,47 @@ function formatCoords(pin: MapPinCoords): string {
   return `${Math.abs(pin.lat).toFixed(2)}° ${latDir}, ${Math.abs(pin.lng).toFixed(2)}° ${lngDir}`;
 }
 
+const MapCountriesLayer = React.memo(function MapCountriesLayer({
+  countries,
+  clipPathId,
+  canInteract,
+  hoveredCountryId,
+  revealTargetId,
+  onHoverCountry,
+}: {
+  countries: CountryShape[];
+  clipPathId: string;
+  canInteract: boolean;
+  hoveredCountryId: string | null;
+  revealTargetId: string;
+  onHoverCountry: (id: string) => void;
+}) {
+  return (
+    <g clipPath={`url(#${clipPathId})`}>
+      {countries.map((c, idx) => {
+        const isTarget = revealTargetId !== '' && c.id === revealTargetId;
+        const isHovered = canInteract && c.id !== '' && c.id === hoveredCountryId;
+        const fill = isTarget ? '#10B981' : isHovered ? '#EEE1BE' : '#F7F0DF';
+        const stroke = isTarget ? '#065F46' : '#6D5C46';
+        const strokeW = isTarget ? 1.8 : 0.75;
+
+        return (
+          <path
+            key={c.id || `c-${idx}`}
+            d={c.d}
+            fill={fill}
+            fillOpacity={isTarget ? 0.68 : 1}
+            stroke={stroke}
+            strokeWidth={strokeW}
+            vectorEffect="non-scaling-stroke"
+            onPointerEnter={canInteract && c.id ? () => onHoverCountry(c.id) : undefined}
+          />
+        );
+      })}
+    </g>
+  );
+});
+
 interface WorldMapPinStageProps {
   questionId: string;
   phase: RoomPhase;
@@ -176,12 +217,12 @@ interface WorldMapPinStageProps {
   revealPlayerResults?: PlayerRoundResult[];
   currentPlayerId?: string;
   myRevealResult?: PlayerRoundResult | null;
-  remainingMs?: number;
+  isClosingSoon?: boolean;
   onUpdateMapDraft?: (questionId: string, pin: MapPinCoords | null) => void;
   onSubmitMapPin?: (pin: MapPinCoords) => void;
 }
 
-export function WorldMapPinStage({
+export const WorldMapPinStage = React.memo(function WorldMapPinStage({
   questionId,
   phase,
   hasAnswered,
@@ -191,7 +232,7 @@ export function WorldMapPinStage({
   revealPlayerResults,
   currentPlayerId,
   myRevealResult,
-  remainingMs,
+  isClosingSoon = false,
   onUpdateMapDraft,
   onSubmitMapPin,
 }: WorldMapPinStageProps) {
@@ -287,8 +328,7 @@ export function WorldMapPinStage({
     const key = `${questionId}:${draftPin.lat}:${draftPin.lng}`;
     if (lastDraftSentRef.current === key) return;
 
-    const urgent = typeof remainingMs === 'number' && remainingMs <= 900;
-    if (urgent) {
+    if (isClosingSoon) {
       lastDraftSentRef.current = key;
       onUpdateMapDraft(questionId, draftPin);
       return;
@@ -299,7 +339,7 @@ export function WorldMapPinStage({
       onUpdateMapDraft(questionId, draftPin);
     }, 650);
     return () => clearTimeout(timer);
-  }, [phase, hasAnswered, questionId, draftPin, remainingMs, onUpdateMapDraft]);
+  }, [phase, hasAnswered, questionId, draftPin, isClosingSoon, onUpdateMapDraft]);
 
   const canInteract = phase === 'QUESTION' && !hasAnswered;
   const activePin: MapPinCoords | null =
@@ -581,6 +621,9 @@ export function WorldMapPinStage({
   };
 
   const targetNormId = normalizeGeoId(revealTargetCountryId);
+  const handleHoverCountry = useCallback((id: string) => {
+    setHoveredCountryId(id);
+  }, []);
 
   const otherRevealPins = useMemo(() => {
     if (phase !== 'REVEAL' || !atlas || !revealPlayerResults) return [];
@@ -680,35 +723,14 @@ export function WorldMapPinStage({
               />
 
               {/* Countries Layer */}
-              <g clipPath={`url(#world-sphere-clip-${questionId})`}>
-                {atlas.countries.map((c, idx) => {
-                  const isTarget = phase === 'REVEAL' && targetNormId !== '' && c.id === targetNormId;
-                  const isHovered = canInteract && c.id && c.id === hoveredCountryId;
-
-                  const fill = isTarget
-                    ? '#10B981'
-                    : isHovered
-                      ? '#EEE1BE'
-                      : '#F7F0DF';
-                  const stroke = isTarget ? '#065F46' : '#6D5C46';
-                  const strokeW = isTarget ? 1.8 : 0.75;
-
-                  return (
-                    <path
-                      key={c.id || `c-${idx}`}
-                      d={c.d}
-                      fill={fill}
-                      fillOpacity={isTarget ? 0.68 : 1}
-                      stroke={stroke}
-                      strokeWidth={strokeW}
-                      vectorEffect="non-scaling-stroke"
-                      onPointerEnter={() => {
-                        if (canInteract && c.id) setHoveredCountryId(c.id);
-                      }}
-                    />
-                  );
-                })}
-              </g>
+              <MapCountriesLayer
+                countries={atlas.countries}
+                clipPathId={`world-sphere-clip-${questionId}`}
+                canInteract={canInteract}
+                hoveredCountryId={hoveredCountryId}
+                revealTargetId={phase === 'REVEAL' ? targetNormId : ''}
+                onHoverCountry={handleHoverCountry}
+              />
 
               {/* Globe Ink Perimeter */}
               <path
@@ -1056,4 +1078,4 @@ export function WorldMapPinStage({
       )}
     </div>
   );
-}
+});

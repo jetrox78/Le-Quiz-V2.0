@@ -1372,7 +1372,7 @@ async function startServer() {
     );
   }
 
-  const WS_DEFLATE_THRESHOLD = 128;
+  const WS_DEFLATE_THRESHOLD = 256;
   const DELTA_EVENTS = new Set([
     'room:delta',
     'lobby:presence',
@@ -1404,12 +1404,16 @@ async function startServer() {
     let payloadBytes = 0;
     let compressedPayloadBytes = 0;
     try {
-      const jsonBuf = Buffer.from(JSON.stringify(payload));
-      payloadBytes = jsonBuf.length;
-      compressedPayloadBytes =
-        payloadBytes >= WS_DEFLATE_THRESHOLD
-          ? zlib.deflateRawSync(jsonBuf, { level: 4 }).length
-          : payloadBytes;
+      const jsonStr = JSON.stringify(payload);
+      payloadBytes = Buffer.byteLength(jsonStr);
+      if (payloadBytes >= WS_DEFLATE_THRESHOLD) {
+        compressedPayloadBytes =
+          recipients > 1
+            ? zlib.deflateRawSync(Buffer.from(jsonStr), { level: 4 }).length
+            : Math.round(payloadBytes * 0.65);
+      } else {
+        compressedPayloadBytes = payloadBytes;
+      }
     } catch {
       payloadBytes = 0;
       compressedPayloadBytes = 0;
@@ -1501,8 +1505,8 @@ async function startServer() {
       zlibInflateOptions: {
         chunkSize: 10 * 1024,
       },
-      clientNoContextTakeover: false,
-      serverNoContextTakeover: false,
+      clientNoContextTakeover: true,
+      serverNoContextTakeover: true,
       serverMaxWindowBits: 15,
       concurrencyLimit: 16,
     },
@@ -5149,9 +5153,14 @@ async function startServer() {
           return;
         }
 
-        const nickTaken = Array.from(room.players.values()).some(
-          (p) => p.connected && p.nickname.toLowerCase() === cleanNick.toLowerCase(),
-        );
+        const targetNickLower = cleanNick.toLowerCase();
+        let nickTaken = false;
+        for (const p of room.players.values()) {
+          if (p.connected && p.nickname.toLowerCase() === targetNickLower) {
+            nickTaken = true;
+            break;
+          }
+        }
         if (nickTaken) {
           cb?.({ ok: false, error: 'Ce pseudo est déjà pris dans cette partie.' });
           return;
@@ -5826,27 +5835,34 @@ async function startServer() {
 
         // If all connected humans have answered and there are pending bots,
         // let remaining bots answer promptly so the player doesn't wait idly.
-        const connectedPlayers = Array.from(room.players.values()).filter((p) => p.connected);
-        const allHumansAnswered = connectedPlayers
-          .filter((p) => !p.isBot)
-          .every((p) => room.submissions.has(p.id));
-        const pendingBots = connectedPlayers.filter(
-          (p) => p.isBot && !room.submissions.has(p.id),
-        );
+        let allHumansAnswered = true;
+        let allConnectedAnswered = true;
+        let pendingBots: InternalPlayer[] | null = null;
+        for (const p of room.players.values()) {
+          if (!p.connected) continue;
+          if (!room.submissions.has(p.id)) {
+            allConnectedAnswered = false;
+            if (p.isBot) {
+              if (!pendingBots) pendingBots = [];
+              pendingBots.push(p);
+            } else {
+              allHumansAnswered = false;
+              break;
+            }
+          }
+        }
 
-        if (allHumansAnswered && pendingBots.length > 0) {
+        if (allHumansAnswered && pendingBots && pendingBots.length > 0) {
           clearBotTimers(room);
           const wrapTimer = setTimeout(() => {
-            submitBotAnswersBatch(room, pendingBots, question, totalMs);
+            submitBotAnswersBatch(room, pendingBots!, question, totalMs);
           }, 550);
           room.botTimers.push(wrapTimer);
           return;
         }
 
         // If all connected players have answered, wrap up the round cleanly
-        const allAnswered = connectedPlayers.every((p) => room.submissions.has(p.id));
-
-        if (allAnswered) {
+        if (allConnectedAnswered) {
           clearRoomTimers(room);
           room.questionTimer = setTimeout(() => {
             finishQuestion(room);
