@@ -1239,14 +1239,14 @@ export function PodiumView({
             </div>
 
             {myRank && myRank > 10 && onListPlayers && !debouncedSearch && (
-              <div className="flex items-center gap-1 rounded-lg border border-white/10 bg-[#080B14] p-1">
+              <div className="flex flex-wrap items-center gap-1 rounded-lg border border-white/10 bg-[#080B14] p-1">
                 <button
                   type="button"
                   onClick={() => {
                     setViewTab('top');
                     setPage(0);
                   }}
-                  className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                  className={`min-h-[40px] rounded-md px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer sm:min-h-0 ${
                     viewTab === 'top'
                       ? isStreamerMode
                         ? 'bg-[#772CE8] text-white'
@@ -1259,7 +1259,7 @@ export function PodiumView({
                 <button
                   type="button"
                   onClick={() => setViewTab('around')}
-                  className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                  className={`min-h-[40px] rounded-md px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer sm:min-h-0 ${
                     viewTab === 'around'
                       ? isStreamerMode
                         ? 'bg-[#772CE8] text-white'
@@ -1282,7 +1282,7 @@ export function PodiumView({
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Rechercher un pseudo dans le classement..."
                 aria-label="Rechercher un pseudo dans le classement"
-                className="w-full rounded-lg border border-white/10 bg-[#070A10]/85 py-2.5 pl-9 pr-9 text-sm text-white placeholder:text-slate-500 focus:border-amber-400/60 focus:outline-none"
+                className="w-full rounded-lg border border-white/10 bg-[#070A10]/85 py-2.5 pl-9 pr-11 text-base text-white placeholder:text-slate-500 focus:border-amber-400/60 focus:outline-none sm:text-sm"
               />
               {searchQuery && (
                 <button
@@ -1292,9 +1292,9 @@ export function PodiumView({
                     setDebouncedSearch('');
                   }}
                   aria-label="Effacer la recherche"
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-1 text-slate-400 hover:text-white cursor-pointer"
+                  className="absolute right-1.5 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-md text-slate-400 hover:text-white cursor-pointer"
                 >
-                  <X className="h-3.5 w-3.5" />
+                  <X className="h-4 w-4" />
                 </button>
               )}
             </div>
@@ -1449,7 +1449,7 @@ export function PodiumView({
                 type="button"
                 disabled={page === 0 || loadingList}
                 onClick={() => setPage((p) => Math.max(0, p - 1))}
-                className="inline-flex min-h-[38px] items-center gap-1 rounded-lg border border-white/10 bg-white/[0.04] px-3 py-1.5 text-xs font-semibold text-slate-200 transition-colors hover:border-white/25 hover:text-white disabled:opacity-35 cursor-pointer"
+                className="inline-flex min-h-[44px] items-center gap-1 rounded-lg border border-white/10 bg-white/[0.04] px-3.5 py-1.5 text-xs font-semibold text-slate-200 transition-colors hover:border-white/25 hover:text-white disabled:opacity-35 cursor-pointer sm:min-h-[38px] sm:px-3"
               >
                 <ChevronLeft className="h-3.5 w-3.5" />
                 <span>Précédent</span>
@@ -1458,7 +1458,7 @@ export function PodiumView({
                 type="button"
                 disabled={page + 1 >= totalPages || loadingList}
                 onClick={() => setPage((p) => Math.min(totalPages - 1, p + 1))}
-                className="inline-flex min-h-[38px] items-center gap-1 rounded-lg border border-white/10 bg-white/[0.04] px-3 py-1.5 text-xs font-semibold text-slate-200 transition-colors hover:border-white/25 hover:text-white disabled:opacity-35 cursor-pointer"
+                className="inline-flex min-h-[44px] items-center gap-1 rounded-lg border border-white/10 bg-white/[0.04] px-3.5 py-1.5 text-xs font-semibold text-slate-200 transition-colors hover:border-white/25 hover:text-white disabled:opacity-35 cursor-pointer sm:min-h-[38px] sm:px-3"
               >
                 <span>Suivant</span>
                 <ChevronRight className="h-3.5 w-3.5" />

@@ -651,7 +651,7 @@ export function LobbyView({
                               type="button"
                               whileTap={!prefersReducedMotion ? { scale: 0.95 } : undefined}
                               onClick={() => queueSettingsUpdate({ advanceMode: opt.id })}
-                              className={`relative z-10 rounded-md px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                              className={`relative z-10 min-h-[38px] rounded-md px-2.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer sm:min-h-0 sm:py-1 ${
                                 active ? 'text-white' : 'text-[#ADADB8] hover:text-white'
                               }`}
                             >
@@ -1030,7 +1030,7 @@ export function LobbyView({
                             })
                           }
                           aria-label="Diminuer le nombre de questions"
-                          className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/10 bg-white/[0.04] text-[#EFEFF1] transition-colors hover:border-amber-400/50 hover:bg-amber-400/15 disabled:opacity-35 cursor-pointer"
+                          className="flex h-10 w-10 items-center justify-center rounded-lg border border-white/10 bg-white/[0.04] text-[#EFEFF1] transition-colors hover:border-amber-400/50 hover:bg-amber-400/15 disabled:opacity-35 cursor-pointer sm:h-8 sm:w-8"
                         >
                           <Minus className="h-3.5 w-3.5" />
                         </motion.button>
@@ -1062,7 +1062,7 @@ export function LobbyView({
                             })
                           }
                           aria-label="Augmenter le nombre de questions"
-                          className="flex h-8 w-8 items-center justify-center rounded-lg border border-amber-400/35 bg-amber-400/15 text-amber-300 transition-colors hover:bg-amber-400 hover:text-[#090D16] disabled:opacity-35 cursor-pointer"
+                          className="flex h-10 w-10 items-center justify-center rounded-lg border border-amber-400/35 bg-amber-400/15 text-amber-300 transition-colors hover:bg-amber-400 hover:text-[#090D16] disabled:opacity-35 cursor-pointer sm:h-8 sm:w-8"
                         >
                           <Plus className="h-3.5 w-3.5" />
                         </motion.button>
@@ -1098,7 +1098,7 @@ export function LobbyView({
                             })
                           }
                           aria-label="Réduire le temps par question"
-                          className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/10 bg-white/[0.04] text-[#EFEFF1] transition-colors hover:border-amber-400/50 hover:bg-amber-400/15 disabled:opacity-35 cursor-pointer"
+                          className="flex h-10 w-10 items-center justify-center rounded-lg border border-white/10 bg-white/[0.04] text-[#EFEFF1] transition-colors hover:border-amber-400/50 hover:bg-amber-400/15 disabled:opacity-35 cursor-pointer sm:h-8 sm:w-8"
                         >
                           <Minus className="h-3.5 w-3.5" />
                         </motion.button>
@@ -1130,7 +1130,7 @@ export function LobbyView({
                             })
                           }
                           aria-label="Augmenter le temps par question"
-                          className="flex h-8 w-8 items-center justify-center rounded-lg border border-amber-400/35 bg-amber-400/15 text-amber-300 transition-colors hover:bg-amber-400 hover:text-[#090D16] disabled:opacity-35 cursor-pointer"
+                          className="flex h-10 w-10 items-center justify-center rounded-lg border border-amber-400/35 bg-amber-400/15 text-amber-300 transition-colors hover:bg-amber-400 hover:text-[#090D16] disabled:opacity-35 cursor-pointer sm:h-8 sm:w-8"
                         >
                           <Plus className="h-3.5 w-3.5" />
                         </motion.button>
@@ -1362,7 +1362,7 @@ export function LobbyView({
                 /* Normal Mode: Connected Players Roster (Matte Hairline Layout, Zero Nested Cards) */
                 <section
                   className={`arcade-surface min-w-0 flex-col overflow-hidden rounded-2xl lg:col-span-7 lg:h-[440px] ${
-                    mobileTab === 'players' ? 'flex h-[380px]' : 'hidden lg:flex'
+                    mobileTab === 'players' ? 'flex h-[min(440px,54vh)] min-h-[320px]' : 'hidden lg:flex'
                   }`}
                 >
                   <div className="flex items-center justify-between gap-3 border-b border-white/[0.08] px-4 py-3.5 sm:px-6 sm:py-4">
@@ -1466,7 +1466,7 @@ export function LobbyView({
                                   type="button"
                                   onClick={() => onKickPlayer(p.id)}
                                   title={`Exclure ${p.nickname}`}
-                                  className="inline-flex min-h-[32px] items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-slate-400 transition-colors hover:bg-rose-500/15 hover:text-rose-300 lg:opacity-65 lg:group-hover:opacity-100 lg:focus-visible:opacity-100 shrink-0 cursor-pointer"
+                                  className="inline-flex min-h-[40px] items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium text-slate-400 transition-colors hover:bg-rose-500/15 hover:text-rose-300 lg:min-h-[32px] lg:px-2 lg:opacity-65 lg:group-hover:opacity-100 lg:focus-visible:opacity-100 shrink-0 cursor-pointer"
                                 >
                                   <UserMinus className="h-3.5 w-3.5" />
                                   <span>Exclure</span>
@@ -1514,62 +1514,62 @@ export function LobbyView({
                             + {room.totalPlayersCount - room.players.length} autres joueurs prêts dans le salon
                           </p>
                           {onListLobbyPlayers && (
-                            <button
-                              type="button"
-                              disabled={loadingExtraPlayers}
-                              onClick={() =>
-                                void fetchLobbyPlayersPage({ search: '', offset: 0, append: false })
-                              }
-                              className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.12] bg-white/[0.05] px-3 py-1.5 text-xs font-semibold text-slate-200 hover:border-white/25 hover:bg-white/[0.09] cursor-pointer disabled:opacity-50"
-                            >
-                              <Search className="h-3.5 w-3.5" />
-                              <span>
-                                {loadingExtraPlayers
-                                  ? 'Chargement...'
-                                  : `Rechercher / voir tout (${room.totalPlayersCount})`}
-                              </span>
-                            </button>
-                          )}
-                        </div>
-                      ) : (
-                        <div className="flex flex-wrap items-center gap-2">
-                          <div className="relative min-w-[180px] flex-1">
-                            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
-                            <input
-                              type="text"
-                              value={playerSearch}
-                              onChange={(e) => setPlayerSearch(e.target.value)}
-                              placeholder="Rechercher un joueur par pseudo..."
-                              className="w-full rounded-lg border border-white/15 bg-[#080B12] py-1.5 pl-8 pr-3 text-xs text-white placeholder:text-slate-500 focus:border-amber-400/70 focus:outline-none"
-                            />
-                          </div>
-                          {extraPlayersTotal !== null &&
-                            extraPlayers &&
-                            extraPlayers.length < extraPlayersTotal && (
                               <button
                                 type="button"
                                 disabled={loadingExtraPlayers}
                                 onClick={() =>
-                                  void fetchLobbyPlayersPage({
-                                    search: playerSearch,
-                                    offset: extraPlayers.length,
-                                    append: true,
-                                  })
+                                  void fetchLobbyPlayersPage({ search: '', offset: 0, append: false })
                                 }
-                                className="rounded-lg border border-white/15 bg-white/5 px-2.5 py-1.5 text-xs font-semibold text-slate-200 hover:bg-white/10 cursor-pointer disabled:opacity-50"
+                                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-white/[0.12] bg-white/[0.05] px-3 py-1.5 text-xs font-semibold text-slate-200 hover:border-white/25 hover:bg-white/[0.09] cursor-pointer disabled:opacity-50 sm:min-h-0"
                               >
-                                Charger + ({extraPlayers.length}/{extraPlayersTotal})
+                                <Search className="h-3.5 w-3.5" />
+                                <span>
+                                  {loadingExtraPlayers
+                                    ? 'Chargement...'
+                                    : `Rechercher / voir tout (${room.totalPlayersCount})`}
+                                </span>
                               </button>
                             )}
-                          <button
-                            type="button"
-                            onClick={() => setAllPlayersOpen(false)}
-                            className="rounded-lg border border-white/10 px-2.5 py-1.5 text-xs text-slate-400 hover:text-white cursor-pointer"
-                          >
-                            Aperçu ({room.players.length})
-                          </button>
-                        </div>
-                      )}
+                          </div>
+                        ) : (
+                          <div className="flex flex-wrap items-center gap-2">
+                            <div className="relative min-w-[180px] flex-1">
+                              <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                              <input
+                                type="text"
+                                value={playerSearch}
+                                onChange={(e) => setPlayerSearch(e.target.value)}
+                                placeholder="Rechercher un joueur par pseudo..."
+                                className="min-h-[42px] w-full rounded-lg border border-white/15 bg-[#080B12] py-1.5 pl-8 pr-3 text-base text-white placeholder:text-slate-500 focus:border-amber-400/70 focus:outline-none sm:min-h-0 sm:text-xs"
+                              />
+                            </div>
+                            {extraPlayersTotal !== null &&
+                              extraPlayers &&
+                              extraPlayers.length < extraPlayersTotal && (
+                                <button
+                                  type="button"
+                                  disabled={loadingExtraPlayers}
+                                  onClick={() =>
+                                    void fetchLobbyPlayersPage({
+                                      search: playerSearch,
+                                      offset: extraPlayers.length,
+                                      append: true,
+                                    })
+                                  }
+                                  className="min-h-[40px] rounded-lg border border-white/15 bg-white/5 px-3 py-1.5 text-xs font-semibold text-slate-200 hover:bg-white/10 cursor-pointer disabled:opacity-50 sm:min-h-0 sm:px-2.5"
+                                >
+                                  Charger + ({extraPlayers.length}/{extraPlayersTotal})
+                                </button>
+                              )}
+                            <button
+                              type="button"
+                              onClick={() => setAllPlayersOpen(false)}
+                              className="min-h-[40px] rounded-lg border border-white/10 px-3 py-1.5 text-xs text-slate-400 hover:text-white cursor-pointer sm:min-h-0 sm:px-2.5"
+                            >
+                              Aperçu ({room.players.length})
+                            </button>
+                          </div>
+                        )}
                     </div>
                   )}
                 </section>

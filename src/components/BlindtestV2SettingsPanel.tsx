@@ -337,7 +337,7 @@ export function BlindtestV2SettingsPanel({
           whileHover={!prefersReducedMotion ? { x: -2 } : undefined}
           whileTap={!prefersReducedMotion ? { scale: 0.96 } : undefined}
           onClick={onBack}
-          className="inline-flex min-h-[38px] items-center gap-2 rounded-lg border border-white/15 bg-white/[0.04] px-3 py-1.5 text-xs font-semibold text-slate-200 transition-colors hover:border-white/30 hover:text-white whitespace-nowrap shrink-0 cursor-pointer"
+          className="inline-flex min-h-[44px] items-center gap-2 rounded-lg border border-white/15 bg-white/[0.04] px-3 py-1.5 text-xs font-semibold text-slate-200 transition-colors hover:border-white/30 hover:text-white whitespace-nowrap shrink-0 cursor-pointer sm:min-h-[38px]"
         >
           <ArrowLeft className="h-3.5 w-3.5" />
           <span>Retour aux catégories</span>
@@ -350,7 +350,7 @@ export function BlindtestV2SettingsPanel({
           disabled={!isHost}
           whileTap={isHost && !prefersReducedMotion ? { scale: 0.96 } : undefined}
           onClick={onToggleCategory}
-          className={`inline-flex min-h-[38px] items-center gap-2 rounded-xl border px-3.5 py-1.5 text-xs font-bold transition-colors whitespace-nowrap shrink-0 ${
+          className={`inline-flex min-h-[44px] items-center gap-2 rounded-xl border px-3.5 py-1.5 text-xs font-bold transition-colors whitespace-nowrap shrink-0 sm:min-h-[38px] ${
             blindtestV2Active
               ? isStreamerMode
                 ? 'border-[#A78BFA]/50 bg-[#9146FF]/15 text-white'
@@ -452,7 +452,7 @@ export function BlindtestV2SettingsPanel({
                   type="button"
                   disabled={!isHost}
                   onClick={() => onChangeAnswerMode(opt.id)}
-                  className={`relative flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-xs font-bold transition-colors whitespace-nowrap ${
+                  className={`relative flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg px-1.5 py-1.5 text-xs font-bold transition-colors whitespace-nowrap sm:min-h-[40px] sm:px-2 ${
                     active
                       ? isStreamerMode
                         ? 'text-white'
@@ -520,7 +520,7 @@ export function BlindtestV2SettingsPanel({
                   type="button"
                   disabled={!isHost}
                   onClick={() => onChangeGuessTarget(opt.id)}
-                  className={`relative flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-xs font-bold transition-colors whitespace-nowrap ${
+                  className={`relative flex min-h-[46px] items-center justify-center gap-1 rounded-lg px-1.5 py-1.5 text-xs font-bold transition-colors whitespace-nowrap sm:min-h-[44px] sm:gap-1.5 sm:px-2 ${
                     active
                       ? isStreamerMode
                         ? 'text-white'
@@ -583,12 +583,12 @@ export function BlindtestV2SettingsPanel({
         </div>
 
         {isHost && (
-          <div className="flex items-center gap-2">
+          <div className="flex w-full items-center gap-2 sm:w-auto">
             <motion.button
               type="button"
               whileTap={!prefersReducedMotion ? { scale: 0.95 } : undefined}
               onClick={onActivateAll}
-              className={`min-h-[36px] rounded-lg px-3.5 py-1.5 text-xs font-bold transition-colors whitespace-nowrap cursor-pointer ${
+              className={`min-h-[42px] flex-1 rounded-lg px-3.5 py-1.5 text-xs font-bold transition-colors whitespace-nowrap cursor-pointer sm:min-h-[36px] sm:flex-initial ${
                 isStreamerMode
                   ? 'bg-[#7C3AED] text-white hover:bg-[#6D28D9]'
                   : 'bg-[#E5B85C] text-[#120E05] hover:bg-[#F0C76E]'
@@ -600,7 +600,7 @@ export function BlindtestV2SettingsPanel({
               type="button"
               whileTap={!prefersReducedMotion ? { scale: 0.95 } : undefined}
               onClick={onDeactivateAll}
-              className="min-h-[36px] rounded-lg border border-white/15 bg-white/[0.04] px-3.5 py-1.5 text-xs font-semibold text-slate-200 transition-colors hover:bg-white/10 whitespace-nowrap cursor-pointer"
+              className="min-h-[42px] flex-1 rounded-lg border border-white/15 bg-white/[0.04] px-3.5 py-1.5 text-xs font-semibold text-slate-200 transition-colors hover:bg-white/10 whitespace-nowrap cursor-pointer sm:min-h-[36px] sm:flex-initial"
             >
               Tout retirer
             </motion.button>
@@ -667,7 +667,7 @@ export function BlindtestV2SettingsPanel({
                       disabled={isExclusive}
                       whileTap={!isExclusive && !prefersReducedMotion ? { scale: 0.95 } : undefined}
                       onClick={() => onFocusGroup(btGroup)}
-                      className={`min-h-[32px] rounded-lg border px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap ${
+                      className={`min-h-[38px] rounded-lg border px-3 py-1 text-xs font-semibold transition-colors whitespace-nowrap sm:min-h-[32px] sm:px-2.5 ${
                         isExclusive
                           ? isStreamerMode
                             ? 'border-[#A78BFA]/45 bg-[#7C3AED]/20 text-[#DDD6FE] cursor-default'
@@ -681,7 +681,7 @@ export function BlindtestV2SettingsPanel({
                       type="button"
                       whileTap={!prefersReducedMotion ? { scale: 0.95 } : undefined}
                       onClick={() => onToggleGroup(btGroup)}
-                      className="min-h-[32px] rounded-lg border border-white/12 bg-white/[0.03] px-2.5 py-1 text-xs font-semibold text-slate-300 transition-colors hover:border-white/25 hover:text-white whitespace-nowrap cursor-pointer"
+                      className="min-h-[38px] rounded-lg border border-white/12 bg-white/[0.03] px-3 py-1 text-xs font-semibold text-slate-300 transition-colors hover:border-white/25 hover:text-white whitespace-nowrap cursor-pointer sm:min-h-[32px] sm:px-2.5"
                     >
                       {allInGroup ? 'Tout retirer' : 'Tout cocher'}
                     </motion.button>

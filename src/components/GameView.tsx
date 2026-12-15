@@ -1,4 +1,4 @@
-import { Eye, EyeOff, Lock, Radio, Send, SkipForward } from 'lucide-react';
+import { Eye, EyeOff, Lock, Radio, Send, SkipForward, Trophy } from 'lucide-react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -434,7 +434,7 @@ export function GameView({
                 <button
                   type="button"
                   onClick={handleCloseRound}
-                  className="streamer-btn-secondary inline-flex min-h-[34px] items-center gap-1.5 rounded-lg px-3 py-1 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+                  className="streamer-btn-secondary inline-flex min-h-[42px] items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer sm:min-h-[34px] sm:py-1"
                 >
                   <Lock className="h-3 w-3 text-[#C49BFF]" />
                   <span>Clôturer la manche</span>
@@ -564,7 +564,7 @@ export function GameView({
                     ? 'Aucune autre question disponible pour remplacer celle-ci'
                     : 'Passer cette question et en piocher une autre'
                 }
-                className="group inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl border border-white/10 bg-white/[0.04] px-2.5 text-xs font-medium text-slate-300 transition-colors hover:border-white/25 hover:bg-white/[0.09] hover:text-white disabled:cursor-not-allowed disabled:opacity-35 cursor-pointer sm:px-3"
+                className="group inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center gap-1.5 rounded-xl border border-white/10 bg-white/[0.04] px-2.5 text-xs font-medium text-slate-300 transition-colors hover:border-white/25 hover:bg-white/[0.09] hover:text-white disabled:cursor-not-allowed disabled:opacity-35 cursor-pointer sm:h-9 sm:min-h-0 sm:min-w-0 sm:px-3"
               >
                 <SkipForward className="h-3.5 w-3.5 shrink-0 transition-transform group-hover:translate-x-0.5" />
                 <span className="hidden sm:inline">Passer</span>
@@ -779,9 +779,9 @@ export function GameView({
                       type="button"
                       disabled={room.phase !== 'QUESTION' || hasAnswered}
                       onClick={() => handleChooseOption(idx)}
-                      whileHover={room.phase === 'QUESTION' && !hasAnswered ? { y: -1 } : undefined}
+                      whileHover={!isMobilePerf && room.phase === 'QUESTION' && !hasAnswered ? { y: -1 } : undefined}
                       whileTap={room.phase === 'QUESTION' && !hasAnswered ? { y: 1, scale: 0.99 } : undefined}
-                      className={`relative flex min-h-[52px] flex-col justify-center overflow-hidden rounded-xl border px-3.5 py-3.5 text-left transition-colors sm:px-4 sm:py-4 ${stateStyle} ${
+                      className={`relative flex min-h-[56px] flex-col justify-center overflow-hidden rounded-xl border px-3.5 py-3.5 text-left transition-colors sm:min-h-[52px] sm:px-4 sm:py-4 ${stateStyle} ${
                         room.phase === 'QUESTION' && !hasAnswered ? 'cursor-pointer' : 'cursor-default'
                       }`}
                     >
@@ -819,7 +819,9 @@ export function GameView({
                     <form onSubmit={handleSubmitFree} className="flex flex-col gap-2.5 sm:flex-row sm:gap-3">
                       <input
                         type="text"
-                        autoFocus
+                        autoFocus={!isMobilePerf}
+                        enterKeyHint="send"
+                        autoComplete="off"
                         maxLength={140}
                         value={freeDraft}
                         onChange={(e) => setFreeDraft(e.target.value)}
@@ -840,7 +842,7 @@ export function GameView({
                         disabled={!freeDraft.trim()}
                         className={`${
                           isStreamerMode ? 'arcade-btn-twitch' : 'arcade-btn-amber'
-                        } inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl px-6 py-3 text-sm font-extrabold disabled:cursor-not-allowed disabled:opacity-45 whitespace-nowrap shrink-0 cursor-pointer sm:w-auto`}
+                        } inline-flex min-h-[50px] w-full items-center justify-center gap-2 rounded-xl px-6 py-3 text-sm font-extrabold disabled:cursor-not-allowed disabled:opacity-45 whitespace-nowrap shrink-0 cursor-pointer sm:min-h-[48px] sm:w-auto`}
                       >
                         <Send className="h-4 w-4" />
                         <span>Valider</span>
@@ -979,7 +981,30 @@ export function GameView({
               </p>
             )}
 
-            <div className="mt-4 flex items-center justify-end">
+            <div className="mt-4 flex items-center justify-between gap-3">
+              {me ? (
+                <a
+                  href="#live-leaderboard"
+                  className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border px-2.5 py-1 font-mono text-[11px] font-semibold tabular-nums transition-colors lg:hidden ${
+                    isMathBoard
+                      ? 'border-white/15 bg-black/25 text-white/90 hover:bg-black/40'
+                      : isStreamerMode
+                        ? 'border-[#9146FF]/28 bg-[#120E1E] text-[#D8D6E8] hover:border-[#A970FF]/55'
+                        : 'border-white/10 bg-white/[0.04] text-slate-300 hover:bg-white/[0.08] hover:text-white'
+                  }`}
+                >
+                  <Trophy
+                    className={`h-3 w-3 shrink-0 ${
+                      isStreamerMode ? 'text-[#C49BFF]' : 'text-amber-400'
+                    }`}
+                  />
+                  <span>{me.score} pts</span>
+                  <span aria-hidden="true" className="opacity-45">·</span>
+                  <span>Classement ↓</span>
+                </a>
+              ) : (
+                <span />
+              )}
               <span
                 className={`pointer-events-none select-none font-mono text-[11px] tracking-wider tabular-nums ${
                   isMathBoard
@@ -1007,7 +1032,7 @@ export function GameView({
         </section>
 
         {/* Right: Live Leaderboard (4 cols) */}
-        <div className="min-w-0 lg:col-span-4">
+        <div id="live-leaderboard" className="min-w-0 scroll-mt-4 lg:col-span-4">
           <LeaderboardPanel
             players={room.players}
             totalPlayersCount={room.totalPlayersCount ?? room.players.length}

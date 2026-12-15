@@ -542,7 +542,7 @@ export function RevealStage({
                 onClick={onNextQuestion}
                 className={`${
                   isStreamerMode ? 'launch-btn-twitch' : 'launch-btn-amber'
-                } group inline-flex min-h-[42px] w-full items-center justify-center gap-2 rounded-lg px-4 py-2 text-sm font-extrabold whitespace-nowrap shrink-0 cursor-pointer sm:w-auto`}
+                } group inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-lg px-4 py-2 text-sm font-extrabold whitespace-nowrap shrink-0 cursor-pointer sm:min-h-[42px] sm:w-auto`}
               >
                 <span>
                   {room.currentQuestionIndex + 1 >= room.totalQuestions
@@ -1136,7 +1136,7 @@ export function RevealStage({
                       role="tab"
                       aria-selected={isActive}
                       onClick={() => setResponseFilter(f.id)}
-                      className={`relative rounded-md px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                      className={`relative min-h-[38px] rounded-md px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer sm:min-h-0 sm:px-2.5 sm:py-1 ${
                         isActive ? 'text-white' : 'text-slate-400 hover:text-slate-200'
                       }`}
                     >
@@ -1168,7 +1168,7 @@ export function RevealStage({
                 onClick={() =>
                   void fetchRevealResultsPage({ search: '', offset: 0, append: false })
                 }
-                className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-amber-400/30 bg-amber-400/10 px-3 py-1 text-xs font-semibold text-amber-200 transition-colors hover:bg-amber-400/18 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
+                className="inline-flex min-h-[42px] items-center gap-1.5 rounded-lg border border-amber-400/30 bg-amber-400/10 px-3 py-1.5 text-xs font-semibold text-amber-200 transition-colors hover:bg-amber-400/18 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50 sm:min-h-[34px] sm:py-1"
               >
                 <Search className="h-3.5 w-3.5" />
                 <span>
@@ -1189,7 +1189,7 @@ export function RevealStage({
                 value={revealSearch}
                 onChange={(e) => setRevealSearch(e.target.value)}
                 placeholder="Rechercher un joueur ou une réponse..."
-                className="w-full rounded-lg border border-white/15 bg-[#0C101B] py-1.5 pl-8 pr-3 text-xs text-white placeholder:text-slate-500 focus:border-amber-400 focus:outline-none"
+                className="min-h-[42px] w-full rounded-lg border border-white/15 bg-[#0C101B] py-2 pl-8 pr-3 text-base text-white placeholder:text-slate-500 focus:border-amber-400 focus:outline-none sm:min-h-0 sm:py-1.5 sm:text-xs"
               />
             </div>
             {revealExtraTotal !== null &&
@@ -1205,7 +1205,7 @@ export function RevealStage({
                       append: true,
                     })
                   }
-                  className="rounded-lg border border-white/15 bg-white/5 px-2.5 py-1.5 text-xs font-semibold text-slate-200 hover:bg-white/10 cursor-pointer disabled:opacity-50"
+                  className="min-h-[40px] rounded-lg border border-white/15 bg-white/5 px-3 py-1.5 text-xs font-semibold text-slate-200 hover:bg-white/10 cursor-pointer disabled:opacity-50 sm:min-h-0 sm:px-2.5"
                 >
                   Charger + ({revealExtraResults.length}/{revealExtraTotal})
                 </button>
@@ -1213,7 +1213,7 @@ export function RevealStage({
             <button
               type="button"
               onClick={() => setAllRevealOpen(false)}
-              className="rounded-lg border border-white/10 px-2.5 py-1.5 text-xs text-slate-400 hover:text-white cursor-pointer"
+              className="min-h-[40px] rounded-lg border border-white/10 px-3 py-1.5 text-xs text-slate-400 hover:text-white cursor-pointer sm:min-h-0 sm:px-2.5"
             >
               Réduire
             </button>
@@ -1271,7 +1271,7 @@ export function RevealStage({
                         delay: prefersReducedMotion ? 0 : Math.min(idx, 10) * 0.025,
                         ease: EASE_OUT_EXPO,
                       }}
-                      className={`relative flex items-center justify-between gap-2.5 overflow-hidden px-3.5 py-2.5 text-xs transition-colors sm:px-4 sm:text-sm ${
+                      className={`relative flex flex-wrap items-center justify-between gap-x-2.5 gap-y-2 overflow-hidden px-3.5 py-2.5 text-xs transition-colors sm:flex-nowrap sm:px-4 sm:text-sm ${
                         isMe
                           ? isStreamerMode
                             ? 'bg-[#9146FF]/[0.14]'
@@ -1294,7 +1294,7 @@ export function RevealStage({
                         />
                       )}
 
-                      <div className="relative z-10 flex min-w-0 items-center gap-2 sm:gap-2.5">
+                      <div className="relative z-10 flex min-w-0 flex-1 items-center gap-2 sm:gap-2.5">
                         <span
                           className={`w-6 shrink-0 text-center font-mono text-[11px] font-extrabold tabular-nums ${rankTextClass}`}
                         >
@@ -1370,12 +1370,12 @@ export function RevealStage({
                         </span>
                       </div>
 
-                      <div className="relative z-10 flex shrink-0 items-center gap-2.5 sm:gap-3">
+                      <div className="relative z-10 ml-auto flex shrink-0 items-center gap-2.5 sm:ml-0 sm:gap-3">
                         {isHost && question.answerMode === 'free' && (
                           <button
                             type="button"
                             onClick={() => onOverrideAnswer(res.playerId, !res.isCorrect)}
-                            className={`min-h-[30px] rounded-lg border px-2.5 py-1 text-xs font-semibold transition-all active:scale-95 whitespace-nowrap shrink-0 cursor-pointer ${
+                            className={`min-h-[38px] rounded-lg border px-2.5 py-1 text-xs font-semibold transition-all active:scale-95 whitespace-nowrap shrink-0 cursor-pointer sm:min-h-[30px] ${
                               res.isCorrect
                                 ? 'border-white/12 bg-white/[0.04] text-slate-300 hover:border-rose-400/45 hover:text-rose-300'
                                 : 'border-emerald-400/35 bg-emerald-400/10 text-emerald-300 hover:bg-emerald-400/20'

@@ -8,7 +8,7 @@ import {
   MessageSquare,
   X,
 } from 'lucide-react';
-import { motion, Reorder, useReducedMotion } from 'motion/react';
+import { motion, Reorder, useDragControls, useReducedMotion } from 'motion/react';
 import type { ReactNode } from 'react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { OrderMusicItem, OrderRevealResult, RoomPhase } from '../shared/types.ts';
@@ -76,6 +76,127 @@ function buildExampleSequence(count: number): { compact: string; spaced: string 
   };
 }
 
+function MathOrderRow({
+  id,
+  idx,
+  total,
+  item,
+  canDrag,
+  hasAnswered,
+  streamerMode,
+  fixedNumber,
+  isCoarsePointer,
+  prefersReducedMotion,
+  onMove,
+}: {
+  id: string;
+  idx: number;
+  total: number;
+  item: Omit<OrderMusicItem, 'rank' | 'metricValue' | 'metricDisplay'>;
+  canDrag: boolean;
+  hasAnswered: boolean;
+  streamerMode: boolean;
+  fixedNumber?: number;
+  isCoarsePointer: boolean;
+  prefersReducedMotion: boolean;
+  onMove: (index: number, direction: -1 | 1) => void;
+}) {
+  const dragControls = useDragControls();
+
+  return (
+    <Reorder.Item
+      value={id}
+      dragListener={canDrag && !isCoarsePointer}
+      dragControls={dragControls}
+      whileDrag={
+        prefersReducedMotion
+          ? undefined
+          : {
+              scale: 1.02,
+              zIndex: 30,
+              boxShadow: '0 18px 34px -10px rgba(0, 0, 0, 0.78)',
+            }
+      }
+      transition={{ type: 'spring', stiffness: 520, damping: 36 }}
+      className={`math-chalk-card group relative flex items-center justify-between gap-2.5 rounded-xl px-3 py-3 select-none sm:gap-3 sm:px-4 sm:py-3.5 ${
+        canDrag ? (isCoarsePointer ? '' : 'cursor-grab active:cursor-grabbing') : 'cursor-default'
+      } ${hasAnswered ? 'border-solid border-[#FEF08A]/55 bg-white/[0.07]' : ''}`}
+    >
+      <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-3.5">
+        <div
+          onPointerDown={(e) => {
+            if (canDrag && isCoarsePointer) {
+              dragControls.start(e);
+            }
+          }}
+          className={`flex shrink-0 items-center gap-1.5 ${
+            canDrag && isCoarsePointer
+              ? 'min-h-[44px] -my-2 -ml-1.5 px-1.5 touch-none cursor-grab active:cursor-grabbing'
+              : ''
+          }`}
+        >
+          {canDrag && (
+            <GripVertical
+              aria-hidden="true"
+              className="h-4 w-4 text-white/55 transition-colors group-hover:text-white/90"
+            />
+          )}
+          <span className="math-chalk-text flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-dashed border-white/50 bg-white/[0.06] text-base font-bold text-white">
+            #{idx + 1}
+          </span>
+        </div>
+
+        {streamerMode && fixedNumber !== undefined && (
+          <span
+            title={`Numéro fixe pour le chat Twitch : ${fixedNumber}`}
+            className="flex h-8 min-w-[40px] shrink-0 items-center justify-center rounded-lg border border-[#C49BFF]/65 bg-[#2E1E54]/75 px-2 font-mono text-xs font-black tabular-nums text-[#EFE7FF]"
+          >
+            N°{fixedNumber}
+          </span>
+        )}
+
+        <p className="math-chalk-text truncate text-xl font-bold tracking-wide text-white sm:text-[26px]">
+          {item.title}
+        </p>
+      </div>
+
+      {canDrag && (
+        <div
+          onPointerDown={(e) => e.stopPropagation()}
+          className="relative z-10 flex shrink-0 items-center gap-1.5"
+        >
+          <button
+            type="button"
+            disabled={idx === 0}
+            onClick={(e) => {
+              e.stopPropagation();
+              onMove(idx, -1);
+            }}
+            aria-label={`Monter ${item.title}`}
+            title="Monter"
+            className="flex h-10 w-10 items-center justify-center rounded-lg border border-white/30 bg-white/[0.07] text-white transition-colors hover:border-white/65 hover:bg-white/[0.16] disabled:cursor-not-allowed disabled:opacity-25 cursor-pointer sm:h-9 sm:w-9"
+          >
+            <ArrowUp className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
+            disabled={idx === total - 1}
+            onClick={(e) => {
+              e.stopPropagation();
+              onMove(idx, 1);
+            }}
+            aria-label={`Descendre ${item.title}`}
+            title="Descendre"
+            className="flex h-10 w-10 items-center justify-center rounded-lg border border-white/30 bg-white/[0.07] text-white transition-colors hover:border-white/65 hover:bg-white/[0.16] disabled:cursor-not-allowed disabled:opacity-25 cursor-pointer sm:h-9 sm:w-9"
+          >
+            <ArrowDown className="h-4 w-4" />
+          </button>
+        </div>
+      )}
+    </Reorder.Item>
+  );
+}
+
 export function MathOrderStage({
   questionId,
   genreLabel,
@@ -90,6 +211,12 @@ export function MathOrderStage({
   onSubmitOrder,
 }: MathOrderStageProps) {
   const prefersReducedMotion = Boolean(useReducedMotion());
+  const [isCoarsePointer] = useState(
+    () =>
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(pointer: coarse)').matches,
+  );
   const [orderedIds, setOrderedIds] = useState<string[]>(() => items.map((item) => item.id));
   const [hasInteracted, setHasInteracted] = useState(false);
   const draftTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -281,7 +408,7 @@ export function MathOrderStage({
                         >
                           #{idx + 1}
                         </span>
-                        <div className="math-chalk-text min-w-0 truncate text-base font-bold text-white sm:text-lg">
+                        <div className="math-chalk-text min-w-0 leading-snug break-words text-base font-bold text-white sm:text-lg">
                           <span>{title}</span>
                           {resultText && (
                             <span className="ml-2 text-sm text-white/75 sm:text-base">
@@ -412,7 +539,9 @@ export function MathOrderStage({
           1. Résultat le plus petit
         </span>
         <span className="text-white/80">
-          Glissez les calculs ou utilisez les flèches
+          {isCoarsePointer
+            ? 'Glissez la poignée ou utilisez les flèches'
+            : 'Glissez les calculs ou utilisez les flèches'}
         </span>
       </div>
 
@@ -429,85 +558,20 @@ export function MathOrderStage({
           const fixedNumber = originalNumberById.get(id);
 
           return (
-            <Reorder.Item
+            <MathOrderRow
               key={id}
-              value={id}
-              dragListener={canDrag}
-              whileDrag={
-                prefersReducedMotion
-                  ? undefined
-                  : {
-                      scale: 1.02,
-                      zIndex: 30,
-                      boxShadow: '0 18px 34px -10px rgba(0, 0, 0, 0.78)',
-                    }
-              }
-              transition={{ type: 'spring', stiffness: 520, damping: 36 }}
-              className={`math-chalk-card group relative flex items-center justify-between gap-3 rounded-xl px-3.5 py-3 select-none sm:px-4 sm:py-3.5 ${
-                canDrag ? 'cursor-grab touch-none active:cursor-grabbing' : 'cursor-default'
-              } ${hasAnswered ? 'border-solid border-[#FEF08A]/55 bg-white/[0.07]' : ''}`}
-            >
-              <div className="flex min-w-0 flex-1 items-center gap-2.5 sm:gap-3.5">
-                <div className="flex shrink-0 items-center gap-1.5">
-                  {canDrag && (
-                    <GripVertical
-                      aria-hidden="true"
-                      className="h-4 w-4 text-white/50 transition-colors group-hover:text-white/90"
-                    />
-                  )}
-                  <span className="math-chalk-text flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-dashed border-white/50 bg-white/[0.06] text-base font-bold text-white">
-                    #{idx + 1}
-                  </span>
-                </div>
-
-                {streamerMode && fixedNumber !== undefined && (
-                  <span
-                    title={`Numéro fixe pour le chat Twitch : ${fixedNumber}`}
-                    className="flex h-8 min-w-[40px] shrink-0 items-center justify-center rounded-lg border border-[#C49BFF]/65 bg-[#2E1E54]/75 px-2 font-mono text-xs font-black tabular-nums text-[#EFE7FF]"
-                  >
-                    N°{fixedNumber}
-                  </span>
-                )}
-
-                <p className="math-chalk-text truncate text-2xl font-bold tracking-wide text-white sm:text-[26px]">
-                  {item.title}
-                </p>
-              </div>
-
-              {canDrag && (
-                <div
-                  onPointerDown={(e) => e.stopPropagation()}
-                  className="relative z-10 flex shrink-0 items-center gap-1.5"
-                >
-                  <button
-                    type="button"
-                    disabled={idx === 0}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      moveItem(idx, -1);
-                    }}
-                    aria-label={`Monter ${item.title}`}
-                    title="Monter"
-                    className="flex h-9 w-9 items-center justify-center rounded-lg border border-white/30 bg-white/[0.07] text-white transition-colors hover:border-white/65 hover:bg-white/[0.16] disabled:cursor-not-allowed disabled:opacity-25 cursor-pointer"
-                  >
-                    <ArrowUp className="h-4 w-4" />
-                  </button>
-                  <button
-                    type="button"
-                    disabled={idx === orderedIds.length - 1}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      moveItem(idx, 1);
-                    }}
-                    aria-label={`Descendre ${item.title}`}
-                    title="Descendre"
-                    className="flex h-9 w-9 items-center justify-center rounded-lg border border-white/30 bg-white/[0.07] text-white transition-colors hover:border-white/65 hover:bg-white/[0.16] disabled:cursor-not-allowed disabled:opacity-25 cursor-pointer"
-                  >
-                    <ArrowDown className="h-4 w-4" />
-                  </button>
-                </div>
-              )}
-            </Reorder.Item>
+              id={id}
+              idx={idx}
+              total={orderedIds.length}
+              item={item}
+              canDrag={canDrag}
+              hasAnswered={hasAnswered}
+              streamerMode={streamerMode}
+              fixedNumber={fixedNumber}
+              isCoarsePointer={isCoarsePointer}
+              prefersReducedMotion={prefersReducedMotion}
+              onMove={moveItem}
+            />
           );
         })}
       </Reorder.Group>

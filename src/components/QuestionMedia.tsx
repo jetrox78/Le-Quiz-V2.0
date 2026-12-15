@@ -871,7 +871,7 @@ export const QuestionMedia = React.memo(function QuestionMedia({
                           : 'Écouter l’extrait vocal'
                     }
                     className={`flex shrink-0 items-center justify-center rounded-full border-2 border-[#090D16]/70 font-bold shadow-sm transition-transform cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 ${
-                      isCompact ? 'h-9 w-9' : 'h-11 w-11'
+                      isCompact ? 'h-10 w-10' : 'h-11 w-11'
                     } ${
                       streamerMode
                         ? 'bg-[#9146FF] text-white hover:bg-[#A970FF] focus-visible:outline-[#A970FF]'
@@ -916,7 +916,7 @@ export const QuestionMedia = React.memo(function QuestionMedia({
                 <div className={`flex shrink-0 items-center ${isCompact ? 'gap-1.5' : 'gap-2'}`}>
                   <div
                     className={`flex items-center rounded-lg border ${
-                      isCompact ? 'gap-1.5 px-2 py-1' : 'gap-2 rounded-xl px-2.5 py-1.5'
+                      isCompact ? 'gap-1.5 px-1.5 py-1 sm:px-2' : 'gap-2 rounded-xl px-1.5 py-1 sm:px-2.5 sm:py-1.5'
                     } ${
                       streamerMode
                         ? 'border-[#9146FF]/30 bg-[#100C1D]'
@@ -928,7 +928,7 @@ export const QuestionMedia = React.memo(function QuestionMedia({
                       onClick={toggleMute}
                       aria-label={muted || effectiveVolume === 0 ? 'Réactiver le son' : 'Couper le son'}
                       className={`flex shrink-0 items-center justify-center rounded-md text-slate-300 transition-colors hover:bg-white/10 hover:text-white cursor-pointer ${
-                        isCompact ? 'h-6 w-6' : 'h-7 w-7 rounded-lg'
+                        isCompact ? 'h-8 w-8 sm:h-6 sm:w-6' : 'h-9 w-9 rounded-lg sm:h-7 sm:w-7'
                       }`}
                     >
                       {muted || effectiveVolume === 0 ? (
@@ -953,8 +953,8 @@ export const QuestionMedia = React.memo(function QuestionMedia({
                           streamerMode ? '#A970FF' : '#FBBF24'
                         } 0%, ${streamerMode ? '#A970FF' : '#FBBF24'} ${volumePct}%, rgba(255,255,255,0.14) ${volumePct}%, rgba(255,255,255,0.14) 100%)`,
                       }}
-                      className={`h-1.5 cursor-pointer appearance-none rounded-full ${
-                        isCompact ? 'w-14 sm:w-16' : 'w-16 sm:w-20'
+                      className={`hidden h-1.5 cursor-pointer appearance-none rounded-full sm:block ${
+                        isCompact ? 'w-16' : 'w-20'
                       } ${streamerMode ? 'accent-[#C084FC]' : 'accent-amber-400'}`}
                     />
                   </div>
@@ -965,7 +965,9 @@ export const QuestionMedia = React.memo(function QuestionMedia({
                     onClick={audioError ? retryLoad : replay}
                     title={audioError ? 'Réessayer' : 'Réécouter depuis le début'}
                     className={`inline-flex items-center gap-1.5 rounded-lg border font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                      isCompact ? 'min-h-[32px] px-2.5 py-1 text-xs' : 'min-h-[38px] rounded-xl px-3 py-1.5 text-xs'
+                      isCompact
+                        ? 'min-h-[38px] px-2.5 py-1 text-xs sm:min-h-[32px]'
+                        : 'min-h-[42px] rounded-xl px-3 py-1.5 text-xs sm:min-h-[38px]'
                     } ${
                       streamerMode
                         ? 'border-[#9146FF]/40 bg-[#1B1432] text-[#EFEFF1] hover:border-[#9146FF]/75 hover:bg-[#241B42]'
@@ -992,7 +994,7 @@ export const QuestionMedia = React.memo(function QuestionMedia({
                   type="button"
                   onClick={togglePlay}
                   className={`relative z-10 flex w-full items-center justify-center gap-2 rounded-xl border px-3.5 font-bold transition-colors cursor-pointer ${
-                    isCompact ? 'mt-2 py-2 text-xs' : 'mt-3 py-2.5 text-xs sm:text-sm'
+                    isCompact ? 'mt-2 min-h-[40px] py-2 text-xs' : 'mt-3 min-h-[46px] py-2.5 text-xs sm:text-sm'
                   } ${
                     streamerMode
                       ? 'border-[#C084FC]/50 bg-[#9146FF]/22 text-white hover:bg-[#9146FF]/35'
@@ -1039,7 +1041,7 @@ export const QuestionMedia = React.memo(function QuestionMedia({
                   {formatTime(activeTime)}
                 </span>
 
-                <div className="group/scrub relative flex flex-1 items-center py-1">
+                <div className="group/scrub relative flex flex-1 items-center py-2.5 sm:py-1">
                   <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/10">
                     <div
                       className={`h-full rounded-full transition-[width] duration-75 ${
@@ -1065,7 +1067,7 @@ export const QuestionMedia = React.memo(function QuestionMedia({
                     onTouchEnd={() => setSeekingTime(null)}
                     onBlur={() => setSeekingTime(null)}
                     aria-label="Position dans l’extrait vocal"
-                    className="absolute inset-0 h-full w-full cursor-pointer opacity-0 disabled:cursor-default"
+                    className="absolute inset-0 h-full w-full touch-none cursor-pointer opacity-0 disabled:cursor-default"
                   />
                 </div>
 
@@ -1118,7 +1120,7 @@ export const QuestionMedia = React.memo(function QuestionMedia({
                       : 'Lire l’extrait audio'
                 }
                 className={`group relative flex items-center justify-center rounded-full p-1 shadow-[0_4px_12px_rgba(0,0,0,0.72)] transition-transform cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 ${
-                  isCompact ? 'h-10 w-10' : 'h-14 w-14 sm:h-16 sm:w-16'
+                  isCompact ? 'h-11 w-11' : 'h-14 w-14 sm:h-16 sm:w-16'
                 } ${
                   streamerMode
                     ? 'focus-visible:outline-[#A970FF]'
@@ -1258,7 +1260,7 @@ export const QuestionMedia = React.memo(function QuestionMedia({
             {/* Volume slider */}
             <div
               className={`flex items-center rounded-lg border ${
-                isCompact ? 'gap-1.5 px-2 py-1' : 'gap-2 px-2.5 py-1'
+                isCompact ? 'gap-1.5 px-1.5 py-1 sm:px-2' : 'gap-2 px-1.5 py-1 sm:px-2.5'
               } ${
                 streamerMode
                   ? 'border-[#9146FF]/22 bg-[#0D0A16]'
@@ -1269,9 +1271,7 @@ export const QuestionMedia = React.memo(function QuestionMedia({
                 type="button"
                 onClick={toggleMute}
                 aria-label={muted || effectiveVolume === 0 ? 'Réactiver le son' : 'Couper le son'}
-                className={`flex shrink-0 items-center justify-center rounded-md text-slate-300 transition-colors hover:bg-white/10 hover:text-white cursor-pointer ${
-                  isCompact ? 'h-6 w-6' : 'h-6 w-6'
-                }`}
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-slate-300 transition-colors hover:bg-white/10 hover:text-white cursor-pointer sm:h-6 sm:w-6"
               >
                 {muted || effectiveVolume === 0 ? (
                   <VolumeX className="h-3.5 w-3.5 text-rose-400" />
@@ -1295,13 +1295,13 @@ export const QuestionMedia = React.memo(function QuestionMedia({
                     streamerMode ? '#9146FF' : '#F59E0B'
                   } 0%, ${streamerMode ? '#9146FF' : '#F59E0B'} ${volumePct}%, rgba(255,255,255,0.14) ${volumePct}%, rgba(255,255,255,0.14) 100%)`,
                 }}
-                className={`h-1.5 cursor-pointer appearance-none rounded-full ${
-                  isCompact ? 'w-14 sm:w-16' : 'w-18 sm:w-22'
+                className={`hidden h-1.5 cursor-pointer appearance-none rounded-full sm:block ${
+                  isCompact ? 'w-16' : 'w-22'
                 } ${streamerMode ? 'accent-[#A970FF]' : 'accent-amber-400'}`}
               />
 
               {!isCompact && (
-                <span className="w-8 text-right font-mono text-[11px] font-bold tabular-nums text-slate-300">
+                <span className="hidden w-8 text-right font-mono text-[11px] font-bold tabular-nums text-slate-300 sm:inline">
                   {volumePct}%
                 </span>
               )}
@@ -1314,7 +1314,9 @@ export const QuestionMedia = React.memo(function QuestionMedia({
               onClick={audioError ? retryLoad : replay}
               title={audioError ? 'Réessayer' : 'Rejouer depuis le début'}
               className={`inline-flex items-center gap-1.5 rounded-lg border font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                isCompact ? 'min-h-[32px] px-2.5 py-1 text-xs' : 'min-h-[34px] px-3 py-1.5 text-xs'
+                isCompact
+                  ? 'min-h-[38px] px-2.5 py-1 text-xs sm:min-h-[32px]'
+                  : 'min-h-[42px] px-3 py-1.5 text-xs sm:min-h-[34px]'
               } ${
                 streamerMode
                   ? 'border-[#9146FF]/30 bg-[#161227] text-[#EFEFF1] hover:border-[#9146FF]/60 hover:bg-[#1F1936]'
@@ -1341,7 +1343,7 @@ export const QuestionMedia = React.memo(function QuestionMedia({
             type="button"
             onClick={togglePlay}
             className={`relative z-10 flex w-full items-center justify-center gap-2 rounded-xl border px-3.5 font-bold transition-colors cursor-pointer ${
-              isCompact ? 'mt-2 py-2 text-xs' : 'mt-3 py-2.5 text-xs sm:text-sm'
+              isCompact ? 'mt-2 min-h-[40px] py-2 text-xs' : 'mt-3 min-h-[46px] py-2.5 text-xs sm:text-sm'
             } ${
               streamerMode
                 ? 'border-[#C084FC]/50 bg-[#9146FF]/22 text-white hover:bg-[#9146FF]/35'
@@ -1392,7 +1394,7 @@ export const QuestionMedia = React.memo(function QuestionMedia({
             {formatTime(activeTime)}
           </span>
 
-          <div className={`group/scrub relative flex flex-1 items-center ${isCompact ? 'py-1' : 'py-1.5'}`}>
+          <div className={`group/scrub relative flex flex-1 items-center ${isCompact ? 'py-2.5 sm:py-1' : 'py-3 sm:py-1.5'}`}>
             <div className={`w-full overflow-hidden rounded-full bg-white/10 ${isCompact ? 'h-1.5' : 'h-2'}`}>
               <div
                 className={`h-full rounded-full transition-[width] duration-75 ${
@@ -1418,7 +1420,7 @@ export const QuestionMedia = React.memo(function QuestionMedia({
               onTouchEnd={() => setSeekingTime(null)}
               onBlur={() => setSeekingTime(null)}
               aria-label="Position dans l’extrait audio"
-              className="absolute inset-0 h-full w-full cursor-pointer opacity-0 disabled:cursor-default"
+              className="absolute inset-0 h-full w-full touch-none cursor-pointer opacity-0 disabled:cursor-default"
             />
 
             {duration > 0 && (

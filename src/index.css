@@ -23,6 +23,32 @@
     width: 100%;
     max-width: 100%;
     overflow-x: hidden;
+    overscroll-behavior-x: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  body {
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+
+  button,
+  a,
+  [role="button"],
+  [role="switch"],
+  [role="tab"],
+  input,
+  select,
+  textarea {
+    touch-action: manipulation;
+  }
+
+  @media (hover: none) and (pointer: coarse) {
+    .arcade-btn-amber:hover:not(:disabled),
+    .arcade-btn-sky:hover:not(:disabled),
+    .arcade-btn-secondary:hover:not(:disabled),
+    .arcade-btn-twitch:hover:not(:disabled) {
+      transform: none;
+    }
   }
 
   h1, h2, h3, h4, .font-display {

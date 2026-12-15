@@ -467,7 +467,8 @@ export const WorldMapPinStage = React.memo(function WorldMapPinStage({
         const pinScreenVbY = activePinSvg[1] * viewRef.current.k + viewRef.current.ty;
         const pxPerVb = rect.width / MAP_W;
         const distPx = Math.hypot((vb[0] - pinScreenVbX) * pxPerVb, (vb[1] - pinScreenVbY) * pxPerVb);
-        if (distPx <= 26) {
+        const grabRadius = e.pointerType === 'touch' ? 38 : 26;
+        if (distPx <= grabRadius) {
           dragModeRef.current = 'pin';
           const [mx, my] = viewBoxToMapCoords(vb[0], vb[1], viewRef.current);
           const nextPin = invertMapToPin(mx, my);
@@ -594,22 +595,38 @@ export const WorldMapPinStage = React.memo(function WorldMapPinStage({
 
       if (mode === 'pin') {
         setLoupeState(null);
-      } else if (mode === 'pan' && !moved && canInteract && e.type === 'pointerup') {
-        // Clean tap/click: place/move pin!
-        const vb = clientToSvgViewBox(e.clientX, e.clientY);
-        if (vb) {
-          const [mx, my] = viewBoxToMapCoords(vb[0], vb[1], viewRef.current);
-          const nextPin = invertMapToPin(mx, my);
-          if (nextPin) {
-            setDraftPin(nextPin);
+      } else if (mode === 'pan' && !moved && e.type === 'pointerup') {
+        if (canInteract) {
+          // Clean tap/click: place/move pin!
+          const vb = clientToSvgViewBox(e.clientX, e.clientY);
+          if (vb) {
+            const [mx, my] = viewBoxToMapCoords(vb[0], vb[1], viewRef.current);
+            const nextPin = invertMapToPin(mx, my);
+            if (nextPin) {
+              setDraftPin(nextPin);
+            }
           }
+        } else if (phase === 'REVEAL') {
+          setHoveredRevealResult(null);
         }
       }
 
       if (pointersRef.current.size === 0) {
         dragModeRef.current = 'none';
       } else if (pointersRef.current.size === 1) {
-        dragModeRef.current = 'none';
+        const remaining = Array.from(pointersRef.current.values())[0];
+        dragModeRef.current = 'pan';
+        dragStartRef.current = {
+          clientX: remaining.x,
+          clientY: remaining.y,
+          tx: viewRef.current.tx,
+          ty: viewRef.current.ty,
+          k: viewRef.current.k,
+          moved: true,
+          pinchDist: 0,
+          pinchMidX: 0,
+          pinchMidY: 0,
+        };
       }
     },
     [canInteract, clientToSvgViewBox, invertMapToPin, viewBoxToMapCoords],
@@ -638,19 +655,31 @@ export const WorldMapPinStage = React.memo(function WorldMapPinStage({
       .filter((item): item is { result: PlayerRoundResult; x: number; y: number } => item !== null);
   }, [phase, atlas, revealPlayerResults, currentPlayerId]);
 
-  // Loupe positioning relative to container
+  // Loupe positioning relative to container (switches to unclipped corner HUD on short mobile viewports)
   const loupeBox = useMemo(() => {
     if (!loupeState || !containerRef.current) return null;
     const rect = containerRef.current.getBoundingClientRect();
     const relX = loupeState.clientX - rect.left;
     const relY = loupeState.clientY - rect.top;
-    const size = 124;
-    const left = Math.max(8, Math.min(rect.width - size - 8, relX - size / 2));
-    // Place safely above finger/cursor unless too close to top edge
-    const placeBelow = relY < size + 26;
-    const top = placeBelow
-      ? Math.min(rect.height - size - 8, relY + 34)
-      : Math.max(8, relY - size - 34);
+    const isShortViewport = rect.height < 260;
+    const size = isShortViewport ? 104 : rect.width < 480 ? 108 : 124;
+
+    let left: number;
+    let top: number;
+
+    if (isShortViewport) {
+      // Dock cleanly on the side opposite the user's finger, clearing top-right zoom buttons
+      left = relX > rect.width * 0.45 ? 8 : Math.max(8, rect.width - size - 58);
+      top = 8;
+    } else {
+      const verticalClearance = rect.width < 480 ? 44 : 34;
+      left = Math.max(8, Math.min(rect.width - size - 8, relX - size / 2));
+      const placeBelow = relY < size + 26;
+      top = placeBelow
+        ? Math.min(rect.height - size - 8, relY + verticalClearance)
+        : Math.max(8, relY - size - verticalClearance);
+    }
+
     const loupeZoom = Math.max(3.6, view.k * 2.6);
     const loupeTx = size / 2 - loupeState.mapX * loupeZoom;
     const loupeTy = size / 2 - loupeState.mapY * loupeZoom;
@@ -777,7 +806,7 @@ export const WorldMapPinStage = React.memo(function WorldMapPinStage({
                       }}
                       className="cursor-pointer"
                     >
-                      <circle cx={0} cy={0} r={9} fill="transparent" />
+                      <circle cx={0} cy={0} r={16} fill="transparent" />
                       <circle
                         cx={0}
                         cy={0}
@@ -951,14 +980,14 @@ export const WorldMapPinStage = React.memo(function WorldMapPinStage({
             )}
           </div>
 
-          {/* Top-Right Accessible Zoom & Recenter Controls (>= 40px touch targets) */}
-          <div className="absolute right-2.5 top-2.5 z-20 flex flex-col gap-1.5">
+          {/* Top-Right Accessible Zoom & Recenter Controls (>= 44px touch targets on mobile) */}
+          <div className="absolute right-2 top-2 z-20 flex flex-col gap-1.5 sm:right-2.5 sm:top-2.5">
             <button
               type="button"
               onClick={() => zoomAtSvgPoint(1.65, MAP_W / 2, MAP_H / 2)}
               aria-label="Zoomer sur la carte"
               title="Zoomer"
-              className="flex h-10 w-10 items-center justify-center rounded-lg border border-[#6B563E]/55 bg-[#F7F0DF]/95 text-[#3B2F23] shadow-sm transition-colors hover:bg-[#FFF9EB] active:scale-95 cursor-pointer"
+              className="flex h-11 w-11 items-center justify-center rounded-lg border border-[#6B563E]/55 bg-[#F7F0DF]/95 text-[#3B2F23] shadow-sm transition-colors hover:bg-[#FFF9EB] active:scale-95 cursor-pointer sm:h-10 sm:w-10"
             >
               <Plus className="h-4 w-4" />
             </button>
@@ -968,7 +997,7 @@ export const WorldMapPinStage = React.memo(function WorldMapPinStage({
               disabled={view.k <= 1.02}
               aria-label="Dézoomer la carte"
               title="Dézoomer"
-              className="flex h-10 w-10 items-center justify-center rounded-lg border border-[#6B563E]/55 bg-[#F7F0DF]/95 text-[#3B2F23] shadow-sm transition-colors hover:bg-[#FFF9EB] active:scale-95 disabled:opacity-45 cursor-pointer disabled:cursor-default"
+              className="flex h-11 w-11 items-center justify-center rounded-lg border border-[#6B563E]/55 bg-[#F7F0DF]/95 text-[#3B2F23] shadow-sm transition-colors hover:bg-[#FFF9EB] active:scale-95 disabled:opacity-45 cursor-pointer disabled:cursor-default sm:h-10 sm:w-10"
             >
               <Minus className="h-4 w-4" />
             </button>
@@ -983,7 +1012,7 @@ export const WorldMapPinStage = React.memo(function WorldMapPinStage({
               }}
               aria-label={phase === 'REVEAL' ? 'Recentrer sur le pays cible' : 'Vue monde entière'}
               title={phase === 'REVEAL' ? 'Pays cible' : 'Vue monde'}
-              className="flex h-10 w-10 items-center justify-center rounded-lg border border-[#6B563E]/55 bg-[#F7F0DF]/95 text-[#3B2F23] shadow-sm transition-colors hover:bg-[#FFF9EB] active:scale-95 cursor-pointer"
+              className="flex h-11 w-11 items-center justify-center rounded-lg border border-[#6B563E]/55 bg-[#F7F0DF]/95 text-[#3B2F23] shadow-sm transition-colors hover:bg-[#FFF9EB] active:scale-95 cursor-pointer sm:h-10 sm:w-10"
             >
               <LocateFixed className="h-4 w-4" />
             </button>
@@ -1031,13 +1060,13 @@ export const WorldMapPinStage = React.memo(function WorldMapPinStage({
             ) : activePin ? (
               <span className="leading-snug">
                 Épingle posée (<span className="font-mono text-amber-200">{formatCoords(activePin)}</span>)
-                <span className="hidden text-slate-400 sm:inline">
+                <span className="text-slate-400">
                   {' '}· Glissez l’épingle pour la loupe ×3 ou validez
                 </span>
               </span>
             ) : (
               <span className="leading-snug text-slate-300">
-                Touchez ou cliquez pour poser votre épingle. Zoomez librement avant de valider.
+                Touchez ou pincez pour zoomer, puis posez votre épingle avant de valider.
               </span>
             )}
           </div>
@@ -1056,7 +1085,7 @@ export const WorldMapPinStage = React.memo(function WorldMapPinStage({
                       }
                     }
                   }}
-                  className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-white/15 bg-white/[0.06] px-3 py-2 text-xs font-semibold text-slate-200 transition-colors hover:border-amber-400/50 hover:text-white whitespace-nowrap shrink-0 cursor-pointer"
+                  className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-white/15 bg-white/[0.06] px-3 py-2 text-xs font-semibold text-slate-200 transition-colors hover:border-amber-400/50 hover:text-white whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <ZoomIn className="h-3.5 w-3.5 text-amber-300" />
                   <span>Zoom épingle</span>
@@ -1067,7 +1096,7 @@ export const WorldMapPinStage = React.memo(function WorldMapPinStage({
                 type="button"
                 disabled={!draftPin}
                 onClick={handleConfirmPin}
-                className="arcade-btn-amber inline-flex min-h-[42px] flex-1 items-center justify-center gap-2 rounded-xl px-5 py-2 text-sm font-extrabold disabled:cursor-not-allowed disabled:opacity-45 whitespace-nowrap shrink-0 cursor-pointer sm:flex-initial"
+                className="arcade-btn-amber inline-flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-xl px-5 py-2 text-sm font-extrabold disabled:cursor-not-allowed disabled:opacity-45 whitespace-nowrap shrink-0 cursor-pointer sm:flex-initial"
               >
                 <Send className="h-4 w-4" />
                 <span>Valider la position</span>

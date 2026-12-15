@@ -14,7 +14,7 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
-import { motion, Reorder, useReducedMotion } from 'motion/react';
+import { motion, Reorder, useDragControls, useReducedMotion } from 'motion/react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { BLINDTEST_V2_GENRES } from '../shared/types.ts';
 import type { OrderMusicItem, OrderRevealResult, RoomPhase } from '../shared/types.ts';
@@ -260,6 +260,176 @@ function TrackMiniPlayer({
   );
 }
 
+function OrderMusicRow({
+  id,
+  idx,
+  total,
+  item,
+  isPlaying,
+  progressRatio,
+  elapsedSec,
+  fixedNumber,
+  canDrag,
+  hasAnswered,
+  streamerMode,
+  isCoarsePointer,
+  prefersReducedMotion,
+  onTogglePlay,
+  onMove,
+}: {
+  id: string;
+  idx: number;
+  total: number;
+  item: Omit<OrderMusicItem, 'rank'>;
+  isPlaying: boolean;
+  progressRatio: number;
+  elapsedSec: number;
+  fixedNumber?: number;
+  canDrag: boolean;
+  hasAnswered: boolean;
+  streamerMode: boolean;
+  isCoarsePointer: boolean;
+  prefersReducedMotion: boolean;
+  onTogglePlay: () => void;
+  onMove: (index: number, direction: -1 | 1) => void;
+}) {
+  const dragControls = useDragControls();
+
+  return (
+    <Reorder.Item
+      value={id}
+      dragListener={canDrag && !isCoarsePointer}
+      dragControls={dragControls}
+      whileDrag={
+        prefersReducedMotion
+          ? undefined
+          : {
+              scale: 1.02,
+              zIndex: 30,
+              boxShadow: '0 20px 38px -12px rgba(0, 0, 0, 0.85)',
+            }
+      }
+      transition={{ type: 'spring', stiffness: 440, damping: 32 }}
+      className={`group relative flex items-center justify-between gap-2 rounded-xl border px-2 py-2.5 select-none transition-colors sm:gap-3 sm:px-3.5 ${
+        streamerMode
+          ? hasAnswered
+            ? 'border-[#9146FF]/35 bg-[#151126]/90'
+            : isPlaying
+              ? 'border-[#A970FF]/70 bg-[#1B1630]'
+              : 'border-[#9146FF]/30 bg-[#100E1B] hover:border-[#A970FF]/55'
+          : hasAnswered
+            ? 'border-[#D6BE86]/35 bg-[#151A25]/90'
+            : isPlaying
+              ? 'metallic-pad-active border-[#E6C56F]/50'
+              : 'metallic-pad-active'
+      } ${canDrag ? (isCoarsePointer ? '' : 'cursor-grab active:cursor-grabbing') : 'cursor-default'}`}
+    >
+      <div className="flex min-w-0 flex-1 items-center gap-1.5 sm:gap-3">
+        {/* Drag Grip + Dynamic Ranking Slot Badge (#1 - #5) */}
+        <div
+          onPointerDown={(e) => {
+            if (canDrag && isCoarsePointer) {
+              dragControls.start(e);
+            }
+          }}
+          className={`flex shrink-0 items-center gap-1 ${
+            canDrag && isCoarsePointer
+              ? 'min-h-[44px] -my-2 -ml-1 px-1 touch-none cursor-grab active:cursor-grabbing sm:gap-1.5'
+              : 'sm:gap-1.5'
+          }`}
+        >
+          {canDrag && (
+            <GripVertical
+              aria-hidden="true"
+              className="h-4 w-4 text-slate-400 transition-colors group-hover:text-slate-300"
+            />
+          )}
+          <motion.span
+            layout
+            transition={{ type: 'spring', stiffness: 500, damping: 34 }}
+            className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border font-mono text-xs font-black tabular-nums ${getSlotBadgeClass(
+              idx,
+            )}`}
+          >
+            #{idx + 1}
+          </motion.span>
+        </div>
+
+        {/* Fixed Viewer Number Badge — Streamer Mode ONLY (stays bound to track even when reordered) */}
+        {streamerMode && fixedNumber !== undefined && (
+          <span
+            title={`Numéro fixe pour le chat Twitch : ${fixedNumber}`}
+            className={`flex h-9 min-w-[38px] shrink-0 items-center justify-center rounded-xl border px-1.5 font-mono text-xs font-black tabular-nums transition-colors sm:min-w-[44px] sm:px-2 sm:text-sm ${
+              isPlaying
+                ? 'border-[#C49BFF] bg-[#772CE8] text-white'
+                : 'border-[#A970FF]/60 bg-[#9146FF]/22 text-[#EFE7FF]'
+            }`}
+          >
+            N°{fixedNumber}
+          </span>
+        )}
+
+        {/* Animated Mini Audio Player */}
+        <TrackMiniPlayer
+          trackId={item.id}
+          title={item.title}
+          coverUrl={item.coverUrl}
+          isPlaying={isPlaying}
+          progressRatio={progressRatio}
+          elapsedSec={elapsedSec}
+          reducedMotion={prefersReducedMotion}
+          onToggle={onTogglePlay}
+        />
+
+        {/* Track Title & Artist */}
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-sm font-bold text-white sm:text-[15px]">
+            {item.title}
+          </p>
+          <p className="truncate text-xs text-slate-400">
+            {item.artist}
+          </p>
+        </div>
+      </div>
+
+      {/* Accessible Quick Reorder Arrows */}
+      {canDrag && (
+        <div
+          onPointerDown={(e) => e.stopPropagation()}
+          className="flex shrink-0 flex-row items-center gap-1 sm:gap-1.5"
+        >
+          <button
+            type="button"
+            disabled={idx === 0}
+            onClick={(e) => {
+              e.stopPropagation();
+              onMove(idx, -1);
+            }}
+            aria-label={`Monter ${item.title}`}
+            title="Monter"
+            className="metallic-steel-btn-secondary flex h-10 w-10 items-center justify-center rounded-lg disabled:cursor-not-allowed disabled:opacity-25 cursor-pointer sm:h-8 sm:w-8"
+          >
+            <ArrowUp className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
+          </button>
+          <button
+            type="button"
+            disabled={idx === total - 1}
+            onClick={(e) => {
+              e.stopPropagation();
+              onMove(idx, 1);
+            }}
+            aria-label={`Descendre ${item.title}`}
+            title="Descendre"
+            className="metallic-steel-btn-secondary flex h-10 w-10 items-center justify-center rounded-lg disabled:cursor-not-allowed disabled:opacity-25 cursor-pointer sm:h-8 sm:w-8"
+          >
+            <ArrowDown className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
+          </button>
+        </div>
+      )}
+    </Reorder.Item>
+  );
+}
+
 export function OrderMusicStage({
   questionId,
   genreLabel,
@@ -273,6 +443,12 @@ export function OrderMusicStage({
   onSubmitOrder,
 }: OrderMusicStageProps) {
   const prefersReducedMotion = Boolean(useReducedMotion());
+  const [isCoarsePointer] = useState(
+    () =>
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(pointer: coarse)').matches,
+  );
   const [orderedIds, setOrderedIds] = useState<string[]>(() => items.map((item) => item.id));
   const [hasInteracted, setHasInteracted] = useState(false);
 
@@ -547,7 +723,7 @@ export function OrderMusicStage({
 
       {/* Global audio control for all visible extracts */}
       <div
-        className={`flex items-center gap-2 rounded-lg border px-2 py-1 ${
+        className={`flex items-center gap-2 rounded-lg border px-1.5 py-1 sm:px-2 ${
           streamerMode
             ? 'border-[#9146FF]/30 bg-[#0D0A18]'
             : 'border-white/12 bg-[#090C14]/85'
@@ -566,7 +742,7 @@ export function OrderMusicStage({
               ? 'Réactiver le son de tous les extraits'
               : 'Couper le son de tous les extraits'
           }
-          className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-slate-300 transition-colors hover:bg-white/10 hover:text-white cursor-pointer"
+          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-slate-300 transition-colors hover:bg-white/10 hover:text-white cursor-pointer sm:h-6 sm:w-6"
         >
           {muted || effectiveVolume === 0 ? (
             <VolumeX className="h-4 w-4 text-rose-400" />
@@ -590,12 +766,12 @@ export function OrderMusicStage({
               streamerMode ? '#A970FF' : '#ECCB76'
             } 0%, ${streamerMode ? '#A970FF' : '#ECCB76'} ${volumePct}%, rgba(255,255,255,0.14) ${volumePct}%, rgba(255,255,255,0.14) 100%)`,
           }}
-          className={`h-1.5 w-20 cursor-pointer appearance-none rounded-full sm:w-24 ${
+          className={`hidden h-1.5 w-24 cursor-pointer appearance-none rounded-full sm:block ${
             streamerMode ? 'accent-[#C084FC]' : 'accent-[#ECCB76]'
           }`}
         />
 
-        <span className="w-8 text-right font-mono text-[11px] font-bold tabular-nums text-slate-300">
+        <span className="hidden w-8 text-right font-mono text-[11px] font-bold tabular-nums text-slate-300 sm:inline">
           {volumePct}%
         </span>
       </div>
@@ -766,7 +942,10 @@ export function OrderMusicStage({
           1. Plus écoutée all-time
         </span>
         <span className="text-slate-400">
-          Glissez les titres à la souris · <strong className="text-slate-200">2 pts</strong> / musique bien placée
+          {isCoarsePointer
+            ? 'Glissez la poignée ou utilisez les flèches'
+            : 'Glissez les titres ou utilisez les flèches'}{' '}
+          · <strong className="text-slate-200">2 pts</strong> / musique bien placée
         </span>
       </div>
 
@@ -784,126 +963,24 @@ export function OrderMusicStage({
           const fixedNumber = originalNumberById.get(id);
 
           return (
-            <Reorder.Item
+            <OrderMusicRow
               key={id}
-              value={id}
-              dragListener={canDrag}
-              whileDrag={
-                prefersReducedMotion
-                  ? undefined
-                  : {
-                      scale: 1.02,
-                      zIndex: 30,
-                      boxShadow: '0 20px 38px -12px rgba(0, 0, 0, 0.85)',
-                    }
-              }
-              transition={{ type: 'spring', stiffness: 440, damping: 32 }}
-              className={`group relative flex items-center justify-between gap-2.5 rounded-xl border px-2.5 py-2.5 select-none transition-colors sm:gap-3 sm:px-3.5 ${
-                streamerMode
-                  ? hasAnswered
-                    ? 'border-[#9146FF]/35 bg-[#151126]/90'
-                    : isPlaying
-                      ? 'border-[#A970FF]/70 bg-[#1B1630]'
-                      : 'border-[#9146FF]/30 bg-[#100E1B] hover:border-[#A970FF]/55'
-                  : hasAnswered
-                    ? 'border-[#D6BE86]/35 bg-[#151A25]/90'
-                    : isPlaying
-                      ? 'metallic-pad-active border-[#E6C56F]/50'
-                      : 'metallic-pad-active'
-              } ${canDrag ? 'cursor-grab active:cursor-grabbing' : 'cursor-default'}`}
-            >
-              <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-3">
-                {/* Drag Grip + Dynamic Ranking Slot Badge (#1 - #5) */}
-                <div className="flex shrink-0 items-center gap-1.5">
-                  {canDrag && (
-                    <GripVertical
-                      aria-hidden="true"
-                      className="h-4 w-4 text-slate-500 transition-colors group-hover:text-slate-300"
-                    />
-                  )}
-                  <motion.span
-                    layout
-                    transition={{ type: 'spring', stiffness: 500, damping: 34 }}
-                    className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border font-mono text-xs font-black tabular-nums ${getSlotBadgeClass(
-                      idx,
-                    )}`}
-                  >
-                    #{idx + 1}
-                  </motion.span>
-                </div>
-
-                {/* Fixed Viewer Number Badge — Streamer Mode ONLY (stays bound to track even when reordered) */}
-                {streamerMode && fixedNumber !== undefined && (
-                  <span
-                    title={`Numéro fixe pour le chat Twitch : ${fixedNumber}`}
-                    className={`flex h-9 min-w-[44px] shrink-0 items-center justify-center rounded-xl border px-2 font-mono text-sm font-black tabular-nums transition-colors ${
-                      isPlaying
-                        ? 'border-[#C49BFF] bg-[#772CE8] text-white'
-                        : 'border-[#A970FF]/60 bg-[#9146FF]/22 text-[#EFE7FF]'
-                    }`}
-                  >
-                    N°{fixedNumber}
-                  </span>
-                )}
-
-                {/* Animated Mini Audio Player */}
-                <TrackMiniPlayer
-                  trackId={item.id}
-                  title={item.title}
-                  coverUrl={item.coverUrl}
-                  isPlaying={isPlaying}
-                  progressRatio={isPlaying ? progressRatio : 0}
-                  elapsedSec={isPlaying ? elapsedSec : 0}
-                  reducedMotion={prefersReducedMotion}
-                  onToggle={() => togglePlayTrack(item.id, item.previewUrl)}
-                />
-
-                {/* Track Title & Artist */}
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-bold text-white sm:text-[15px]">
-                    {item.title}
-                  </p>
-                  <p className="truncate text-xs text-slate-400">
-                    {item.artist}
-                  </p>
-                </div>
-              </div>
-
-              {/* Accessible Quick Reorder Arrows */}
-              {canDrag && (
-                <div
-                  onPointerDown={(e) => e.stopPropagation()}
-                  className="flex shrink-0 flex-col gap-1 sm:flex-row"
-                >
-                  <button
-                    type="button"
-                    disabled={idx === 0}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      moveItem(idx, -1);
-                    }}
-                    aria-label={`Monter ${item.title}`}
-                    title="Monter"
-                    className="metallic-steel-btn-secondary flex h-7 w-7 items-center justify-center rounded-lg disabled:cursor-not-allowed disabled:opacity-25 cursor-pointer"
-                  >
-                    <ArrowUp className="h-3.5 w-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    disabled={idx === orderedIds.length - 1}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      moveItem(idx, 1);
-                    }}
-                    aria-label={`Descendre ${item.title}`}
-                    title="Descendre"
-                    className="metallic-steel-btn-secondary flex h-7 w-7 items-center justify-center rounded-lg disabled:cursor-not-allowed disabled:opacity-25 cursor-pointer"
-                  >
-                    <ArrowDown className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-              )}
-            </Reorder.Item>
+              id={id}
+              idx={idx}
+              total={orderedIds.length}
+              item={item}
+              isPlaying={isPlaying}
+              progressRatio={isPlaying ? progressRatio : 0}
+              elapsedSec={isPlaying ? elapsedSec : 0}
+              fixedNumber={fixedNumber}
+              canDrag={canDrag}
+              hasAnswered={hasAnswered}
+              streamerMode={streamerMode}
+              isCoarsePointer={isCoarsePointer}
+              prefersReducedMotion={prefersReducedMotion}
+              onTogglePlay={() => togglePlayTrack(item.id, item.previewUrl)}
+              onMove={moveItem}
+            />
           );
         })}
       </Reorder.Group>

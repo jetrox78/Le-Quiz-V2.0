@@ -910,7 +910,7 @@ export function LandingView({
                   <button
                     type="button"
                     onClick={() => handleSelectStep('choose')}
-                    className="group inline-flex min-h-[34px] items-center gap-1.5 text-xs font-semibold text-slate-400 hover:text-white transition-colors cursor-pointer"
+                    className="group inline-flex min-h-[44px] items-center gap-1.5 px-1 text-xs font-semibold text-slate-400 hover:text-white transition-colors cursor-pointer sm:min-h-[34px] sm:px-0"
                   >
                     <ArrowLeft className="h-4 w-4 transition-transform duration-150 group-hover:-translate-x-0.5" />
                     <span>Retour</span>
@@ -1013,6 +1013,8 @@ export function LandingView({
                       <input
                         type="text"
                         autoFocus
+                        autoComplete="nickname"
+                        enterKeyHint="go"
                         maxLength={20}
                         value={hostNick}
                         onChange={(e) => setHostNick(e.target.value)}
@@ -1145,7 +1147,7 @@ export function LandingView({
                   <button
                     type="button"
                     onClick={() => handleSelectStep('choose')}
-                    className="group inline-flex min-h-[34px] items-center gap-1.5 text-xs font-semibold text-slate-400 hover:text-white transition-colors cursor-pointer"
+                    className="group inline-flex min-h-[44px] items-center gap-1.5 px-1 text-xs font-semibold text-slate-400 hover:text-white transition-colors cursor-pointer sm:min-h-[34px] sm:px-0"
                   >
                     <ArrowLeft className="h-4 w-4 transition-transform duration-150 group-hover:-translate-x-0.5" />
                     <span>Retour</span>
@@ -1245,6 +1247,11 @@ export function LandingView({
                                 ref={codeRefs[idx]}
                                 type="text"
                                 inputMode="text"
+                                autoComplete="off"
+                                autoCorrect="off"
+                                autoCapitalize="characters"
+                                spellCheck={false}
+                                enterKeyHint={idx === 3 ? 'next' : undefined}
                                 autoFocus={idx === 0}
                                 maxLength={4}
                                 value={ch}
@@ -1252,7 +1259,7 @@ export function LandingView({
                                 onKeyDown={(e) => handleCodeKeyDown(idx, e)}
                                 aria-label={`Caractère ${idx + 1} du code`}
                                 placeholder="·"
-                                className={`h-13 w-11 rounded-xl border bg-[#0C101B] text-center font-mono text-2xl font-extrabold uppercase transition-colors placeholder:text-slate-600 focus:outline-none sm:h-14 sm:w-13 ${
+                                className={`h-13 w-12 rounded-xl border bg-[#0C101B] text-center font-mono text-2xl font-extrabold uppercase transition-colors placeholder:text-slate-600 focus:outline-none sm:h-14 sm:w-13 ${
                                   codeInvalid
                                     ? 'border-rose-500/60 text-rose-300 focus:border-rose-400'
                                     : ch
@@ -1350,6 +1357,8 @@ export function LandingView({
                         <input
                           ref={joinNickRef}
                           type="text"
+                          autoComplete="nickname"
+                          enterKeyHint="go"
                           maxLength={20}
                           value={joinNick}
                           onChange={(e) => setJoinNick(e.target.value)}
@@ -1453,7 +1462,7 @@ export function LandingView({
                   setOauthError(null);
                   handleSelectStep('choose');
                 }}
-                className="inline-flex min-h-[36px] items-center gap-1.5 text-xs font-semibold text-[#ADADB8] hover:text-white transition-colors cursor-pointer"
+                className="inline-flex min-h-[44px] items-center gap-1.5 px-1 text-xs font-semibold text-[#ADADB8] hover:text-white transition-colors cursor-pointer sm:min-h-[36px] sm:px-0"
               >
                 <ArrowLeft className="h-4 w-4" />
                 <span>Retour</span>
@@ -1510,7 +1519,7 @@ export function LandingView({
                       type="button"
                       onClick={() => void onTwitchLogout()}
                       title="Déconnecter Twitch"
-                      className="streamer-btn-secondary inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium cursor-pointer"
+                      className="streamer-btn-secondary inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium cursor-pointer sm:min-h-[36px] sm:px-2.5"
                     >
                       <LogOut className="h-3.5 w-3.5" />
                       <span className="hidden sm:inline">Déconnexion</span>

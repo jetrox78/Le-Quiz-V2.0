@@ -11,7 +11,7 @@ import {
   Trophy,
   Users,
 } from 'lucide-react';
-import { motion, Reorder, useReducedMotion } from 'motion/react';
+import { motion, Reorder, useDragControls, useReducedMotion } from 'motion/react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { COUNTRY_BY_CODE, formatPopulationFr } from '../shared/orderCountries.ts';
 import type { OrderMusicItem, OrderRevealResult, RoomPhase } from '../shared/types.ts';
@@ -62,7 +62,10 @@ function getBrightAccentColor(colors: string[]): string {
     const luminance = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
     if (luminance > 0.22 && luminance < 0.94) return hex;
   }
-  return colors.find((c) => c.toLowerCase() !== '#111111' && c.toLowerCase() !== '#000000') ?? '#60A5FA';
+  return (
+    colors.find((c) => c.toLowerCase() !== '#111111' && c.toLowerCase() !== '#000000') ??
+    '#60A5FA'
+  );
 }
 
 function buildMultiStopGradient(colors: string[], angle = '90deg'): string {
@@ -77,6 +80,30 @@ function buildMultiStopGradient(colors: string[], angle = '90deg'): string {
   return `linear-gradient(${angle}, ${stops.join(', ')})`;
 }
 
+/**
+ * Soft localized top hairline accent that fades smoothly into the neutral card border,
+ * preserving each country's flag identity without flooding the card with saturated color.
+ */
+function buildSoftTopAccent(colors: string[]): string {
+  const palette = (colors.length > 0 ? colors : DEFAULT_COLORS).slice(0, 3);
+  if (palette.length === 1) {
+    return `linear-gradient(90deg, ${hexToRgba(palette[0], 0.72)} 0%, ${hexToRgba(
+      palette[0],
+      0.22,
+    )} 26%, transparent 54%)`;
+  }
+  if (palette.length === 2) {
+    return `linear-gradient(90deg, ${hexToRgba(palette[0], 0.72)} 0%, ${hexToRgba(
+      palette[1],
+      0.58,
+    )} 18%, transparent 48%)`;
+  }
+  return `linear-gradient(90deg, ${hexToRgba(palette[0], 0.72)} 0%, ${hexToRgba(
+    palette[1],
+    0.55,
+  )} 14%, ${hexToRgba(palette[2], 0.5)} 28%, transparent 52%)`;
+}
+
 function resolveCountryVisuals(item: {
   countryCode?: string;
   flagColors?: string[];
@@ -89,7 +116,9 @@ function resolveCountryVisuals(item: {
   subtitle: string;
   isCountry: boolean;
 } {
-  const catalogEntry = item.countryCode ? COUNTRY_BY_CODE.get(item.countryCode.toUpperCase()) : undefined;
+  const catalogEntry = item.countryCode
+    ? COUNTRY_BY_CODE.get(item.countryCode.toUpperCase())
+    : undefined;
   const colors =
     item.flagColors && item.flagColors.length > 0
       ? item.flagColors
@@ -108,15 +137,15 @@ function resolveCountryVisuals(item: {
 
 function getSlotBadgeClass(slotIndex: number): string {
   if (slotIndex === 0) {
-    return 'border-[#F0D68D]/65 bg-gradient-to-b from-[#F2D992] to-[#C1983D] text-[#171208] shadow-[inset_0_1px_0_rgba(255,255,255,0.55)]';
+    return 'border-amber-400/35 bg-amber-400/12 text-amber-300';
   }
   if (slotIndex === 1) {
-    return 'border-slate-200/50 bg-gradient-to-b from-slate-200 to-slate-400 text-slate-950 shadow-[inset_0_1px_0_rgba(255,255,255,0.6)]';
+    return 'border-slate-300/25 bg-slate-300/10 text-slate-200';
   }
   if (slotIndex === 2) {
-    return 'border-[#D99B66]/55 bg-gradient-to-b from-[#DF9F67] to-[#9B6232] text-[#160D06] shadow-[inset_0_1px_0_rgba(255,255,255,0.45)]';
+    return 'border-orange-400/25 bg-orange-400/10 text-orange-300';
   }
-  return 'border-white/15 bg-gradient-to-b from-[#2A3142] to-[#171C27] text-slate-200 shadow-[inset_0_1px_0_rgba(255,255,255,0.14)]';
+  return 'border-white/[0.08] bg-white/[0.04] text-slate-400';
 }
 
 function buildExampleSequence(count: number): { compact: string; spaced: string } {
@@ -134,6 +163,180 @@ function buildExampleSequence(count: number): { compact: string; spaced: string 
   };
 }
 
+function OrderGeneralRow({
+  id,
+  idx,
+  total,
+  item,
+  visuals,
+  fixedNumber,
+  canDrag,
+  hasAnswered,
+  streamerMode,
+  isCoarsePointer,
+  prefersReducedMotion,
+  onMove,
+}: {
+  id: string;
+  idx: number;
+  total: number;
+  item: Omit<OrderMusicItem, 'rank' | 'metricValue' | 'metricDisplay'>;
+  visuals: ReturnType<typeof resolveCountryVisuals>;
+  fixedNumber?: number;
+  canDrag: boolean;
+  hasAnswered: boolean;
+  streamerMode: boolean;
+  isCoarsePointer: boolean;
+  prefersReducedMotion: boolean;
+  onMove: (index: number, direction: -1 | 1) => void;
+}) {
+  const dragControls = useDragControls();
+
+  return (
+    <Reorder.Item
+      value={id}
+      dragListener={canDrag && !isCoarsePointer}
+      dragControls={dragControls}
+      whileDrag={
+        prefersReducedMotion
+          ? undefined
+          : {
+              scale: 1.016,
+              zIndex: 30,
+              boxShadow: '0 16px 32px -12px rgba(0, 0, 0, 0.8)',
+            }
+      }
+      transition={{ type: 'spring', stiffness: 520, damping: 36 }}
+      style={{
+        backgroundImage: `radial-gradient(ellipse 130px 76px at 88px 50%, ${hexToRgba(
+          visuals.accentColor,
+          0.075,
+        )} 0%, transparent 100%)`,
+      }}
+      className={`group relative flex items-center justify-between gap-2 overflow-hidden rounded-xl border px-2.5 py-2.5 select-none will-change-transform transition-colors duration-150 sm:gap-3.5 sm:px-4 sm:py-3 ${
+        streamerMode
+          ? hasAnswered
+            ? 'border-[#9146FF]/35 bg-[#141022]'
+            : 'border-white/[0.08] bg-[#120E1E] hover:border-white/[0.16] hover:bg-[#171227]'
+          : hasAnswered
+            ? 'border-amber-400/35 bg-[#111726]'
+            : 'border-white/[0.08] bg-[#0F1422] hover:border-white/[0.16] hover:bg-[#131A2C]'
+      } ${canDrag ? (isCoarsePointer ? '' : 'cursor-grab active:cursor-grabbing') : 'cursor-default'}`}
+    >
+      {/* Delicate soft flag-color top hairline fading smoothly into the matte border */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-x-0 top-0 h-[1.5px] opacity-75 transition-opacity duration-150 group-hover:opacity-100"
+        style={{ background: buildSoftTopAccent(visuals.colors) }}
+      />
+
+      <div className="relative z-10 flex min-w-0 flex-1 items-center gap-2 sm:gap-3.5">
+        {/* Drag grip + Calm Matte Rank Slot */}
+        <div
+          onPointerDown={(e) => {
+            if (canDrag && isCoarsePointer) {
+              dragControls.start(e);
+            }
+          }}
+          className={`flex shrink-0 items-center gap-1.5 ${
+            canDrag && isCoarsePointer
+              ? 'min-h-[44px] -my-2 -ml-1 px-1 touch-none cursor-grab active:cursor-grabbing'
+              : ''
+          }`}
+        >
+          {canDrag && (
+            <GripVertical
+              aria-hidden="true"
+              className="h-4 w-4 text-slate-500 transition-colors group-hover:text-slate-300"
+            />
+          )}
+          <span
+            className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border font-mono text-xs font-extrabold tabular-nums transition-colors duration-150 ${getSlotBadgeClass(
+              idx,
+            )}`}
+          >
+            #{idx + 1}
+          </span>
+        </div>
+
+        {/* Fixed Twitch Viewer Badge (Streamer Mode) */}
+        {streamerMode && fixedNumber !== undefined && (
+          <span
+            title={`Numéro fixe pour le chat Twitch : ${fixedNumber}`}
+            className="flex h-8 min-w-[40px] shrink-0 items-center justify-center rounded-lg border border-[#A970FF]/50 bg-[#9146FF]/18 px-1.5 font-mono text-xs font-black tabular-nums text-[#EFE7FF] sm:min-w-[44px] sm:px-2 sm:text-sm"
+          >
+            N°{fixedNumber}
+          </span>
+        )}
+
+        {/* Crisp Flag Emblem */}
+        {visuals.isCountry ? (
+          <div className="shrink-0 transition-transform duration-150 group-hover:scale-[1.03]">
+            <CountryFlag
+              code={visuals.code}
+              colors={visuals.colors}
+              className="h-8 w-12 sm:h-9 sm:w-[54px]"
+            />
+          </div>
+        ) : (
+          <span
+            aria-hidden="true"
+            className="h-8 w-2 shrink-0 rounded-full opacity-85"
+            style={{ background: buildMultiStopGradient(visuals.colors, '180deg') }}
+          />
+        )}
+
+        {/* Country / Item Name + Quiet Region Subtitle */}
+        <div className="min-w-0 flex-1">
+          <p className="truncate font-display text-[15px] font-bold tracking-tight text-white sm:text-[17px]">
+            {item.title}
+          </p>
+          {visuals.subtitle && (
+            <p className="mt-0.5 truncate text-xs font-medium text-slate-400">
+              {visuals.subtitle}
+            </p>
+          )}
+        </div>
+      </div>
+
+      {/* Clean Tactile Up / Down Arrows */}
+      {canDrag && (
+        <div
+          onPointerDown={(e) => e.stopPropagation()}
+          className="relative z-10 flex shrink-0 flex-row items-center gap-1.5"
+        >
+          <button
+            type="button"
+            disabled={idx === 0}
+            onClick={(e) => {
+              e.stopPropagation();
+              onMove(idx, -1);
+            }}
+            aria-label={`Monter ${item.title}`}
+            title="Monter"
+            className="flex h-10 w-10 items-center justify-center rounded-lg border border-white/[0.09] bg-white/[0.04] text-slate-300 transition-colors hover:border-white/20 hover:bg-white/[0.1] hover:text-white active:scale-95 disabled:cursor-not-allowed disabled:opacity-25 cursor-pointer sm:h-8 sm:w-8"
+          >
+            <ArrowUp className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
+          </button>
+          <button
+            type="button"
+            disabled={idx === total - 1}
+            onClick={(e) => {
+              e.stopPropagation();
+              onMove(idx, 1);
+            }}
+            aria-label={`Descendre ${item.title}`}
+            title="Descendre"
+            className="flex h-10 w-10 items-center justify-center rounded-lg border border-white/[0.09] bg-white/[0.04] text-slate-300 transition-colors hover:border-white/20 hover:bg-white/[0.1] hover:text-white active:scale-95 disabled:cursor-not-allowed disabled:opacity-25 cursor-pointer sm:h-8 sm:w-8"
+          >
+            <ArrowDown className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
+          </button>
+        </div>
+      )}
+    </Reorder.Item>
+  );
+}
+
 export function OrderGeneralStage({
   questionId,
   prompt,
@@ -148,6 +351,12 @@ export function OrderGeneralStage({
   onSubmitOrder,
 }: OrderGeneralStageProps) {
   const prefersReducedMotion = Boolean(useReducedMotion());
+  const [isCoarsePointer] = useState(
+    () =>
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(pointer: coarse)').matches,
+  );
   const [orderedIds, setOrderedIds] = useState<string[]>(() => items.map((item) => item.id));
   const [hasInteracted, setHasInteracted] = useState(false);
   const draftTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -246,14 +455,14 @@ export function OrderGeneralStage({
     <div
       className={`flex flex-wrap items-center justify-between gap-2.5 rounded-xl border px-3.5 py-2 ${
         streamerMode
-          ? 'border-[#9146FF]/35 bg-[#151125]'
-          : 'border-sky-400/25 bg-[#111827]'
+          ? 'border-[#9146FF]/30 bg-[#141022]'
+          : 'border-white/[0.08] bg-[#0F1422]'
       }`}
     >
       <div className="flex min-w-0 items-center gap-2 text-xs sm:text-sm">
         <Globe2
           className={`h-4 w-4 shrink-0 ${
-            streamerMode ? 'text-[#C49BFF]' : 'text-sky-300'
+            streamerMode ? 'text-[#C49BFF]' : 'text-slate-400'
           }`}
         />
         {genreLabel ? (
@@ -274,18 +483,18 @@ export function OrderGeneralStage({
         )}
       </div>
 
-      <span className="inline-flex items-center gap-1.5 font-mono text-[11px] font-semibold text-slate-300">
+      <span className="inline-flex items-center gap-1.5 font-mono text-[11px] font-semibold tabular-nums text-slate-400">
         {orderMetricKind === 'area' ? (
-          <Maximize2 className="h-3.5 w-3.5 text-sky-300" />
+          <Maximize2 className="h-3.5 w-3.5 text-slate-400" />
         ) : (
-          hasCountryItems && <Users className="h-3.5 w-3.5 text-sky-300" />
+          hasCountryItems && <Users className="h-3.5 w-3.5 text-slate-400" />
         )}
         <span>2 pts par élément bien placé</span>
       </span>
     </div>
   );
 
-  // REVEAL VIEW: Official #1 -> #N Ranking with Flag-Colored Population Bars
+  // REVEAL VIEW: Official #1 -> #N Ranking with Clean Flag-Colored Data Bars
   if (phase === 'REVEAL' && revealOrderResults && revealOrderResults.length > 0) {
     const metricValues = revealOrderResults.map((r) => r.metricValue ?? r.rank ?? 0);
     const maxMetric = Math.max(...metricValues, 1);
@@ -296,11 +505,11 @@ export function OrderGeneralStage({
         {topHeaderBar}
 
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-          <span className="inline-flex items-center gap-1.5 font-mono font-bold uppercase tracking-wider text-amber-300">
+          <span className="inline-flex items-center gap-1.5 font-mono font-bold uppercase tracking-wider text-amber-300/90">
             <Trophy className="h-3.5 w-3.5" />
             Classement officiel {genreLabel ? `· ${genreLabel}` : ''}
           </span>
-          <span className="font-mono text-[11px] text-slate-400">
+          <span className="font-mono text-[11px] tabular-nums text-slate-400">
             Du #1 au #{revealOrderResults.length}
           </span>
         </div>
@@ -323,35 +532,30 @@ export function OrderGeneralStage({
             return (
               <motion.div
                 key={entry.id}
-                initial={prefersReducedMotion ? false : { opacity: 0, y: 10, scale: 0.985 }}
-                animate={{ opacity: 1, y: 0, scale: 1 }}
+                initial={prefersReducedMotion ? false : { opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
                 transition={{
-                  duration: 0.28,
-                  delay: prefersReducedMotion ? 0 : idx * 0.06,
+                  duration: 0.24,
+                  delay: prefersReducedMotion ? 0 : idx * 0.05,
                   ease: [0.16, 1, 0.3, 1],
                 }}
-                style={{
-                  borderColor: isExactMatch
-                    ? 'rgba(52, 211, 153, 0.55)'
-                    : hexToRgba(visuals.accentColor, 0.32),
-                  backgroundImage: `radial-gradient(circle at 96% 20%, ${hexToRgba(
-                    visuals.accentColor,
-                    0.16,
-                  )} 0%, rgba(12, 16, 27, 0.94) 62%)`,
-                }}
-                className="relative overflow-hidden rounded-xl border bg-[#0D121E]/95 p-3 sm:p-3.5"
+                className={`relative overflow-hidden rounded-xl border p-3 will-change-transform sm:p-3.5 ${
+                  isExactMatch
+                    ? 'border-emerald-400/40 bg-emerald-500/[0.06]'
+                    : 'border-white/[0.08] bg-[#0F1422]'
+                }`}
               >
-                {/* Crisp country-palette top edge hairline */}
+                {/* Soft localized country accent hairline */}
                 <div
                   aria-hidden="true"
-                  className="pointer-events-none absolute inset-x-0 top-0 h-[2px] opacity-85"
-                  style={{ background: buildMultiStopGradient(visuals.colors) }}
+                  className="pointer-events-none absolute inset-x-0 top-0 h-[1.5px] opacity-75"
+                  style={{ background: buildSoftTopAccent(visuals.colors) }}
                 />
 
                 <div className="flex flex-wrap items-center justify-between gap-2.5 sm:flex-nowrap">
                   <div className="flex min-w-0 flex-1 items-center gap-2.5 sm:gap-3.5">
                     <span
-                      className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border font-mono text-xs font-black tabular-nums ${getSlotBadgeClass(
+                      className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border font-mono text-xs font-extrabold tabular-nums ${getSlotBadgeClass(
                         idx,
                       )}`}
                     >
@@ -361,7 +565,7 @@ export function OrderGeneralStage({
                     {streamerMode && originalNum && (
                       <span
                         title={`Numéro fixe du chat Twitch : ${originalNum}`}
-                        className="flex h-7 shrink-0 items-center justify-center rounded-md border border-[#A970FF]/50 bg-[#9146FF]/20 px-2 font-mono text-xs font-extrabold tabular-nums text-[#E5D4FF]"
+                        className="flex h-7 shrink-0 items-center justify-center rounded-lg border border-[#A970FF]/50 bg-[#9146FF]/18 px-2 font-mono text-xs font-extrabold tabular-nums text-[#E5D4FF]"
                       >
                         N°{originalNum}
                       </span>
@@ -376,25 +580,25 @@ export function OrderGeneralStage({
                     ) : (
                       <span
                         aria-hidden="true"
-                        className="h-7 w-2 shrink-0 rounded-full"
+                        className="h-7 w-2 shrink-0 rounded-full opacity-85"
                         style={{ background: buildMultiStopGradient(visuals.colors, '180deg') }}
                       />
                     )}
 
                     <div className="min-w-0 flex-1">
                       <div className="flex items-baseline justify-between gap-2">
-                        <p className="truncate text-sm font-extrabold text-white sm:text-[15px]">
+                        <p className="truncate font-display text-sm font-bold text-white sm:text-[15px]">
                           {entry.title}
                         </p>
                         {formattedValue && (
                           <motion.span
-                            initial={prefersReducedMotion ? false : { opacity: 0, x: 6 }}
+                            initial={prefersReducedMotion ? false : { opacity: 0, x: 4 }}
                             animate={{ opacity: 1, x: 0 }}
                             transition={{
-                              duration: 0.28,
-                              delay: prefersReducedMotion ? 0 : 0.14 + idx * 0.06,
+                              duration: 0.24,
+                              delay: prefersReducedMotion ? 0 : 0.12 + idx * 0.05,
                             }}
-                            className="shrink-0 font-mono text-xs font-extrabold tabular-nums text-white sm:text-sm"
+                            className="shrink-0 font-mono text-xs font-bold tabular-nums text-slate-200 sm:text-sm"
                           >
                             {formattedValue}
                           </motion.span>
@@ -406,20 +610,20 @@ export function OrderGeneralStage({
                       )}
 
                       {/* Flag-colored proportional bar */}
-                      <div className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-black/55 p-[1px]">
+                      <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-white/[0.06]">
                         <motion.div
                           initial={prefersReducedMotion ? { scaleX: popRatio } : { scaleX: 0 }}
                           animate={{ scaleX: popRatio }}
                           transition={{
-                            duration: 0.58,
-                            delay: prefersReducedMotion ? 0 : 0.1 + idx * 0.07,
+                            duration: 0.52,
+                            delay: prefersReducedMotion ? 0 : 0.08 + idx * 0.06,
                             ease: [0.16, 1, 0.3, 1],
                           }}
                           style={{
                             transformOrigin: 'left',
                             background: buildMultiStopGradient(visuals.colors),
                           }}
-                          className="h-full w-full rounded-full"
+                          className="h-full w-full rounded-full opacity-85"
                         />
                       </div>
                     </div>
@@ -428,12 +632,12 @@ export function OrderGeneralStage({
                   {comparedOrder && mySlotIdx >= 0 && (
                     <div className="flex shrink-0 items-center">
                       {isExactMatch ? (
-                        <span className="inline-flex items-center gap-1 rounded-lg border border-emerald-400/45 bg-emerald-500/18 px-2.5 py-1 font-mono text-[11px] font-bold text-emerald-300">
+                        <span className="inline-flex items-center gap-1 rounded-lg border border-emerald-400/35 bg-emerald-500/12 px-2.5 py-1 font-mono text-[11px] font-bold text-emerald-300">
                           <Check className="h-3 w-3 stroke-[3]" />
                           Bien placé (+2 pts)
                         </span>
                       ) : (
-                        <span className="rounded-lg border border-white/12 bg-white/[0.04] px-2.5 py-1 font-mono text-[11px] font-semibold tabular-nums text-slate-300">
+                        <span className="rounded-lg border border-white/[0.09] bg-white/[0.03] px-2.5 py-1 font-mono text-[11px] font-semibold tabular-nums text-slate-400">
                           Votre choix : #{mySlotIdx + 1}
                         </span>
                       )}
@@ -456,7 +660,7 @@ export function OrderGeneralStage({
       {topHeaderBar}
 
       {streamerMode && phase === 'QUESTION' && (
-        <div className="flex items-start gap-2.5 rounded-xl border border-[#9146FF]/40 bg-[#17112B]/90 px-3.5 py-2.5 text-xs leading-relaxed text-[#E4DDF5]">
+        <div className="flex items-start gap-2.5 rounded-xl border border-[#9146FF]/35 bg-[#17112B] px-3.5 py-2.5 text-xs leading-relaxed text-[#E4DDF5]">
           <MessageSquare className="mt-0.5 h-4 w-4 shrink-0 text-[#C49BFF]" />
           <p>
             <strong className="font-bold text-white">Viewers, comment jouer :</strong>{' '}
@@ -478,7 +682,7 @@ export function OrderGeneralStage({
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
         <span
           className={`inline-flex items-center gap-1.5 font-mono font-bold uppercase tracking-wider ${
-            streamerMode ? 'text-[#C49BFF]' : 'text-amber-300'
+            streamerMode ? 'text-[#C49BFF]' : 'text-amber-300/90'
           }`}
         >
           <ArrowUp className="h-3.5 w-3.5" />
@@ -491,16 +695,18 @@ export function OrderGeneralStage({
                 : '1. En tête du classement'}
         </span>
         <span className="text-slate-400">
-          Glissez les cartes ou utilisez les flèches
+          {isCoarsePointer
+            ? 'Glissez la poignée ou utilisez les flèches'
+            : 'Glissez les cartes ou utilisez les flèches'}
         </span>
       </div>
 
-      {/* Draggable Country Cards */}
+      {/* Smooth Draggable Country Cards */}
       <Reorder.Group
         axis="y"
         values={orderedIds}
         onReorder={handleReorder}
-        className="space-y-2.5"
+        className="space-y-2"
       >
         {orderedIds.map((id, idx) => {
           const item = itemById.get(id);
@@ -509,169 +715,21 @@ export function OrderGeneralStage({
           const fixedNumber = originalNumberById.get(id);
 
           return (
-            <Reorder.Item
+            <OrderGeneralRow
               key={id}
-              value={id}
-              dragListener={canDrag}
-              initial={prefersReducedMotion ? false : { opacity: 0, y: 10, scale: 0.985 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              whileHover={
-                canDrag && !prefersReducedMotion
-                  ? { y: -1.5 }
-                  : undefined
-              }
-              whileDrag={
-                prefersReducedMotion
-                  ? undefined
-                  : {
-                      scale: 1.022,
-                      zIndex: 30,
-                      boxShadow: `0 22px 42px -12px rgba(0, 0, 0, 0.85), 0 0 22px -4px ${hexToRgba(
-                        visuals.accentColor,
-                        0.45,
-                      )}`,
-                    }
-              }
-              transition={{
-                duration: 0.22,
-                delay: hasInteracted || prefersReducedMotion ? 0 : idx * 0.04,
-                type: 'spring',
-                stiffness: 460,
-                damping: 32,
-              }}
-              style={{
-                borderColor: streamerMode
-                  ? hasAnswered
-                    ? 'rgba(145, 70, 255, 0.35)'
-                    : hexToRgba(visuals.accentColor, 0.42)
-                  : hasAnswered
-                    ? 'rgba(214, 190, 134, 0.35)'
-                    : hexToRgba(visuals.accentColor, 0.38),
-                backgroundImage: `radial-gradient(circle at 88% 50%, ${hexToRgba(
-                  visuals.accentColor,
-                  0.17,
-                )} 0%, ${hexToRgba(visuals.colors[1] ?? visuals.accentColor, 0.05)} 34%, rgba(13, 18, 30, 0.96) 72%)`,
-              }}
-              className={`group relative flex items-center justify-between gap-2.5 overflow-hidden rounded-xl border px-3 py-3 select-none transition-colors sm:gap-3.5 sm:px-4 ${
-                canDrag ? 'cursor-grab active:cursor-grabbing' : 'cursor-default'
-              }`}
-            >
-              {/* Top Country Flag Spectrum Ribbon */}
-              <div
-                aria-hidden="true"
-                className="pointer-events-none absolute inset-x-0 top-0 h-[2.5px] opacity-90 transition-opacity group-hover:opacity-100"
-                style={{ background: buildMultiStopGradient(visuals.colors) }}
-              />
-
-              <div className="relative z-10 flex min-w-0 flex-1 items-center gap-2.5 sm:gap-3.5">
-                {/* Drag grip + Rank Slot Badge */}
-                <div className="flex shrink-0 items-center gap-1.5">
-                  {canDrag && (
-                    <GripVertical
-                      aria-hidden="true"
-                      className="h-4 w-4 text-slate-500 transition-colors group-hover:text-slate-200"
-                    />
-                  )}
-                  <motion.span
-                    layout
-                    transition={{ type: 'spring', stiffness: 500, damping: 34 }}
-                    className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border font-mono text-xs font-black tabular-nums ${getSlotBadgeClass(
-                      idx,
-                    )}`}
-                  >
-                    #{idx + 1}
-                  </motion.span>
-                </div>
-
-                {/* Fixed Twitch Viewer Badge (Streamer Mode) */}
-                {streamerMode && fixedNumber !== undefined && (
-                  <span
-                    title={`Numéro fixe pour le chat Twitch : ${fixedNumber}`}
-                    className="flex h-9 min-w-[44px] shrink-0 items-center justify-center rounded-xl border border-[#A970FF]/60 bg-[#9146FF]/22 px-2 font-mono text-sm font-black tabular-nums text-[#EFE7FF]"
-                  >
-                    N°{fixedNumber}
-                  </span>
-                )}
-
-                {/* Crisp Flag Emblem with Subtle Hover Tilt */}
-                {visuals.isCountry ? (
-                  <div className="shrink-0 transition-transform duration-200 group-hover:scale-105 group-hover:-rotate-2">
-                    <CountryFlag
-                      code={visuals.code}
-                      colors={visuals.colors}
-                      className="h-8 w-12 sm:h-9 sm:w-14"
-                    />
-                  </div>
-                ) : (
-                  <span
-                    aria-hidden="true"
-                    className="h-9 w-2.5 shrink-0 rounded-full shadow-sm"
-                    style={{ background: buildMultiStopGradient(visuals.colors, '180deg') }}
-                  />
-                )}
-
-                {/* Country / Item Name + Region Subtitle */}
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-2">
-                    <p className="truncate font-display text-base font-extrabold tracking-tight text-white sm:text-[17px]">
-                      {item.title}
-                    </p>
-                  </div>
-                  <div className="mt-0.5 flex items-center gap-2">
-                    {/* Tiny Flag Swatch Dots */}
-                    <span className="inline-flex items-center gap-1 shrink-0" aria-hidden="true">
-                      {visuals.colors.slice(0, 3).map((hex, cIdx) => (
-                        <span
-                          key={`${id}-dot-${cIdx}`}
-                          className="h-2 w-2 rounded-full border border-white/25"
-                          style={{ backgroundColor: hex }}
-                        />
-                      ))}
-                    </span>
-                    {visuals.subtitle && (
-                      <p className="truncate text-xs font-medium text-slate-300/85">
-                        {visuals.subtitle}
-                      </p>
-                    )}
-                  </div>
-                </div>
-              </div>
-
-              {/* Tactile Up / Down Arrows */}
-              {canDrag && (
-                <div
-                  onPointerDown={(e) => e.stopPropagation()}
-                  className="relative z-10 flex shrink-0 flex-col gap-1 sm:flex-row"
-                >
-                  <button
-                    type="button"
-                    disabled={idx === 0}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      moveItem(idx, -1);
-                    }}
-                    aria-label={`Monter ${item.title}`}
-                    title="Monter"
-                    className="metallic-steel-btn-secondary flex h-7 w-7 items-center justify-center rounded-lg disabled:cursor-not-allowed disabled:opacity-25 cursor-pointer"
-                  >
-                    <ArrowUp className="h-3.5 w-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    disabled={idx === orderedIds.length - 1}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      moveItem(idx, 1);
-                    }}
-                    aria-label={`Descendre ${item.title}`}
-                    title="Descendre"
-                    className="metallic-steel-btn-secondary flex h-7 w-7 items-center justify-center rounded-lg disabled:cursor-not-allowed disabled:opacity-25 cursor-pointer"
-                  >
-                    <ArrowDown className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-              )}
-            </Reorder.Item>
+              id={id}
+              idx={idx}
+              total={orderedIds.length}
+              item={item}
+              visuals={visuals}
+              fixedNumber={fixedNumber}
+              canDrag={canDrag}
+              hasAnswered={hasAnswered}
+              streamerMode={streamerMode}
+              isCoarsePointer={isCoarsePointer}
+              prefersReducedMotion={prefersReducedMotion}
+              onMove={moveItem}
+            />
           );
         })}
       </Reorder.Group>
@@ -686,21 +744,21 @@ export function OrderGeneralStage({
         {phase === 'QUESTION' && !hasAnswered ? (
           <motion.button
             type="button"
-            whileTap={prefersReducedMotion ? undefined : { scale: 0.97 }}
+            whileTap={prefersReducedMotion ? undefined : { scale: 0.98 }}
             onClick={handleValidate}
             className={`${
-              streamerMode ? 'arcade-btn-twitch' : 'arcade-btn-amber'
-            } inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl px-5 py-2.5 text-sm font-extrabold cursor-pointer sm:w-auto`}
+              streamerMode ? 'launch-btn-twitch' : 'launch-btn-amber'
+            } inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-lg px-5 py-2.5 text-sm font-extrabold cursor-pointer sm:w-auto`}
           >
             <CheckCircle2 className="h-4 w-4" />
             <span>Valider mon classement</span>
           </motion.button>
         ) : phase === 'QUESTION' && hasAnswered ? (
           <span
-            className={`inline-flex items-center justify-center gap-2 rounded-xl border px-4 py-2.5 text-xs font-bold ${
+            className={`inline-flex items-center justify-center gap-2 rounded-lg border px-4 py-2.5 text-xs font-bold ${
               streamerMode
-                ? 'border-[#9146FF]/35 bg-[#1B1630] text-[#D8C7FF]'
-                : 'border-amber-400/35 bg-[#191E2A] text-amber-300'
+                ? 'border-[#9146FF]/35 bg-[#141022] text-[#D8C7FF]'
+                : 'border-amber-400/35 bg-[#111726] text-amber-300'
             }`}
           >
             <Lock className="h-3.5 w-3.5" />

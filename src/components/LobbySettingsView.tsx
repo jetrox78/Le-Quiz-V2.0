@@ -275,9 +275,9 @@ function StepperControl({
         }
         onClick={() => onChange(Math.max(min, value - step))}
         aria-label="Diminuer"
-        className="flex h-9 w-9 items-center justify-center rounded-lg border border-white/15 bg-white/[0.04] text-slate-300 transition-colors hover:border-white/30 hover:text-white disabled:cursor-not-allowed disabled:opacity-35 cursor-pointer sm:h-8 sm:w-8"
+        className="flex h-11 w-11 items-center justify-center rounded-lg border border-white/15 bg-white/[0.04] text-slate-300 transition-colors hover:border-white/30 hover:text-white disabled:cursor-not-allowed disabled:opacity-35 cursor-pointer sm:h-8 sm:w-8"
       >
-        <Minus className="h-3.5 w-3.5" />
+        <Minus className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
       </motion.button>
 
       <div
@@ -288,10 +288,10 @@ function StepperControl({
         <OdometerNumber
           value={value}
           prefersReducedMotion={prefersReducedMotion}
-          className="min-w-[38px] px-2 py-1.5 text-center font-mono text-sm font-extrabold tabular-nums text-white sm:min-w-[42px] sm:px-2.5"
+          className="min-w-[42px] px-2.5 py-2 text-center font-mono text-sm font-extrabold tabular-nums text-white sm:py-1.5"
         />
         {unit && (
-          <span className="border-l border-white/10 bg-white/[0.03] px-1.5 py-1.5 text-xs font-medium text-slate-400 sm:px-2">
+          <span className="border-l border-white/10 bg-white/[0.03] px-2 py-2 text-xs font-medium text-slate-400 sm:py-1.5">
             {unit}
           </span>
         )}
@@ -305,9 +305,9 @@ function StepperControl({
         }
         onClick={() => onChange(Math.min(max, value + step))}
         aria-label="Augmenter"
-        className={`flex h-9 w-9 items-center justify-center rounded-lg transition-colors disabled:cursor-not-allowed disabled:opacity-35 cursor-pointer sm:h-8 sm:w-8 ${plusClass}`}
+        className={`flex h-11 w-11 items-center justify-center rounded-lg transition-colors disabled:cursor-not-allowed disabled:opacity-35 cursor-pointer sm:h-8 sm:w-8 ${plusClass}`}
       >
-        <Plus className="h-3.5 w-3.5 stroke-[2.75]" />
+        <Plus className="h-4 w-4 stroke-[2.75] sm:h-3.5 sm:w-3.5" />
       </motion.button>
     </div>
   );
@@ -333,7 +333,7 @@ function ToggleSwitch({
       aria-checked={checked}
       disabled={disabled}
       onClick={onToggle}
-      className={`relative inline-flex shrink-0 items-center rounded-full transition-colors duration-150 active:scale-95 ${
+      className={`relative inline-flex shrink-0 items-center rounded-full transition-colors duration-150 active:scale-95 before:absolute before:-inset-2.5 before:content-[''] sm:before:inset-0 ${
         compact ? 'h-5 w-9' : 'h-6 w-11'
       } ${
         checked
@@ -679,13 +679,13 @@ export function LobbySettingsView({
             </div>
 
             {isHost && eligible.length > 0 && (
-              <div className="flex items-center gap-2.5 shrink-0">
+              <div className="flex items-center gap-1.5 shrink-0 sm:gap-2.5">
                 <button
                   type="button"
                   disabled={isSoloGroup}
                   onClick={() => focusThemeGroup(group.categories)}
                   title={`Jouer uniquement ${group.label}`}
-                  className={`text-[11px] font-medium transition-colors duration-150 whitespace-nowrap active:scale-95 ${
+                  className={`inline-flex min-h-[36px] items-center px-1.5 -my-1.5 text-[11px] font-medium transition-colors duration-150 whitespace-nowrap active:scale-95 sm:min-h-0 sm:px-0 sm:my-0 ${
                     isSoloGroup
                       ? isStreamerMode
                         ? 'text-[#C49BFF] cursor-default'
@@ -699,7 +699,7 @@ export function LobbySettingsView({
                 <button
                   type="button"
                   onClick={() => toggleThemeGroup(group.categories)}
-                  className={`text-[11px] font-semibold transition-colors duration-150 whitespace-nowrap cursor-pointer active:scale-95 ${
+                  className={`inline-flex min-h-[36px] items-center px-1.5 -my-1.5 text-[11px] font-semibold transition-colors duration-150 whitespace-nowrap cursor-pointer active:scale-95 sm:min-h-0 sm:px-0 sm:my-0 ${
                     allInGroup
                       ? 'text-slate-400 hover:text-white'
                       : isStreamerMode
@@ -886,7 +886,7 @@ export function LobbySettingsView({
                           e.stopPropagation();
                         }
                       }}
-                      className={`inline-flex h-7 items-center gap-1 rounded-md border px-1.5 text-[10.5px] font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer active:scale-95 ${
+                      className={`inline-flex min-h-[36px] items-center gap-1 rounded-md border px-2.5 text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer active:scale-95 sm:h-7 sm:min-h-0 sm:px-1.5 sm:text-[10.5px] ${
                         isStreamerMode
                           ? 'border-[#9146FF]/40 bg-[#9146FF]/15 text-[#DDD6FE] hover:bg-[#9146FF]/28'
                           : 'border-white/15 bg-white/[0.06] text-slate-100 hover:border-amber-400/50 hover:text-white'
@@ -993,7 +993,7 @@ export function LobbySettingsView({
               type="button"
               whileTap={!prefersReducedMotion ? { scale: 0.97 } : undefined}
               onClick={() => switchTab('categories')}
-              className={`relative z-10 inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`relative z-10 inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-[11px] font-bold transition-colors whitespace-nowrap min-w-0 cursor-pointer sm:min-h-[38px] sm:px-3.5 sm:text-xs ${
                 activeTab === 'categories'
                   ? isStreamerMode
                     ? 'text-white'
@@ -1015,13 +1015,13 @@ export function LobbySettingsView({
                 />
               )}
               <LayoutGrid className="h-3.5 w-3.5 shrink-0" />
-              <span>Catégories ({selectedSet.size}/{totalKnownCategories})</span>
+              <span className="truncate">Catégories ({selectedSet.size}/{totalKnownCategories})</span>
             </motion.button>
             <motion.button
               type="button"
               whileTap={!prefersReducedMotion ? { scale: 0.97 } : undefined}
               onClick={() => switchTab('rules')}
-              className={`relative z-10 inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`relative z-10 inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-[11px] font-bold transition-colors whitespace-nowrap min-w-0 cursor-pointer sm:min-h-[38px] sm:px-3.5 sm:text-xs ${
                 activeTab === 'rules'
                   ? isStreamerMode
                     ? 'text-white'
@@ -1043,7 +1043,8 @@ export function LobbySettingsView({
                 />
               )}
               <SlidersHorizontal className="h-3.5 w-3.5 shrink-0" />
-              <span>Paramètres de la partie</span>
+              <span className="sm:hidden">Paramètres</span>
+              <span className="hidden sm:inline">Paramètres de la partie</span>
             </motion.button>
           </div>
 
@@ -1151,7 +1152,7 @@ export function LobbySettingsView({
                               disabled={!isHost}
                               whileTap={isHost && !prefersReducedMotion ? { scale: 0.95 } : undefined}
                               onClick={() => applyPreset(preset)}
-                              className={`group relative inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                              className={`group relative inline-flex min-h-[38px] items-center gap-1.5 rounded-lg px-3 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 sm:h-8 sm:min-h-0 ${
                                 isActive
                                   ? isStreamerMode
                                     ? 'text-white'
@@ -1199,7 +1200,7 @@ export function LobbySettingsView({
                                 }
                                 onClick={deactivateAllCategories}
                                 title="Désélectionner toutes les catégories"
-                                className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                                className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 sm:h-8 sm:min-h-0 ${
                                   selectedSet.size > 0
                                     ? 'border-rose-400/35 bg-rose-500/12 text-rose-200 hover:border-rose-400/60 hover:bg-rose-500/20 hover:text-white cursor-pointer'
                                     : 'border-white/[0.06] bg-white/[0.02] text-slate-600 opacity-50 cursor-not-allowed'
@@ -1232,7 +1233,7 @@ export function LobbySettingsView({
                             whileTap={isHost && !prefersReducedMotion ? { scale: 0.95 } : undefined}
                             onClick={() => toggleDifficulty(diff)}
                             aria-pressed={active}
-                            className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                            className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 sm:h-8 sm:min-h-0 ${
                               active
                                 ? 'border-white/25 bg-white/[0.08] text-white'
                                 : 'border-white/[0.07] bg-transparent text-slate-500 hover:border-white/15 hover:text-slate-300'
@@ -1260,7 +1261,7 @@ export function LobbySettingsView({
                   {/* Second Control Row: Search + "Actives uniquement" + Slim Readiness Bar */}
                   <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
                     <div className="flex flex-wrap items-center gap-2 flex-1">
-                      <div className="relative min-w-0 flex-1 sm:max-w-xs">
+                      <div className="relative min-w-[160px] flex-1 sm:max-w-xs">
                         <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
                         <input
                           type="text"
@@ -1268,7 +1269,7 @@ export function LobbySettingsView({
                           onChange={(e) => setCategorySearch(e.target.value)}
                           placeholder="Filtrer par nom..."
                           aria-label="Rechercher une catégorie"
-                          className={`h-9 w-full rounded-lg border pl-8 pr-8 text-xs text-white placeholder:text-slate-500 transition-colors focus:outline-none ${
+                          className={`h-10 w-full rounded-lg border pl-8 pr-9 text-base text-white placeholder:text-slate-500 transition-colors focus:outline-none sm:h-9 sm:pr-8 sm:text-xs ${
                             isStreamerMode
                               ? 'border-white/10 bg-[#0F0C1A] focus:border-[#9146FF]'
                               : 'border-white/10 bg-[#080C15] focus:border-white/30'
@@ -1279,7 +1280,7 @@ export function LobbySettingsView({
                             type="button"
                             onClick={() => setCategorySearch('')}
                             aria-label="Effacer la recherche"
-                            className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white cursor-pointer"
+                            className="absolute right-1 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-md text-slate-400 hover:text-white cursor-pointer"
                           >
                             <X className="h-3.5 w-3.5" />
                           </button>
@@ -1291,7 +1292,7 @@ export function LobbySettingsView({
                         whileTap={!prefersReducedMotion ? { scale: 0.96 } : undefined}
                         onClick={() => setOnlyActiveFilter((prev) => !prev)}
                         aria-pressed={onlyActiveFilter}
-                        className={`h-9 rounded-lg border px-3 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                        className={`min-h-[40px] rounded-lg border px-3 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer sm:h-9 sm:min-h-0 ${
                           onlyActiveFilter
                             ? isStreamerMode
                               ? 'border-[#9146FF]/50 bg-[#9146FF]/15 text-[#DDD6FE]'
@@ -1304,7 +1305,7 @@ export function LobbySettingsView({
                     </div>
 
                     {/* Slim Live Readiness Meter + Direct Shortcut to Game Parameters */}
-                    <div className="flex flex-wrap items-center gap-3 shrink-0">
+                    <div className="flex flex-wrap items-center justify-between gap-3 shrink-0 sm:justify-start">
                       <div className="flex items-center gap-2">
                         <div className="h-1.5 w-20 overflow-hidden rounded-full bg-white/[0.08]">
                           <motion.div
@@ -1335,7 +1336,7 @@ export function LobbySettingsView({
                         whileHover={!prefersReducedMotion ? { y: -1 } : undefined}
                         whileTap={!prefersReducedMotion ? { scale: 0.96 } : undefined}
                         onClick={() => switchTab('rules')}
-                        className={`group inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                        className={`group inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer sm:h-8 sm:min-h-0 ${
                           isStreamerMode
                             ? 'border-[#9146FF]/35 bg-[#9146FF]/10 text-[#DDD6FE] hover:bg-[#9146FF]/22'
                             : 'border-white/12 bg-white/[0.04] text-slate-200 hover:border-amber-400/50 hover:text-white'
@@ -1414,7 +1415,7 @@ export function LobbySettingsView({
                 }`}
               >
                 {/* Nombre de questions */}
-                <div className="flex items-center justify-between gap-2.5 px-3.5 py-3.5 transition-colors hover:bg-white/[0.015] sm:px-5">
+                <div className="flex flex-col gap-2.5 px-3.5 py-3.5 transition-colors hover:bg-white/[0.015] sm:flex-row sm:items-center sm:justify-between sm:px-5">
                   <div className="flex min-w-0 flex-1 items-center gap-3">
                     <span
                       className={`hidden h-8 w-8 shrink-0 items-center justify-center rounded-lg border sm:flex ${
@@ -1442,20 +1443,22 @@ export function LobbySettingsView({
                       </div>
                     </div>
                   </div>
-                  <StepperControl
-                    value={localSettings.questionCount}
-                    min={1}
-                    max={100}
-                    step={1}
-                    accent={isStreamerMode ? 'purple' : 'amber'}
-                    prefersReducedMotion={prefersReducedMotion}
-                    disabled={!isHost}
-                    onChange={(v) => onQueueUpdate({ questionCount: v })}
-                  />
+                  <div className="self-end sm:self-auto">
+                    <StepperControl
+                      value={localSettings.questionCount}
+                      min={1}
+                      max={100}
+                      step={1}
+                      accent={isStreamerMode ? 'purple' : 'amber'}
+                      prefersReducedMotion={prefersReducedMotion}
+                      disabled={!isHost}
+                      onChange={(v) => onQueueUpdate({ questionCount: v })}
+                    />
+                  </div>
                 </div>
 
                 {/* Temps par question */}
-                <div className="flex items-center justify-between gap-2.5 px-3.5 py-3.5 transition-colors hover:bg-white/[0.015] sm:px-5">
+                <div className="flex flex-col gap-2.5 px-3.5 py-3.5 transition-colors hover:bg-white/[0.015] sm:flex-row sm:items-center sm:justify-between sm:px-5">
                   <div className="flex min-w-0 flex-1 items-center gap-3">
                     <span
                       className={`hidden h-8 w-8 shrink-0 items-center justify-center rounded-lg border sm:flex ${
@@ -1478,17 +1481,19 @@ export function LobbySettingsView({
                       </div>
                     </div>
                   </div>
-                  <StepperControl
-                    value={localSettings.timePerQuestion}
-                    unit="sec"
-                    min={5}
-                    max={120}
-                    step={5}
-                    accent={isStreamerMode ? 'purple' : 'amber'}
-                    prefersReducedMotion={prefersReducedMotion}
-                    disabled={!isHost}
-                    onChange={(v) => onQueueUpdate({ timePerQuestion: v })}
-                  />
+                  <div className="self-end sm:self-auto">
+                    <StepperControl
+                      value={localSettings.timePerQuestion}
+                      unit="sec"
+                      min={5}
+                      max={120}
+                      step={5}
+                      accent={isStreamerMode ? 'purple' : 'amber'}
+                      prefersReducedMotion={prefersReducedMotion}
+                      disabled={!isHost}
+                      onChange={(v) => onQueueUpdate({ timePerQuestion: v })}
+                    />
+                  </div>
                 </div>
 
                 {/* Temps question audio / vidéo */}
@@ -1905,7 +1910,7 @@ export function LobbySettingsView({
         <button
           type="button"
           onClick={onBackToSalon}
-          className="inline-flex min-h-[40px] w-full items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/[0.04] px-4 py-2 text-xs font-bold text-slate-200 hover:bg-white/10 transition-colors whitespace-nowrap cursor-pointer sm:w-auto"
+          className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/[0.04] px-4 py-2 text-xs font-bold text-slate-200 hover:bg-white/10 transition-colors whitespace-nowrap cursor-pointer sm:min-h-[40px] sm:w-auto"
         >
           <ArrowLeft className="h-4 w-4" />
           <span>Retour au salon</span>

@@ -47,7 +47,7 @@ export function LobbyChat({
   return (
     <div
       className={`${
-        streamerMode ? 'streamer-surface h-[360px] sm:h-[420px]' : 'arcade-surface h-[380px] lg:h-[440px]'
+        streamerMode ? 'streamer-surface h-[min(420px,54vh)] min-h-[310px] lg:h-[420px]' : 'arcade-surface h-[min(440px,54vh)] min-h-[320px] lg:h-[440px]'
       } flex flex-col overflow-hidden rounded-2xl`}
     >
       <div className="flex items-center justify-between gap-3 border-b border-white/[0.08] px-4 py-3.5 sm:px-5 sm:py-4">
@@ -151,6 +151,7 @@ export function LobbyChat({
       >
         <input
           type="text"
+          enterKeyHint="send"
           maxLength={280}
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
@@ -170,7 +171,7 @@ export function LobbyChat({
           whileTap={draft.trim() && !prefersReducedMotion ? { scale: 0.92 } : undefined}
           transition={{ duration: 0.12 }}
           aria-label="Envoyer le message"
-          className={`group inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg transition-colors disabled:cursor-not-allowed disabled:opacity-35 cursor-pointer sm:h-9 sm:w-9 ${
+          className={`group inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg transition-colors disabled:cursor-not-allowed disabled:opacity-35 cursor-pointer sm:h-9 sm:w-9 ${
             streamerMode
               ? 'bg-[#9146FF] text-white hover:bg-[#772CE8]'
               : 'bg-amber-400 text-[#090D16] hover:bg-amber-300'

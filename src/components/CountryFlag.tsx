@@ -542,23 +542,23 @@ export function CountryFlag({
   const upperCode = (code || '').trim().toUpperCase();
   return (
     <span
-      className={`relative inline-flex shrink-0 overflow-hidden rounded-md border border-white/25 bg-slate-900 shadow-[0_4px_12px_rgba(0,0,0,0.45)] ${className}`}
+      className={`relative inline-flex shrink-0 overflow-hidden rounded-[6px] border border-white/15 bg-[#0A0E17] shadow-[0_2px_6px_rgba(0,0,0,0.35)] ${className}`}
     >
       <svg
         viewBox="0 0 36 24"
         preserveAspectRatio="none"
-        className="h-full w-full block"
+        className="block h-full w-full"
         aria-hidden="true"
       >
         {renderFlagArtwork(upperCode, colors)}
       </svg>
-      {/* Subtle fabric/glass sheen */}
+      {/* Subtle matte fabric finish */}
       <span
         aria-hidden="true"
         className="pointer-events-none absolute inset-0"
         style={{
           background:
-            'linear-gradient(135deg, rgba(255,255,255,0.22) 0%, rgba(255,255,255,0) 48%, rgba(0,0,0,0.2) 100%)',
+            'linear-gradient(145deg, rgba(255,255,255,0.08) 0%, rgba(255,255,255,0) 52%, rgba(0,0,0,0.12) 100%)',
         }}
       />
     </span>
