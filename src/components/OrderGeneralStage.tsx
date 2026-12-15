@@ -292,7 +292,7 @@ export function OrderGeneralStage({
     const comparedOrder = mySubmittedOrderIds ?? (hasInteracted ? orderedIds : undefined);
 
     return (
-      <div className="mt-5 space-y-3">
+      <div className="mt-1 space-y-2.5">
         {topHeaderBar}
 
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -305,7 +305,7 @@ export function OrderGeneralStage({
           </span>
         </div>
 
-        <div className="space-y-2.5">
+        <div className="space-y-2">
           {revealOrderResults.map((entry, idx) => {
             const visuals = resolveCountryVisuals(entry);
             const mySlotIdx = comparedOrder ? comparedOrder.indexOf(entry.id) : -1;

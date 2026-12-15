@@ -5,6 +5,7 @@ import {
   Crown,
   Eye,
   Flame,
+  ImageOff,
   Search,
   Timer,
   Users,
@@ -77,6 +78,50 @@ function getInitials(name: string): string {
       .replace(/[^a-zA-Z0-9À-ÿ]/g, '')
       .slice(0, 2)
       .toUpperCase() || '?'
+  );
+}
+
+function RevealExplanationImage({
+  src,
+  isSquareCover,
+}: {
+  src: string;
+  isSquareCover: boolean;
+}) {
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    setFailed(false);
+  }, [src]);
+
+  if (failed) {
+    return (
+      <div
+        className={`flex shrink-0 items-center justify-center rounded-lg border border-white/10 bg-[#070A12] text-slate-500 ${
+          isSquareCover ? 'h-16 w-16 sm:h-[72px] sm:w-[72px]' : 'h-16 w-24 sm:h-20 sm:w-28'
+        }`}
+      >
+        <ImageOff className="h-5 w-5" />
+      </div>
+    );
+  }
+
+  return (
+    <div
+      className={`shrink-0 overflow-hidden rounded-lg border border-white/10 bg-[#070A12] ${
+        isSquareCover
+          ? 'h-16 w-16 sm:h-[72px] sm:w-[72px]'
+          : 'h-16 max-w-[132px] sm:h-20 sm:max-w-[160px]'
+      }`}
+    >
+      <img
+        src={src}
+        alt="Média explicatif de la réponse"
+        referrerPolicy="no-referrer"
+        onError={() => setFailed(true)}
+        className={isSquareCover ? 'h-full w-full object-cover' : 'h-full w-auto object-contain'}
+      />
+    </div>
   );
 }
 
@@ -338,6 +383,7 @@ export function RevealStage({
   const shouldPauseQuestionMedia =
     hasExplanationMedia &&
     (reveal.explanationMediaType === 'audio' || reveal.explanationMediaType === 'video');
+  const showFastestPanel = !isOrderQuestion && Boolean(fastest || totalResultsCount > 0);
 
   return (
     <motion.div
@@ -502,7 +548,7 @@ export function RevealStage({
         {/* Left: Question Prompt + Question Media (Always Kept Visible) + Official Answer + Explanation */}
         <div
           className={`min-w-0 space-y-3.5 p-4 sm:p-5 ${
-            fastest || totalResultsCount > 0 ? 'md:col-span-7' : 'md:col-span-12'
+            showFastestPanel ? 'md:col-span-7' : 'md:col-span-12'
           }`}
         >
           <p className="font-display text-sm font-bold leading-snug text-white sm:text-base [text-wrap:balance]">
@@ -672,33 +718,10 @@ export function RevealStage({
               )}
             </Suspense>
           )}
-
-          {reveal.explanation && (
-            <p className="text-xs leading-relaxed text-slate-300 sm:text-sm">
-              {reveal.explanation}
-            </p>
-          )}
-
-          {hasExplanationMedia && (
-            <div className="space-y-1.5 pt-1">
-              <p className="text-[11px] font-semibold text-slate-400">
-                Média explicatif
-              </p>
-              <QuestionMedia
-                key={`${reveal.questionId}-reveal`}
-                questionId={`${reveal.questionId}-reveal`}
-                mediaType={reveal.explanationMediaType!}
-                mediaUrl={reveal.explanationMediaUrl}
-                streamerMode={isStreamerMode}
-                variant="reveal"
-                compact={true}
-              />
-            </div>
-          )}
         </div>
 
-        {/* Right: Fastest Responder "Photo-Finish" Spotlight + Compact Round Stats */}
-        {(fastest || totalResultsCount > 0) && (
+        {/* Right: Fastest Responder "Photo-Finish" Spotlight + Compact Round Stats (omitted on Order questions) */}
+        {showFastestPanel && (
           <div className="flex flex-col justify-between border-t border-white/[0.08] bg-[#0A0E18]/75 md:col-span-5 md:border-l md:border-t-0">
             {fastest ? (
               (() => {
@@ -706,7 +729,7 @@ export function RevealStage({
                 const fastestHasRealAvatar = Boolean(fastest.avatarUrl);
 
                 return (
-                  <div className="relative flex flex-1 flex-col justify-between gap-3.5 overflow-hidden p-4 sm:p-5">
+                  <div className="relative flex flex-col gap-3 overflow-hidden p-4 sm:p-5">
                     {/* Top brushed accent hairline */}
                     <div
                       aria-hidden="true"
@@ -896,6 +919,57 @@ export function RevealStage({
           </div>
         )}
       </div>
+
+      {/* BAND 2B: Full-Width Explanation & Compact Cover / Media Strip */}
+      {(reveal.explanation || hasExplanationMedia) && (
+        <div className="border-b border-white/[0.08] bg-[#080B14]/60 px-4 py-3 sm:px-5">
+          {hasExplanationMedia && reveal.explanationMediaType === 'image' ? (
+            <div className="flex items-center gap-3.5">
+              <RevealExplanationImage
+                key={`${reveal.questionId}-expl-img`}
+                src={reveal.explanationMediaUrl!}
+                isSquareCover={question.mediaType === 'audio'}
+              />
+              <div className="min-w-0 flex-1">
+                <p className="text-[11px] font-semibold text-slate-400">
+                  {question.mediaType === 'audio' ? 'Pochette & explication' : 'Média explicatif'}
+                </p>
+                {reveal.explanation && (
+                  <p className="mt-0.5 text-xs leading-snug text-slate-200 sm:text-sm">
+                    {reveal.explanation}
+                  </p>
+                )}
+              </div>
+            </div>
+          ) : hasExplanationMedia ? (
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-12 sm:items-center">
+              <div className="min-w-0 sm:col-span-5">
+                <p className="text-[11px] font-semibold text-slate-400">Média explicatif</p>
+                {reveal.explanation && (
+                  <p className="mt-0.5 text-xs leading-snug text-slate-200 sm:text-sm">
+                    {reveal.explanation}
+                  </p>
+                )}
+              </div>
+              <div className="min-w-0 sm:col-span-7">
+                <QuestionMedia
+                  key={`${reveal.questionId}-reveal`}
+                  questionId={`${reveal.questionId}-reveal`}
+                  mediaType={reveal.explanationMediaType!}
+                  mediaUrl={reveal.explanationMediaUrl}
+                  streamerMode={isStreamerMode}
+                  variant="reveal"
+                  compact={true}
+                />
+              </div>
+            </div>
+          ) : (
+            <p className="text-xs leading-relaxed text-slate-300 sm:text-sm">
+              {reveal.explanation}
+            </p>
+          )}
+        </div>
+      )}
 
       {/* BAND 3: Unified Player Responses Ledger (Clean, Scannable, Zero Cyan Clutter) */}
       <div className="p-4 sm:p-5">
