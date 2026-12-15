@@ -148,6 +148,7 @@ const SOUNDTRACK_NOISE_RE =
 
 const globalDeezer = globalThis as typeof globalThis & {
   __deezerPreviewCache?: Map<string, CachedPreviewEntry>;
+  __deezerPreviewInFlight?: Map<string, Promise<string | null>>;
   __deezerGenrePoolCache?: Map<string, CachedGenrePool>;
   __deezerGenreInFlight?: Map<string, Promise<GenreTrackEntry[]>>;
   __deezerWarmupPromise?: Promise<void> | null;
@@ -156,6 +157,11 @@ const globalDeezer = globalThis as typeof globalThis & {
 const previewUrlCache = (globalDeezer.__deezerPreviewCache ??= new Map<
   string,
   CachedPreviewEntry
+>());
+
+const previewInFlight = (globalDeezer.__deezerPreviewInFlight ??= new Map<
+  string,
+  Promise<string | null>
 >());
 
 const genrePoolCache = (globalDeezer.__deezerGenrePoolCache ??= new Map<
@@ -1407,24 +1413,41 @@ async function resolveFreshPreviewUrl(trackId: string, forceRefresh = false): Pr
     if (cached && cached.expiresAt > Date.now()) {
       return cached.url;
     }
+    const existingFlight = previewInFlight.get(trackId);
+    if (existingFlight) {
+      return existingFlight;
+    }
   }
 
-  const response = await fetch(`${DEEZER_API_BASE}/track/${trackId}`, {
-    headers: { Accept: 'application/json' },
-    signal: AbortSignal.timeout(8000),
-  });
-  if (!response.ok) return null;
+  const run = (async (): Promise<string | null> => {
+    const response = await fetch(`${DEEZER_API_BASE}/track/${trackId}`, {
+      headers: { Accept: 'application/json' },
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!response.ok) return null;
 
-  const raw = (await response.json()) as RawDeezerTrack;
-  const preview = typeof raw.preview === 'string' ? raw.preview.trim() : '';
-  if (!preview) return null;
+    const raw = (await response.json()) as RawDeezerTrack;
+    const preview = typeof raw.preview === 'string' ? raw.preview.trim() : '';
+    if (!preview) return null;
 
-  prunePreviewCache();
-  previewUrlCache.set(trackId, {
-    url: preview,
-    expiresAt: Date.now() + PREVIEW_CACHE_TTL_MS,
-  });
-  return preview;
+    prunePreviewCache();
+    previewUrlCache.set(trackId, {
+      url: preview,
+      expiresAt: Date.now() + PREVIEW_CACHE_TTL_MS,
+    });
+    return preview;
+  })();
+
+  if (!forceRefresh) {
+    previewInFlight.set(trackId, run);
+  }
+  try {
+    return await run;
+  } finally {
+    if (previewInFlight.get(trackId) === run) {
+      previewInFlight.delete(trackId);
+    }
+  }
 }
 
 export async function proxyDeezerPreviewAudio(
@@ -1446,7 +1469,7 @@ export async function proxyDeezerPreviewAudio(
       return;
     }
 
-    res.setHeader('Cache-Control', 'private, max-age=300');
+    res.setHeader('Cache-Control', 'public, max-age=600');
     res.redirect(302, previewUrl);
   } catch (err) {
     console.error('[deezer] preview redirect error:', err);

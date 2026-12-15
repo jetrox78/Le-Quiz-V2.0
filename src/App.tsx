@@ -342,7 +342,7 @@ function QuizClientApp() {
 
     const requestFullSync = () => {
       const now = Date.now();
-      if (now - syncRequestedAtRef.current < 1000) return;
+      if (now - syncRequestedAtRef.current < 2200) return;
       syncRequestedAtRef.current = now;
       socket.emit('room:sync');
     };

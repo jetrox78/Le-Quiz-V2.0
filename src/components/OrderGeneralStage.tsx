@@ -11,10 +11,11 @@ import {
   Trophy,
   Users,
 } from 'lucide-react';
-import { motion, Reorder, useDragControls, useReducedMotion } from 'motion/react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { motion, useReducedMotion } from 'motion/react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { COUNTRY_BY_CODE, formatPopulationFr } from '../shared/orderCountries.ts';
 import type { OrderMusicItem, OrderRevealResult, RoomPhase } from '../shared/types.ts';
+import { useSmoothSortable } from '../utils/useSmoothSortable.ts';
 import { CountryFlag } from './CountryFlag.tsx';
 
 interface OrderGeneralStageProps {
@@ -172,9 +173,11 @@ function OrderGeneralRow({
   fixedNumber,
   canDrag,
   hasAnswered,
+  isDragging,
   streamerMode,
-  isCoarsePointer,
-  prefersReducedMotion,
+  setItemRef,
+  handleProps,
+  rowProps,
   onMove,
 }: {
   id: string;
@@ -185,69 +188,63 @@ function OrderGeneralRow({
   fixedNumber?: number;
   canDrag: boolean;
   hasAnswered: boolean;
+  isDragging: boolean;
   streamerMode: boolean;
-  isCoarsePointer: boolean;
-  prefersReducedMotion: boolean;
+  setItemRef: (id: string, el: HTMLElement | null) => void;
+  handleProps: Record<string, unknown>;
+  rowProps: Record<string, unknown>;
   onMove: (index: number, direction: -1 | 1) => void;
 }) {
-  const dragControls = useDragControls();
-
   return (
-    <Reorder.Item
-      value={id}
-      dragListener={canDrag && !isCoarsePointer}
-      dragControls={dragControls}
-      whileDrag={
-        prefersReducedMotion
-          ? undefined
-          : {
-              scale: 1.016,
-              zIndex: 30,
-              boxShadow: '0 16px 32px -12px rgba(0, 0, 0, 0.8)',
-            }
-      }
-      transition={{ type: 'spring', stiffness: 520, damping: 36 }}
+    <div
+      ref={(el) => setItemRef(id, el)}
+      data-dragging={isDragging ? 'true' : undefined}
+      {...(canDrag ? rowProps : {})}
       style={{
         backgroundImage: `radial-gradient(ellipse 130px 76px at 88px 50%, ${hexToRgba(
           visuals.accentColor,
-          0.075,
+          isDragging ? 0.11 : 0.075,
         )} 0%, transparent 100%)`,
       }}
-      className={`group relative flex items-center justify-between gap-2 overflow-hidden rounded-xl border px-2.5 py-2.5 select-none will-change-transform transition-colors duration-150 sm:gap-3.5 sm:px-4 sm:py-3 ${
-        streamerMode
-          ? hasAnswered
-            ? 'border-[#9146FF]/35 bg-[#141022]'
-            : 'border-white/[0.08] bg-[#120E1E] hover:border-white/[0.16] hover:bg-[#171227]'
-          : hasAnswered
-            ? 'border-amber-400/35 bg-[#111726]'
-            : 'border-white/[0.08] bg-[#0F1422] hover:border-white/[0.16] hover:bg-[#131A2C]'
-      } ${canDrag ? (isCoarsePointer ? '' : 'cursor-grab active:cursor-grabbing') : 'cursor-default'}`}
+      className={`group relative flex items-center justify-between gap-2 overflow-hidden rounded-xl border px-2.5 py-2.5 select-none sm:gap-3.5 sm:px-4 sm:py-3 ${
+        isDragging
+          ? streamerMode
+            ? 'border-[#A970FF]/65 bg-[#1B1530] shadow-[0_14px_28px_rgba(0,0,0,0.55)] transition-none'
+            : 'border-white/25 bg-[#161F35] shadow-[0_14px_28px_rgba(0,0,0,0.55)] transition-none'
+          : streamerMode
+            ? hasAnswered
+              ? 'border-[#9146FF]/35 bg-[#141022] transition-colors duration-150'
+              : 'border-white/[0.08] bg-[#120E1E] hover:border-white/[0.16] hover:bg-[#171227] transition-colors duration-150'
+            : hasAnswered
+              ? 'border-amber-400/35 bg-[#111726] transition-colors duration-150'
+              : 'border-white/[0.08] bg-[#0F1422] hover:border-white/[0.16] hover:bg-[#131A2C] transition-colors duration-150'
+      } ${canDrag ? 'cursor-grab active:cursor-grabbing' : 'cursor-default'}`}
     >
       {/* Delicate soft flag-color top hairline fading smoothly into the matte border */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-x-0 top-0 h-[1.5px] opacity-75 transition-opacity duration-150 group-hover:opacity-100"
+        className={`pointer-events-none absolute inset-x-0 top-0 h-[1.5px] transition-opacity duration-150 ${
+          isDragging ? 'opacity-100' : 'opacity-75 group-hover:opacity-100'
+        }`}
         style={{ background: buildSoftTopAccent(visuals.colors) }}
       />
 
       <div className="relative z-10 flex min-w-0 flex-1 items-center gap-2 sm:gap-3.5">
-        {/* Drag grip + Calm Matte Rank Slot */}
+        {/* Expanded Drag Grip + Calm Matte Rank Slot */}
         <div
-          onPointerDown={(e) => {
-            if (canDrag && isCoarsePointer) {
-              dragControls.start(e);
-            }
-          }}
+          {...(canDrag ? handleProps : {})}
           className={`flex shrink-0 items-center gap-1.5 ${
-            canDrag && isCoarsePointer
-              ? 'min-h-[44px] -my-2 -ml-1 px-1 touch-none cursor-grab active:cursor-grabbing'
+            canDrag
+              ? 'min-h-[48px] -my-2.5 -ml-2.5 py-2.5 pl-2.5 pr-2 touch-none select-none cursor-grab active:cursor-grabbing sm:-ml-3 sm:pl-3 sm:pr-2.5'
               : ''
           }`}
         >
           {canDrag && (
             <GripVertical
               aria-hidden="true"
-              className="h-4 w-4 text-slate-500 transition-colors group-hover:text-slate-300"
+              className={`h-4 w-4 transition-colors ${
+                isDragging ? 'text-white' : 'text-slate-500 group-hover:text-slate-300'
+              }`}
             />
           )}
           <span
@@ -301,10 +298,7 @@ function OrderGeneralRow({
 
       {/* Clean Tactile Up / Down Arrows */}
       {canDrag && (
-        <div
-          onPointerDown={(e) => e.stopPropagation()}
-          className="relative z-10 flex shrink-0 flex-row items-center gap-1.5"
-        >
+        <div className="relative z-10 flex shrink-0 flex-row items-center gap-1.5">
           <button
             type="button"
             disabled={idx === 0}
@@ -333,11 +327,11 @@ function OrderGeneralRow({
           </button>
         </div>
       )}
-    </Reorder.Item>
+    </div>
   );
 }
 
-export function OrderGeneralStage({
+export const OrderGeneralStage = memo(function OrderGeneralStage({
   questionId,
   prompt,
   genreLabel,
@@ -431,10 +425,22 @@ export function OrderGeneralStage({
     queueDraftSync(nextIds, shouldSyncImmediately);
   };
 
+  const canDrag = phase === 'QUESTION' && !hasAnswered;
+
+  const { draggingId, setItemRef, getHandleProps, getRowProps, prepareMoveFlip } =
+    useSmoothSortable({
+      ids: orderedIds,
+      disabled: !canDrag,
+      resetKey: questionId,
+      reducedMotion: prefersReducedMotion,
+      onReorder: handleReorder,
+    });
+
   const moveItem = (index: number, direction: -1 | 1) => {
-    if (phase !== 'QUESTION' || hasAnswered) return;
+    if (!canDrag) return;
     const target = index + direction;
     if (target < 0 || target >= orderedIds.length) return;
+    prepareMoveFlip();
     const next = [...orderedIds];
     [next[index], next[target]] = [next[target], next[index]];
     setOrderedIds(next);
@@ -443,7 +449,7 @@ export function OrderGeneralStage({
   };
 
   const handleValidate = () => {
-    if (phase !== 'QUESTION' || hasAnswered) return;
+    if (!canDrag) return;
     if (draftTimerRef.current) {
       clearTimeout(draftTimerRef.current);
       draftTimerRef.current = null;
@@ -653,8 +659,6 @@ export function OrderGeneralStage({
   }
 
   // ACTIVE QUESTION VIEW
-  const canDrag = phase === 'QUESTION' && !hasAnswered;
-
   return (
     <div className="mt-5 space-y-3">
       {topHeaderBar}
@@ -702,12 +706,7 @@ export function OrderGeneralStage({
       </div>
 
       {/* Smooth Draggable Country Cards */}
-      <Reorder.Group
-        axis="y"
-        values={orderedIds}
-        onReorder={handleReorder}
-        className="space-y-2"
-      >
+      <div className="relative space-y-2">
         {orderedIds.map((id, idx) => {
           const item = itemById.get(id);
           if (!item) return null;
@@ -725,14 +724,16 @@ export function OrderGeneralStage({
               fixedNumber={fixedNumber}
               canDrag={canDrag}
               hasAnswered={hasAnswered}
+              isDragging={draggingId === id}
               streamerMode={streamerMode}
-              isCoarsePointer={isCoarsePointer}
-              prefersReducedMotion={prefersReducedMotion}
+              setItemRef={setItemRef}
+              handleProps={getHandleProps(id)}
+              rowProps={getRowProps(id)}
               onMove={moveItem}
             />
           );
         })}
-      </Reorder.Group>
+      </div>
 
       {/* Bottom anchor & Validate CTA */}
       <div className="flex flex-col gap-3 pt-1 sm:flex-row sm:items-center sm:justify-between">
@@ -772,4 +773,4 @@ export function OrderGeneralStage({
       </div>
     </div>
   );
-}
+});

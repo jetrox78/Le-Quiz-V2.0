@@ -8,10 +8,11 @@ import {
   MessageSquare,
   X,
 } from 'lucide-react';
-import { motion, Reorder, useDragControls, useReducedMotion } from 'motion/react';
+import { motion, useReducedMotion } from 'motion/react';
 import type { ReactNode } from 'react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import type { OrderMusicItem, OrderRevealResult, RoomPhase } from '../shared/types.ts';
+import { useSmoothSortable } from '../utils/useSmoothSortable.ts';
 
 interface MathChalkboardFrameProps {
   children: ReactNode;
@@ -83,10 +84,12 @@ function MathOrderRow({
   item,
   canDrag,
   hasAnswered,
+  isDragging,
   streamerMode,
   fixedNumber,
-  isCoarsePointer,
-  prefersReducedMotion,
+  setItemRef,
+  handleProps,
+  rowProps,
   onMove,
 }: {
   id: string;
@@ -95,53 +98,47 @@ function MathOrderRow({
   item: Omit<OrderMusicItem, 'rank' | 'metricValue' | 'metricDisplay'>;
   canDrag: boolean;
   hasAnswered: boolean;
+  isDragging: boolean;
   streamerMode: boolean;
   fixedNumber?: number;
-  isCoarsePointer: boolean;
-  prefersReducedMotion: boolean;
+  setItemRef: (id: string, el: HTMLElement | null) => void;
+  handleProps: Record<string, unknown>;
+  rowProps: Record<string, unknown>;
   onMove: (index: number, direction: -1 | 1) => void;
 }) {
-  const dragControls = useDragControls();
-
   return (
-    <Reorder.Item
-      value={id}
-      dragListener={canDrag && !isCoarsePointer}
-      dragControls={dragControls}
-      whileDrag={
-        prefersReducedMotion
-          ? undefined
-          : {
-              scale: 1.02,
-              zIndex: 30,
-              boxShadow: '0 18px 34px -10px rgba(0, 0, 0, 0.78)',
-            }
-      }
-      transition={{ type: 'spring', stiffness: 520, damping: 36 }}
+    <div
+      ref={(el) => setItemRef(id, el)}
+      data-dragging={isDragging ? 'true' : undefined}
+      {...(canDrag ? rowProps : {})}
       className={`math-chalk-card group relative flex items-center justify-between gap-2.5 rounded-xl px-3 py-3 select-none sm:gap-3 sm:px-4 sm:py-3.5 ${
-        canDrag ? (isCoarsePointer ? '' : 'cursor-grab active:cursor-grabbing') : 'cursor-default'
+        canDrag ? 'cursor-grab active:cursor-grabbing' : 'cursor-default'
       } ${hasAnswered ? 'border-solid border-[#FEF08A]/55 bg-white/[0.07]' : ''}`}
     >
       <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-3.5">
         <div
-          onPointerDown={(e) => {
-            if (canDrag && isCoarsePointer) {
-              dragControls.start(e);
-            }
-          }}
+          {...(canDrag ? handleProps : {})}
           className={`flex shrink-0 items-center gap-1.5 ${
-            canDrag && isCoarsePointer
-              ? 'min-h-[44px] -my-2 -ml-1.5 px-1.5 touch-none cursor-grab active:cursor-grabbing'
+            canDrag
+              ? 'min-h-[48px] -my-3 -ml-3 py-3 pl-3 pr-2.5 touch-none select-none cursor-grab active:cursor-grabbing sm:pr-3'
               : ''
           }`}
         >
           {canDrag && (
             <GripVertical
               aria-hidden="true"
-              className="h-4 w-4 text-white/55 transition-colors group-hover:text-white/90"
+              className={`h-4 w-4 transition-colors ${
+                isDragging ? 'text-[#FEF08A]' : 'text-white/60 group-hover:text-white/90'
+              }`}
             />
           )}
-          <span className="math-chalk-text flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-dashed border-white/50 bg-white/[0.06] text-base font-bold text-white">
+          <span
+            className={`math-chalk-text flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border text-base font-bold ${
+              isDragging
+                ? 'border-[#FEF08A]/80 bg-[#FEF08A]/18 text-[#FEF08A]'
+                : 'border-dashed border-white/50 bg-white/[0.06] text-white'
+            }`}
+          >
             #{idx + 1}
           </span>
         </div>
@@ -161,10 +158,7 @@ function MathOrderRow({
       </div>
 
       {canDrag && (
-        <div
-          onPointerDown={(e) => e.stopPropagation()}
-          className="relative z-10 flex shrink-0 items-center gap-1.5"
-        >
+        <div className="relative z-10 flex shrink-0 items-center gap-1.5">
           <button
             type="button"
             disabled={idx === 0}
@@ -174,7 +168,7 @@ function MathOrderRow({
             }}
             aria-label={`Monter ${item.title}`}
             title="Monter"
-            className="flex h-10 w-10 items-center justify-center rounded-lg border border-white/30 bg-white/[0.07] text-white transition-colors hover:border-white/65 hover:bg-white/[0.16] disabled:cursor-not-allowed disabled:opacity-25 cursor-pointer sm:h-9 sm:w-9"
+            className="flex h-10 w-10 items-center justify-center rounded-lg border border-white/30 bg-white/[0.07] text-white transition-colors hover:border-white/65 hover:bg-white/[0.16] active:scale-95 disabled:cursor-not-allowed disabled:opacity-25 cursor-pointer sm:h-9 sm:w-9"
           >
             <ArrowUp className="h-4 w-4" />
           </button>
@@ -187,17 +181,17 @@ function MathOrderRow({
             }}
             aria-label={`Descendre ${item.title}`}
             title="Descendre"
-            className="flex h-10 w-10 items-center justify-center rounded-lg border border-white/30 bg-white/[0.07] text-white transition-colors hover:border-white/65 hover:bg-white/[0.16] disabled:cursor-not-allowed disabled:opacity-25 cursor-pointer sm:h-9 sm:w-9"
+            className="flex h-10 w-10 items-center justify-center rounded-lg border border-white/30 bg-white/[0.07] text-white transition-colors hover:border-white/65 hover:bg-white/[0.16] active:scale-95 disabled:cursor-not-allowed disabled:opacity-25 cursor-pointer sm:h-9 sm:w-9"
           >
             <ArrowDown className="h-4 w-4" />
           </button>
         </div>
       )}
-    </Reorder.Item>
+    </div>
   );
 }
 
-export function MathOrderStage({
+export const MathOrderStage = memo(function MathOrderStage({
   questionId,
   genreLabel,
   items,
@@ -286,10 +280,22 @@ export function MathOrderStage({
     queueDraftSync(nextIds, shouldSyncImmediately);
   };
 
+  const canDrag = phase === 'QUESTION' && !hasAnswered;
+
+  const { draggingId, setItemRef, getHandleProps, getRowProps, prepareMoveFlip } =
+    useSmoothSortable({
+      ids: orderedIds,
+      disabled: !canDrag,
+      resetKey: questionId,
+      reducedMotion: prefersReducedMotion,
+      onReorder: handleReorder,
+    });
+
   const moveItem = (index: number, direction: -1 | 1) => {
-    if (phase !== 'QUESTION' || hasAnswered) return;
+    if (!canDrag) return;
     const target = index + direction;
     if (target < 0 || target >= orderedIds.length) return;
+    prepareMoveFlip();
     const next = [...orderedIds];
     [next[index], next[target]] = [next[target], next[index]];
     setOrderedIds(next);
@@ -298,7 +304,7 @@ export function MathOrderStage({
   };
 
   const handleValidate = () => {
-    if (phase !== 'QUESTION' || hasAnswered) return;
+    if (!canDrag) return;
     if (draftTimerRef.current) {
       clearTimeout(draftTimerRef.current);
       draftTimerRef.current = null;
@@ -511,8 +517,6 @@ export function MathOrderStage({
   }
 
   // ACTIVE QUESTION VIEW
-  const canDrag = phase === 'QUESTION' && !hasAnswered;
-
   return (
     <div className="mt-4 space-y-3">
       {topChalkLine}
@@ -545,13 +549,8 @@ export function MathOrderStage({
         </span>
       </div>
 
-      {/* Draggable Chalk Calculation Rows — clean Reorder without conflicting layout/hover transitions */}
-      <Reorder.Group
-        axis="y"
-        values={orderedIds}
-        onReorder={handleReorder}
-        className="space-y-2.5"
-      >
+      {/* Smooth GPU-composited Sortable Calculation Rows */}
+      <div className="relative space-y-2.5">
         {orderedIds.map((id, idx) => {
           const item = itemById.get(id);
           if (!item) return null;
@@ -566,15 +565,17 @@ export function MathOrderStage({
               item={item}
               canDrag={canDrag}
               hasAnswered={hasAnswered}
+              isDragging={draggingId === id}
               streamerMode={streamerMode}
               fixedNumber={fixedNumber}
-              isCoarsePointer={isCoarsePointer}
-              prefersReducedMotion={prefersReducedMotion}
+              setItemRef={setItemRef}
+              handleProps={getHandleProps(id)}
+              rowProps={getRowProps(id)}
               onMove={moveItem}
             />
           );
         })}
-      </Reorder.Group>
+      </div>
 
       {/* Bottom anchor & Chalk Validate CTA */}
       <div className="flex flex-col gap-3 pt-1.5 sm:flex-row sm:items-center sm:justify-between">
@@ -606,4 +607,4 @@ export function MathOrderStage({
       </div>
     </div>
   );
-}
+});

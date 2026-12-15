@@ -134,6 +134,7 @@ function PlayerAvatar({
         src={src}
         alt={player.nickname}
         referrerPolicy="no-referrer"
+        decoding="async"
         onError={(e) => {
           const fallback = getFallbackAvatarSrc(player.twitchLogin || player.nickname);
           if (e.currentTarget.dataset.fallback) {

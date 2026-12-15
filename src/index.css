@@ -49,6 +49,12 @@
     .arcade-btn-twitch:hover:not(:disabled) {
       transform: none;
     }
+
+    .lequiz-new-cat-sweep,
+    .lequiz-new-star-twinkle {
+      animation: none;
+      will-change: auto;
+    }
   }
 
   h1, h2, h3, h4, .font-display {
@@ -246,7 +252,6 @@
 
 .lequiz-cat-sheen {
   animation: lequiz-cat-sheen 420ms cubic-bezier(0.16, 1, 0.3, 1) both;
-  will-change: transform, opacity;
 }
 
 @keyframes lequiz-emoji-pop {
@@ -349,7 +354,6 @@
   opacity: 0;
   transform: translateX(-220%) skewX(-20deg);
   animation: lequiz-new-cat-sweep 5.8s cubic-bezier(0.16, 1, 0.3, 1) both infinite;
-  will-change: transform, opacity;
 }
 
 @keyframes lequiz-new-star-twinkle {
@@ -369,7 +373,6 @@
 
 .lequiz-new-star-twinkle {
   animation: lequiz-new-star-twinkle 4.8s cubic-bezier(0.34, 1.56, 0.64, 1) infinite;
-  will-change: transform, opacity;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -633,6 +636,7 @@
 
 .math-chalkboard-surface {
   position: relative;
+  contain: layout paint;
   background-color: #193D2A;
   background-image:
     radial-gradient(ellipse at 22% 18%, rgba(255, 255, 255, 0.045) 0%, transparent 55%),
@@ -651,6 +655,7 @@
 }
 
 .math-chalk-card {
+  contain: layout style;
   background-color: rgba(255, 255, 255, 0.045);
   border: 1.5px dashed rgba(246, 248, 243, 0.34);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
@@ -660,5 +665,13 @@
 .math-chalk-card:hover {
   background-color: rgba(255, 255, 255, 0.085);
   border-color: rgba(246, 248, 243, 0.62);
+}
+
+.math-chalk-card[data-dragging='true'] {
+  background-color: #1D4A33;
+  border-style: solid;
+  border-color: rgba(254, 240, 138, 0.78);
+  box-shadow: 0 12px 24px rgba(0, 0, 0, 0.45);
+  transition: none;
 }
 

@@ -14,11 +14,12 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
-import { motion, Reorder, useDragControls, useReducedMotion } from 'motion/react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { motion, useReducedMotion } from 'motion/react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { BLINDTEST_V2_GENRES } from '../shared/types.ts';
 import type { OrderMusicItem, OrderRevealResult, RoomPhase } from '../shared/types.ts';
 import { getPersistentMediaAudio } from '../utils/mediaAudioUnlock.ts';
+import { useSmoothSortable } from '../utils/useSmoothSortable.ts';
 
 interface OrderMusicStageProps {
   questionId: string;
@@ -271,9 +272,12 @@ function OrderMusicRow({
   fixedNumber,
   canDrag,
   hasAnswered,
+  isDragging,
   streamerMode,
-  isCoarsePointer,
   prefersReducedMotion,
+  setItemRef,
+  handleProps,
+  rowProps,
   onTogglePlay,
   onMove,
 }: {
@@ -287,72 +291,63 @@ function OrderMusicRow({
   fixedNumber?: number;
   canDrag: boolean;
   hasAnswered: boolean;
+  isDragging: boolean;
   streamerMode: boolean;
-  isCoarsePointer: boolean;
   prefersReducedMotion: boolean;
+  setItemRef: (id: string, el: HTMLElement | null) => void;
+  handleProps: Record<string, unknown>;
+  rowProps: Record<string, unknown>;
   onTogglePlay: () => void;
   onMove: (index: number, direction: -1 | 1) => void;
 }) {
-  const dragControls = useDragControls();
-
   return (
-    <Reorder.Item
-      value={id}
-      dragListener={canDrag && !isCoarsePointer}
-      dragControls={dragControls}
-      whileDrag={
-        prefersReducedMotion
-          ? undefined
-          : {
-              scale: 1.02,
-              zIndex: 30,
-              boxShadow: '0 20px 38px -12px rgba(0, 0, 0, 0.85)',
-            }
-      }
-      transition={{ type: 'spring', stiffness: 440, damping: 32 }}
-      className={`group relative flex items-center justify-between gap-2 rounded-xl border px-2 py-2.5 select-none transition-colors sm:gap-3 sm:px-3.5 ${
-        streamerMode
-          ? hasAnswered
-            ? 'border-[#9146FF]/35 bg-[#151126]/90'
-            : isPlaying
-              ? 'border-[#A970FF]/70 bg-[#1B1630]'
-              : 'border-[#9146FF]/30 bg-[#100E1B] hover:border-[#A970FF]/55'
-          : hasAnswered
-            ? 'border-[#D6BE86]/35 bg-[#151A25]/90'
-            : isPlaying
-              ? 'metallic-pad-active border-[#E6C56F]/50'
-              : 'metallic-pad-active'
-      } ${canDrag ? (isCoarsePointer ? '' : 'cursor-grab active:cursor-grabbing') : 'cursor-default'}`}
+    <div
+      ref={(el) => setItemRef(id, el)}
+      data-dragging={isDragging ? 'true' : undefined}
+      {...(canDrag ? rowProps : {})}
+      className={`group relative flex items-center justify-between gap-2 rounded-xl border px-2 py-2.5 select-none sm:gap-3 sm:px-3.5 ${
+        isDragging
+          ? streamerMode
+            ? 'border-[#A970FF]/75 bg-[#1E1736] shadow-[0_14px_28px_rgba(0,0,0,0.6)] transition-none'
+            : 'border-[#E6C56F]/65 bg-[#1B2233] shadow-[0_14px_28px_rgba(0,0,0,0.6)] transition-none'
+          : streamerMode
+            ? hasAnswered
+              ? 'border-[#9146FF]/35 bg-[#151126]/90 transition-colors'
+              : isPlaying
+                ? 'border-[#A970FF]/70 bg-[#1B1630] transition-colors'
+                : 'border-[#9146FF]/30 bg-[#100E1B] hover:border-[#A970FF]/55 transition-colors'
+            : hasAnswered
+              ? 'border-[#D6BE86]/35 bg-[#151A25]/90 transition-colors'
+              : isPlaying
+                ? 'metallic-pad-active border-[#E6C56F]/50 transition-colors'
+                : 'metallic-pad-active transition-colors'
+      } ${canDrag ? 'cursor-grab active:cursor-grabbing' : 'cursor-default'}`}
     >
       <div className="flex min-w-0 flex-1 items-center gap-1.5 sm:gap-3">
-        {/* Drag Grip + Dynamic Ranking Slot Badge (#1 - #5) */}
+        {/* Expanded Drag Grip + Dynamic Ranking Slot Badge (#1 - #5) */}
         <div
-          onPointerDown={(e) => {
-            if (canDrag && isCoarsePointer) {
-              dragControls.start(e);
-            }
-          }}
+          {...(canDrag ? handleProps : {})}
           className={`flex shrink-0 items-center gap-1 ${
-            canDrag && isCoarsePointer
-              ? 'min-h-[44px] -my-2 -ml-1 px-1 touch-none cursor-grab active:cursor-grabbing sm:gap-1.5'
+            canDrag
+              ? 'min-h-[48px] -my-2.5 -ml-2 py-2.5 pl-2 pr-1.5 touch-none select-none cursor-grab active:cursor-grabbing sm:gap-1.5 sm:-ml-2.5 sm:pl-2.5 sm:pr-2'
               : 'sm:gap-1.5'
           }`}
         >
           {canDrag && (
             <GripVertical
               aria-hidden="true"
-              className="h-4 w-4 text-slate-400 transition-colors group-hover:text-slate-300"
+              className={`h-4 w-4 transition-colors ${
+                isDragging ? 'text-white' : 'text-slate-400 group-hover:text-slate-300'
+              }`}
             />
           )}
-          <motion.span
-            layout
-            transition={{ type: 'spring', stiffness: 500, damping: 34 }}
-            className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border font-mono text-xs font-black tabular-nums ${getSlotBadgeClass(
+          <span
+            className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border font-mono text-xs font-black tabular-nums transition-colors duration-150 ${getSlotBadgeClass(
               idx,
             )}`}
           >
             #{idx + 1}
-          </motion.span>
+          </span>
         </div>
 
         {/* Fixed Viewer Number Badge — Streamer Mode ONLY (stays bound to track even when reordered) */}
@@ -394,10 +389,7 @@ function OrderMusicRow({
 
       {/* Accessible Quick Reorder Arrows */}
       {canDrag && (
-        <div
-          onPointerDown={(e) => e.stopPropagation()}
-          className="flex shrink-0 flex-row items-center gap-1 sm:gap-1.5"
-        >
+        <div className="flex shrink-0 flex-row items-center gap-1 sm:gap-1.5">
           <button
             type="button"
             disabled={idx === 0}
@@ -407,7 +399,7 @@ function OrderMusicRow({
             }}
             aria-label={`Monter ${item.title}`}
             title="Monter"
-            className="metallic-steel-btn-secondary flex h-10 w-10 items-center justify-center rounded-lg disabled:cursor-not-allowed disabled:opacity-25 cursor-pointer sm:h-8 sm:w-8"
+            className="metallic-steel-btn-secondary flex h-10 w-10 items-center justify-center rounded-lg active:scale-95 disabled:cursor-not-allowed disabled:opacity-25 cursor-pointer sm:h-8 sm:w-8"
           >
             <ArrowUp className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
           </button>
@@ -420,17 +412,17 @@ function OrderMusicRow({
             }}
             aria-label={`Descendre ${item.title}`}
             title="Descendre"
-            className="metallic-steel-btn-secondary flex h-10 w-10 items-center justify-center rounded-lg disabled:cursor-not-allowed disabled:opacity-25 cursor-pointer sm:h-8 sm:w-8"
+            className="metallic-steel-btn-secondary flex h-10 w-10 items-center justify-center rounded-lg active:scale-95 disabled:cursor-not-allowed disabled:opacity-25 cursor-pointer sm:h-8 sm:w-8"
           >
             <ArrowDown className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
           </button>
         </div>
       )}
-    </Reorder.Item>
+    </div>
   );
 }
 
-export function OrderMusicStage({
+export const OrderMusicStage = memo(function OrderMusicStage({
   questionId,
   genreLabel,
   items,
@@ -671,10 +663,22 @@ export function OrderMusicStage({
     queueDraftSync(nextIds, shouldSyncImmediately);
   };
 
+  const canDrag = phase === 'QUESTION' && !hasAnswered;
+
+  const { draggingId, setItemRef, getHandleProps, getRowProps, prepareMoveFlip } =
+    useSmoothSortable({
+      ids: orderedIds,
+      disabled: !canDrag,
+      resetKey: questionId,
+      reducedMotion: prefersReducedMotion,
+      onReorder: handleReorder,
+    });
+
   const moveItem = (index: number, direction: -1 | 1) => {
-    if (phase !== 'QUESTION' || hasAnswered) return;
+    if (!canDrag) return;
     const target = index + direction;
     if (target < 0 || target >= orderedIds.length) return;
+    prepareMoveFlip();
     const next = [...orderedIds];
     [next[index], next[target]] = [next[target], next[index]];
     setOrderedIds(next);
@@ -683,7 +687,7 @@ export function OrderMusicStage({
   };
 
   const handleValidate = () => {
-    if (phase !== 'QUESTION' || hasAnswered) return;
+    if (!canDrag) return;
     if (draftTimerRef.current) {
       clearTimeout(draftTimerRef.current);
       draftTimerRef.current = null;
@@ -905,8 +909,6 @@ export function OrderMusicStage({
 
   // ACTIVE QUESTION VIEW (Normal & Streamer modes): Mouse drag-and-drop + Mini Players
   // In Streamer mode, each track keeps a fixed purple viewer number (N°1..N°5) that never moves.
-  const canDrag = phase === 'QUESTION' && !hasAnswered;
-
   return (
     <div className="mt-5 space-y-3">
       {topHeaderBar}
@@ -949,13 +951,8 @@ export function OrderMusicStage({
         </span>
       </div>
 
-      {/* Draggable Track Rack */}
-      <Reorder.Group
-        axis="y"
-        values={orderedIds}
-        onReorder={handleReorder}
-        className="space-y-2.5"
-      >
+      {/* Smooth GPU-composited Track Rack */}
+      <div className="relative space-y-2.5">
         {orderedIds.map((id, idx) => {
           const item = itemById.get(id);
           if (!item) return null;
@@ -975,15 +972,18 @@ export function OrderMusicStage({
               fixedNumber={fixedNumber}
               canDrag={canDrag}
               hasAnswered={hasAnswered}
+              isDragging={draggingId === id}
               streamerMode={streamerMode}
-              isCoarsePointer={isCoarsePointer}
               prefersReducedMotion={prefersReducedMotion}
+              setItemRef={setItemRef}
+              handleProps={getHandleProps(id)}
+              rowProps={getRowProps(id)}
               onTogglePlay={() => togglePlayTrack(item.id, item.previewUrl)}
               onMove={moveItem}
             />
           );
         })}
-      </Reorder.Group>
+      </div>
 
       {/* Bottom anchor & Submit CTA */}
       <div className="flex flex-col gap-3 pt-1 sm:flex-row sm:items-center sm:justify-between">
@@ -1023,5 +1023,5 @@ export function OrderMusicStage({
       </div>
     </div>
   );
-}
+});
 

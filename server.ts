@@ -390,8 +390,11 @@ interface InternalRoom {
     useCustomBankOnly: boolean;
     availableQuestionsCount: number;
     ravusQuestionsCount: number;
-    countsSig: string;
+    catCountsSig: string;
+    diffCountsSig: string;
   };
+  settingsBroadcastTimer?: ReturnType<typeof setTimeout>;
+  pendingSettingsIncludeCounts?: boolean;
   avatarBatchQueue?: Map<string, string>;
   avatarBatchTimer?: ReturnType<typeof setTimeout>;
   avatarRateLimitedUntil?: number;
@@ -1045,10 +1048,11 @@ function getLobbyPreviewPlayers(
 
 function buildRoomState(
   room: InternalRoom,
-  options?: { full?: boolean; forPlayerId?: string },
+  options?: { full?: boolean; forPlayerId?: string; includeLobbyCounts?: boolean },
 ): RoomStatePayload {
   const full = Boolean(options?.full);
   const isLobby = room.phase === 'LOBBY';
+  const sendLobbyCounts = Boolean(options?.includeLobbyCounts || isLobby);
   const includeStaticLobbyMeta = full || isLobby;
   const stats = includeStaticLobbyMeta || room.phase === 'QUESTION' ? getCachedQuestionStats(room) : null;
 
@@ -1159,7 +1163,7 @@ function buildRoomState(
     payload.useCustomBankOnly = room.useCustomBankOnly;
     if (stats) {
       payload.availableQuestionsCount = stats.matchingCount;
-      if (full || isLobby) {
+      if (sendLobbyCounts) {
         payload.ravusQuestionsCount = stats.ravusQuestionsCount;
         payload.categoryCounts = stats.categoryCounts;
         payload.blindtestV2GenreCounts = stats.blindtestV2GenreCounts;
@@ -1172,16 +1176,14 @@ function buildRoomState(
           useCustomBankOnly: room.useCustomBankOnly,
           availableQuestionsCount: stats.matchingCount,
           ravusQuestionsCount: stats.ravusQuestionsCount,
-          countsSig: JSON.stringify([
-            stats.categoryCounts,
-            stats.blindtestV2GenreCounts,
-            stats.difficultyCounts,
-          ]),
+          catCountsSig: JSON.stringify([stats.categoryCounts, stats.blindtestV2GenreCounts]),
+          diffCountsSig: JSON.stringify(stats.difficultyCounts),
         };
       }
     }
     if (full && isLobby) {
-      payload.chat = room.chat.slice(-80);
+      const chatLimit = room.players.size >= 50 ? 40 : 80;
+      payload.chat = room.chat.slice(-chatLimit);
     }
     if (isLobby && room.mode === 'streamer') {
       payload.winnerHistory = room.winnerHistory ?? [];
@@ -1409,7 +1411,7 @@ async function startServer() {
       if (payloadBytes >= WS_DEFLATE_THRESHOLD) {
         compressedPayloadBytes =
           recipients > 1
-            ? zlib.deflateRawSync(Buffer.from(jsonStr), { level: 4 }).length
+            ? zlib.deflateRawSync(Buffer.from(jsonStr), { level: 2 }).length
             : Math.round(payloadBytes * 0.65);
       } else {
         compressedPayloadBytes = payloadBytes;
@@ -1500,7 +1502,7 @@ async function startServer() {
       zlibDeflateOptions: {
         chunkSize: 1024,
         memLevel: 7,
-        level: 4,
+        level: 2,
       },
       zlibInflateOptions: {
         chunkSize: 10 * 1024,
@@ -2755,6 +2757,10 @@ async function startServer() {
       patch.hideStreamerChoice = next.hideStreamerChoice;
       changed = true;
     }
+    if (prev.hostAudioOnly !== next.hostAudioOnly) {
+      patch.hostAudioOnly = next.hostAudioOnly;
+      changed = true;
+    }
     if (prev.ravusMode !== next.ravusMode) {
       patch.ravusMode = next.ravusMode;
       changed = true;
@@ -2762,13 +2768,17 @@ async function startServer() {
     return changed ? patch : null;
   }
 
-  function broadcastSettingsUpdate(room: InternalRoom, includeCounts = true) {
+  function emitSettingsUpdateNow(room: InternalRoom, includeCounts = true) {
+    if (!rooms.has(room.code)) return;
     const stats = getCachedQuestionStats(room);
     const settingsPatch = diffRoomSettings(room.lastBroadcastSettings, room.settings);
     const prevMeta = room.lastBroadcastSettingsMeta;
-    const nextCountsSig = includeCounts
-      ? JSON.stringify([stats.categoryCounts, stats.blindtestV2GenreCounts, stats.difficultyCounts])
-      : (prevMeta?.countsSig ?? '');
+    const nextCatCountsSig = includeCounts
+      ? JSON.stringify([stats.categoryCounts, stats.blindtestV2GenreCounts])
+      : (prevMeta?.catCountsSig ?? '');
+    const nextDiffCountsSig = includeCounts
+      ? JSON.stringify(stats.difficultyCounts)
+      : (prevMeta?.diffCountsSig ?? '');
 
     const payload: RoomSettingsUpdatePayload = {};
     let hasChanges = false;
@@ -2793,9 +2803,12 @@ async function startServer() {
       payload.ravusQuestionsCount = stats.ravusQuestionsCount;
       hasChanges = true;
     }
-    if (includeCounts && (!prevMeta || prevMeta.countsSig !== nextCountsSig)) {
+    if (includeCounts && (!prevMeta || prevMeta.catCountsSig !== nextCatCountsSig)) {
       payload.categoryCounts = stats.categoryCounts;
       payload.blindtestV2GenreCounts = stats.blindtestV2GenreCounts;
+      hasChanges = true;
+    }
+    if (includeCounts && (!prevMeta || prevMeta.diffCountsSig !== nextDiffCountsSig)) {
       payload.difficultyCounts = stats.difficultyCounts;
       hasChanges = true;
     }
@@ -2808,10 +2821,32 @@ async function startServer() {
       useCustomBankOnly: room.useCustomBankOnly,
       availableQuestionsCount: stats.matchingCount,
       ravusQuestionsCount: stats.ravusQuestionsCount,
-      countsSig: nextCountsSig,
+      catCountsSig: nextCatCountsSig,
+      diffCountsSig: nextDiffCountsSig,
     };
 
     emitToRoom(room.code, 'room:settings', payload);
+  }
+
+  function broadcastSettingsUpdate(room: InternalRoom, includeCounts = true) {
+    if (room.players.size < 30 || room.mode === 'streamer') {
+      if (room.settingsBroadcastTimer) {
+        clearTimeout(room.settingsBroadcastTimer);
+        room.settingsBroadcastTimer = undefined;
+      }
+      room.pendingSettingsIncludeCounts = undefined;
+      emitSettingsUpdateNow(room, includeCounts);
+      return;
+    }
+    room.pendingSettingsIncludeCounts = Boolean(room.pendingSettingsIncludeCounts || includeCounts);
+    if (!room.settingsBroadcastTimer) {
+      room.settingsBroadcastTimer = setTimeout(() => {
+        room.settingsBroadcastTimer = undefined;
+        const withCounts = Boolean(room.pendingSettingsIncludeCounts);
+        room.pendingSettingsIncludeCounts = undefined;
+        emitSettingsUpdateNow(room, withCounts);
+      }, 260);
+    }
   }
 
   function emitPersonalStateToRoom(room: InternalRoom, opts?: { includeReveal?: boolean }) {
@@ -2873,6 +2908,11 @@ async function startServer() {
       room.chatBatchTimer = undefined;
     }
     room.pendingChatBatch = [];
+    if (room.settingsBroadcastTimer) {
+      clearTimeout(room.settingsBroadcastTimer);
+      room.settingsBroadcastTimer = undefined;
+    }
+    room.pendingSettingsIncludeCounts = undefined;
     if (room.twitchViewerPollTimer) {
       clearInterval(room.twitchViewerPollTimer);
       room.twitchViewerPollTimer = undefined;
@@ -2894,6 +2934,11 @@ async function startServer() {
       clearTimeout(room.questionProgressTimer);
       room.questionProgressTimer = undefined;
     }
+    if (room.settingsBroadcastTimer) {
+      clearTimeout(room.settingsBroadcastTimer);
+      room.settingsBroadcastTimer = undefined;
+    }
+    room.pendingSettingsIncludeCounts = undefined;
     if (room.chatBatchTimer) {
       clearTimeout(room.chatBatchTimer);
       room.chatBatchTimer = undefined;
@@ -3484,9 +3529,11 @@ async function startServer() {
     if (!room.pendingChatBatch) {
       room.pendingChatBatch = [];
     }
+    const maxBatch = room.players.size >= 150 ? 15 : 40;
+    const batchDelayMs = room.players.size >= 150 ? 550 : 220;
     room.pendingChatBatch.push(chatEntry);
-    if (room.pendingChatBatch.length > 60) {
-      room.pendingChatBatch = room.pendingChatBatch.slice(-40);
+    if (room.pendingChatBatch.length > maxBatch * 2) {
+      room.pendingChatBatch = room.pendingChatBatch.slice(-maxBatch);
     }
     if (!room.chatBatchTimer) {
       room.chatBatchTimer = setTimeout(() => {
@@ -3494,10 +3541,10 @@ async function startServer() {
         if (!rooms.has(room.code) || !room.pendingChatBatch || room.pendingChatBatch.length === 0) {
           return;
         }
-        const batch = room.pendingChatBatch.slice(-40);
+        const batch = room.pendingChatBatch.slice(-maxBatch);
         room.pendingChatBatch = [];
         emitToRoom(room.code, 'chat:batch', batch);
-      }, room.players.size >= 150 ? 320 : 220);
+      }, batchDelayMs);
     }
   }
 
@@ -4373,6 +4420,7 @@ async function startServer() {
         blindtestV2Genres: [...ALL_BLINDTEST_V2_GENRE_IDS],
         blindtestV2AnswerMode: 'mixed',
         blindtestV2GuessTarget: 'artist',
+        hostAudioOnly: false,
         ravusMode: false,
       },
       players,
@@ -4619,11 +4667,15 @@ async function startServer() {
     let currentRoomCode: string | null = null;
     let currentPlayerId: string | null = null;
     let lastChatAt = 0;
+    let lastSyncAt = 0;
 
     socket.emit('app:version', { buildId: SERVER_BUILD_ID });
 
     socket.on('room:sync', () => {
       if (!currentRoomCode || !currentPlayerId) return;
+      const now = Date.now();
+      if (now - lastSyncAt < 2000) return;
+      lastSyncAt = now;
       const room = rooms.get(currentRoomCode);
       if (!room) return;
       const player = room.players.get(currentPlayerId);
@@ -4770,6 +4822,7 @@ async function startServer() {
             blindtestV2Genres: [...ALL_BLINDTEST_V2_GENRE_IDS],
             blindtestV2AnswerMode: 'mixed',
             blindtestV2GuessTarget: 'artist',
+            hostAudioOnly: false,
             ravusMode: false,
           },
           players: new Map(),
@@ -5189,7 +5242,11 @@ async function startServer() {
           appendSystemChat(room, `${cleanNick} a rejoint la partie.`);
         }
         cb?.({ ok: true, code: room.code, playerId });
-        const joinedState = buildRoomState(room, { full: true, forPlayerId: playerId });
+        const joinedState = buildRoomState(room, {
+          full: true,
+          forPlayerId: playerId,
+          includeLobbyCounts: true,
+        });
         const joinedPlayer = room.players.get(playerId);
         if (joinedPlayer && joinedState.myPlayer) {
           joinedPlayer.lastSentMeSnapshot = { ...joinedState.myPlayer };
@@ -5280,6 +5337,9 @@ async function startServer() {
       }
       if (typeof partial.hideStreamerChoice === 'boolean') {
         room.settings.hideStreamerChoice = partial.hideStreamerChoice;
+      }
+      if (typeof partial.hostAudioOnly === 'boolean') {
+        room.settings.hostAudioOnly = room.mode === 'normal' ? partial.hostAudioOnly : false;
       }
       if (typeof partial.ravusMode === 'boolean') {
         room.settings.ravusMode = partial.ravusMode;
@@ -5511,7 +5571,15 @@ async function startServer() {
       if (!player) return;
 
       const now = Date.now();
-      if (!player.isHost && room.players.size > 25 && now - lastChatAt < 900) {
+      const chatCooldownMs =
+        room.players.size >= 200
+          ? 3500
+          : room.players.size >= 100
+            ? 2200
+            : room.players.size > 25
+              ? 900
+              : 0;
+      if (!player.isHost && chatCooldownMs > 0 && now - lastChatAt < chatCooldownMs) {
         return;
       }
       lastChatAt = now;

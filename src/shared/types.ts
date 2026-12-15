@@ -391,6 +391,7 @@ export interface RoomSettings {
   blindtestV2AnswerMode?: BlindtestV2AnswerMode;
   blindtestV2GuessTarget?: BlindtestV2GuessTarget;
   hideStreamerChoice?: boolean;
+  hostAudioOnly?: boolean;
   ravusMode?: boolean;
 }
 

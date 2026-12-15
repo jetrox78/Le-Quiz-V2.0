@@ -15,7 +15,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
-import React, { lazy, Suspense, useEffect, useMemo, useState } from 'react';
+import React, { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import {
   GUESS_LANGUAGE_CATEGORY,
   MATH_CATEGORY,
@@ -28,6 +28,7 @@ import type {
   RoomStatePayload,
   SanitizedQuestion,
 } from '../shared/types.ts';
+import { isLowPowerDevice } from '../utils/perfMode.ts';
 import { MathChalkboardFrame } from './MathOrderStage.tsx';
 import { QuestionMedia } from './QuestionMedia.tsx';
 
@@ -63,8 +64,6 @@ interface RevealStageProps {
   submittedOrderIds: string[] | null;
   submittedMapPin?: MapPinCoords | null;
   hasAnswered: boolean;
-  remainingSec: number;
-  remainingMs: number;
   onUpdateOrderDraft: (questionId: string, orderedIds: string[]) => void;
   onSubmitOrder: (orderedIds: string[]) => void;
   onNextQuestion: () => void;
@@ -131,6 +130,7 @@ function RevealExplanationImage({
       <img
         src={src}
         alt="Média explicatif de la réponse"
+        decoding="async"
         referrerPolicy="no-referrer"
         onError={() => setFailed(true)}
         className={isSquareCover ? 'h-full w-full object-cover' : 'h-full w-auto object-contain'}
@@ -144,6 +144,7 @@ function useAnimatedNumber(
   durationMs: number,
   enabled: boolean,
   animKey: string,
+  lowPower = false,
 ): number {
   const [value, setValue] = useState(() => (enabled ? 0 : target));
 
@@ -155,11 +156,18 @@ function useAnimatedNumber(
 
     let rafId = 0;
     const start = performance.now();
+    let lastDraw = 0;
+    const minFrameMs = lowPower ? 40 : 0;
     setValue(0);
 
     const tick = (now: number) => {
       const elapsed = now - start;
       const t = Math.min(1, elapsed / durationMs);
+      if (t < 1 && minFrameMs > 0 && now - lastDraw < minFrameMs) {
+        rafId = requestAnimationFrame(tick);
+        return;
+      }
+      lastDraw = now;
       const eased = 1 - Math.pow(1 - t, 3);
       setValue(Math.round(target * eased));
       if (t < 1) {
@@ -171,12 +179,103 @@ function useAnimatedNumber(
 
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
-  }, [target, durationMs, enabled, animKey]);
+  }, [target, durationMs, enabled, animKey, lowPower]);
 
   return value;
 }
 
-export function RevealStage({
+const RevealTopHairline = React.memo(function RevealTopHairline({
+  isAutoMode,
+  autoAdvanceAt,
+  serverTime,
+  prefersReducedMotion,
+  barColorClass,
+}: {
+  isAutoMode: boolean;
+  autoAdvanceAt: number | null;
+  serverTime: number;
+  prefersReducedMotion: boolean;
+  barColorClass: string;
+}) {
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const offsetRef = useRef(serverTime - Date.now());
+
+  useEffect(() => {
+    offsetRef.current = serverTime - Date.now();
+  }, [serverTime]);
+
+  useEffect(() => {
+    if (!isAutoMode || !autoAdvanceAt) return;
+    setNowMs(Date.now() + offsetRef.current);
+    const interval = setInterval(() => {
+      if (!document.hidden) {
+        setNowMs(Date.now() + offsetRef.current);
+      }
+    }, 300);
+    return () => clearInterval(interval);
+  }, [isAutoMode, autoAdvanceAt]);
+
+  const ratio =
+    isAutoMode && autoAdvanceAt
+      ? Math.max(0, Math.min(1, Math.max(0, autoAdvanceAt - nowMs) / 5500))
+      : 1;
+
+  return (
+    <div className="relative h-[3px] w-full overflow-hidden bg-white/[0.06]">
+      <motion.div
+        initial={prefersReducedMotion ? { scaleX: 1 } : { scaleX: 0 }}
+        animate={{ scaleX: ratio }}
+        transition={
+          !isAutoMode
+            ? { duration: 0.38, ease: EASE_OUT_EXPO }
+            : { duration: 0.12, ease: 'linear' }
+        }
+        style={{ transformOrigin: 'left' }}
+        className={`h-full w-full ${barColorClass}`}
+      />
+    </div>
+  );
+});
+
+const RevealAutoAdvancePill = React.memo(function RevealAutoAdvancePill({
+  autoAdvanceAt,
+  serverTime,
+}: {
+  autoAdvanceAt: number | null;
+  serverTime: number;
+}) {
+  const calcRemainingSec = () => {
+    if (!autoAdvanceAt) return 0;
+    const syncedNow = Date.now() + (serverTime - Date.now());
+    return Math.ceil(Math.max(0, autoAdvanceAt - syncedNow) / 1000);
+  };
+  const [sec, setSec] = useState(calcRemainingSec);
+  const offsetRef = useRef(serverTime - Date.now());
+
+  useEffect(() => {
+    offsetRef.current = serverTime - Date.now();
+    setSec(autoAdvanceAt ? Math.ceil(Math.max(0, autoAdvanceAt - (Date.now() + offsetRef.current)) / 1000) : 0);
+  }, [serverTime, autoAdvanceAt]);
+
+  useEffect(() => {
+    if (!autoAdvanceAt) return;
+    const interval = setInterval(() => {
+      if (document.hidden) return;
+      const next = Math.ceil(Math.max(0, autoAdvanceAt - (Date.now() + offsetRef.current)) / 1000);
+      setSec((prev) => (prev === next ? prev : next));
+    }, 250);
+    return () => clearInterval(interval);
+  }, [autoAdvanceAt]);
+
+  return (
+    <div className="flex items-center gap-2 rounded-lg border border-white/10 bg-[#080B14] px-3 py-1.5 font-mono text-xs font-semibold tabular-nums text-amber-300">
+      <Timer className="h-3.5 w-3.5 text-amber-400" />
+      <span>Suite dans {sec}s</span>
+    </div>
+  );
+});
+
+export const RevealStage = React.memo(function RevealStage({
   room,
   question,
   reveal,
@@ -190,8 +289,6 @@ export function RevealStage({
   submittedOrderIds,
   submittedMapPin,
   hasAnswered,
-  remainingSec,
-  remainingMs,
   onUpdateOrderDraft,
   onSubmitOrder,
   onNextQuestion,
@@ -199,6 +296,7 @@ export function RevealStage({
   onListRevealResults,
 }: RevealStageProps) {
   const prefersReducedMotion = Boolean(useReducedMotion());
+  const [isMobilePerf] = useState(() => isLowPowerDevice());
 
   const hasExplanationMedia = Boolean(
     reveal.explanationMediaType &&
@@ -320,29 +418,27 @@ export function RevealStage({
 
   const fastest = reveal.fastestResponder ?? null;
   const maxQuestionMs = Math.max(1000, (room.settings?.timePerQuestion ?? 20) * 1000);
-  const autoAdvanceTotalMs = 5500;
-  const autoAdvanceRatio =
-    room.settings?.advanceMode !== 'manual' && reveal.autoAdvanceAt
-      ? Math.max(0, Math.min(1, remainingMs / autoAdvanceTotalMs))
-      : 0;
 
   const animatedMyPoints = useAnimatedNumber(
     myRevealResult?.pointsEarned ?? 0,
     420,
     !prefersReducedMotion && Boolean(myRevealResult?.pointsEarned),
     `${reveal.questionId}-me`,
+    isMobilePerf,
   );
   const animatedFastestMs = useAnimatedNumber(
     fastest?.responseTimeMs ?? 0,
     460,
     !prefersReducedMotion && Boolean(fastest),
     `${reveal.questionId}-fast-${fastest?.playerId ?? ''}`,
+    isMobilePerf,
   );
   const animatedFastestPoints = useAnimatedNumber(
     fastest?.pointsEarned ?? 0,
     400,
     !prefersReducedMotion && Boolean(fastest),
     `${reveal.questionId}-fastpts-${fastest?.playerId ?? ''}`,
+    isMobilePerf,
   );
 
   // Verdict computation
@@ -419,32 +515,21 @@ export function RevealStage({
       } relative overflow-hidden rounded-2xl`}
     >
       {/* Top Animated Verdict Progress / Accent Hairline */}
-      <div className="relative h-[3px] w-full overflow-hidden bg-white/[0.06]">
-        <motion.div
-          initial={prefersReducedMotion ? { scaleX: 1 } : { scaleX: 0 }}
-          animate={{
-            scaleX:
-              room.settings?.advanceMode !== 'manual' && reveal.autoAdvanceAt
-                ? autoAdvanceRatio
-                : 1,
-          }}
-          transition={
-            room.settings?.advanceMode === 'manual'
-              ? { duration: 0.38, ease: EASE_OUT_EXPO }
-              : { duration: 0.12, ease: 'linear' }
-          }
-          style={{ transformOrigin: 'left' }}
-          className={`h-full w-full ${
-            !hasPersonalResult
-              ? isStreamerMode
-                ? 'bg-[#9146FF]'
-                : 'bg-amber-400'
-              : isRoundWin
-                ? 'bg-emerald-400'
-                : 'bg-rose-500'
-          }`}
-        />
-      </div>
+      <RevealTopHairline
+        isAutoMode={room.settings?.advanceMode !== 'manual'}
+        autoAdvanceAt={reveal.autoAdvanceAt ?? null}
+        serverTime={room.serverTime}
+        prefersReducedMotion={prefersReducedMotion}
+        barColorClass={
+          !hasPersonalResult
+            ? isStreamerMode
+              ? 'bg-[#9146FF]'
+              : 'bg-amber-400'
+            : isRoundWin
+              ? 'bg-emerald-400'
+              : 'bg-rose-500'
+        }
+      />
 
       {/* BAND 1: Stage Verdict Header + Primary Next-Question Action */}
       <div className="flex flex-col gap-3 border-b border-white/[0.08] px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between sm:gap-4 sm:px-6 sm:py-4">
@@ -557,10 +642,10 @@ export function RevealStage({
               </span>
             )
           ) : (
-            <div className="flex items-center gap-2 rounded-lg border border-white/10 bg-[#080B14] px-3 py-1.5 font-mono text-xs font-semibold tabular-nums text-amber-300">
-              <Timer className="h-3.5 w-3.5 text-amber-400" />
-              <span>Suite dans {remainingSec}s</span>
-            </div>
+            <RevealAutoAdvancePill
+              autoAdvanceAt={reveal.autoAdvanceAt ?? null}
+              serverTime={room.serverTime}
+            />
           )}
         </div>
       </div>
@@ -907,6 +992,7 @@ export function RevealStage({
                           <img
                             src={fastest.avatarUrl}
                             alt={fastest.nickname}
+                            decoding="async"
                             referrerPolicy="no-referrer"
                             onError={(e) => {
                               if (e.currentTarget.dataset.fallback) return;
@@ -1305,6 +1391,7 @@ export function RevealStage({
                           <img
                             src={avatarSrc}
                             alt=""
+                            decoding="async"
                             referrerPolicy="no-referrer"
                             onError={(e) => {
                               if (e.currentTarget.dataset.fallback) {
@@ -1416,4 +1503,4 @@ export function RevealStage({
       </div>
     </motion.div>
   );
-}
+});

@@ -1,7 +1,8 @@
 import { Check, Crown, Flame, Trophy, X } from 'lucide-react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
-import { memo, useMemo } from 'react';
+import { memo, useMemo, useState } from 'react';
 import type { PlayerInfo, RoomPhase } from '../shared/types.ts';
+import { isLowPowerDevice } from '../utils/perfMode.ts';
 
 interface LeaderboardPanelProps {
   players: PlayerInfo[];
@@ -37,6 +38,7 @@ export const LeaderboardPanel = memo(function LeaderboardPanel({
   streamerMode = false,
 }: LeaderboardPanelProps) {
   const prefersReducedMotion = Boolean(useReducedMotion());
+  const [isMobilePerf] = useState(() => isLowPowerDevice());
 
   const { top10, leaderScore, myPlayer, myRank, isMeInTop10 } = useMemo(() => {
     const sorted = [...players].sort((a, b) => {
@@ -60,7 +62,8 @@ export const LeaderboardPanel = memo(function LeaderboardPanel({
     };
   }, [players, myPlayerProp, currentPlayerId]);
 
-  const useMotionLayout = !prefersReducedMotion && top10.length <= 10;
+  const useMotionLayout =
+    phase === 'REVEAL' && !prefersReducedMotion && !isMobilePerf && top10.length <= 10;
 
   const renderPlayerRow = (player: PlayerInfo, rank: number, animateLayout: boolean) => {
     const isMe = player.id === currentPlayerId;
@@ -124,6 +127,7 @@ export const LeaderboardPanel = memo(function LeaderboardPanel({
             <img
               src={avatarSrc}
               alt=""
+              decoding="async"
               referrerPolicy="no-referrer"
               onError={(e) => {
                 if (e.currentTarget.dataset.fallback) {

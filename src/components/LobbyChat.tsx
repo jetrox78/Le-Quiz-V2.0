@@ -11,7 +11,112 @@ interface LobbyChatProps {
   streamerChannel?: string;
 }
 
-export function LobbyChat({
+interface LobbyChatMessagesProps {
+  messages: ChatMessage[];
+  currentPlayerId: string;
+  skipItemAnimation: boolean;
+  streamerMode: boolean;
+}
+
+const LobbyChatMessages = React.memo(function LobbyChatMessages({
+  messages,
+  currentPlayerId,
+  skipItemAnimation,
+  streamerMode,
+}: LobbyChatMessagesProps) {
+  const listRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const el = listRef.current;
+    if (el) {
+      el.scrollTop = el.scrollHeight;
+    }
+  }, [messages.length, messages[messages.length - 1]?.id]);
+
+  return (
+    <div ref={listRef} className="flex-1 space-y-2.5 overflow-y-auto px-4 py-3.5 text-sm sm:px-5">
+      {messages.length === 0 && (
+        <p className="py-10 text-center text-xs text-slate-500">
+          {streamerMode
+            ? 'Les messages de votre chat Twitch apparaîtront ici en direct.'
+            : 'Dites bonjour en attendant le lancement !'}
+        </p>
+      )}
+
+      {messages.map((msg) => {
+        if (msg.system) {
+          if (skipItemAnimation) {
+            return (
+              <div key={msg.id} className="text-xs italic text-[#ADADB8]/80">
+                {msg.text}
+              </div>
+            );
+          }
+          return (
+            <motion.div
+              key={msg.id}
+              initial={{ opacity: 0, x: -6 }}
+              animate={{ opacity: 1, x: 0 }}
+              transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
+              className="text-xs italic text-[#ADADB8]/80"
+            >
+              {msg.text}
+            </motion.div>
+          );
+        }
+
+        const isMe = msg.playerId === currentPlayerId;
+        const content = (
+          <>
+            {msg.fromTwitch && (
+              <span className="mr-1.5 inline-block rounded bg-[#9146FF]/20 px-1.5 py-0.5 align-middle font-mono text-[9px] font-bold uppercase tracking-wider text-[#C4B5FD]">
+                Twitch
+              </span>
+            )}
+            <span
+              className={`font-semibold ${
+                msg.isHost
+                  ? 'text-amber-400'
+                  : msg.fromTwitch
+                    ? 'text-[#A970FF]'
+                    : isMe
+                      ? 'text-sky-400'
+                      : 'text-[#EFEFF1]'
+              }`}
+            >
+              {msg.nickname}
+              {msg.isHost ? ' (Hôte)' : ''}
+            </span>
+            <span className="text-slate-500"> : </span>
+            <span className="text-[#DADAE2]">{msg.text}</span>
+          </>
+        );
+
+        if (skipItemAnimation) {
+          return (
+            <div key={msg.id} className="leading-snug break-words">
+              {content}
+            </div>
+          );
+        }
+
+        return (
+          <motion.div
+            key={msg.id}
+            initial={{ opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
+            className="leading-snug break-words"
+          >
+            {content}
+          </motion.div>
+        );
+      })}
+    </div>
+  );
+});
+
+export const LobbyChat = React.memo(function LobbyChat({
   messages,
   currentPlayerId,
   onSendMessage,
@@ -20,19 +125,11 @@ export function LobbyChat({
 }: LobbyChatProps) {
   const prefersReducedMotion = Boolean(useReducedMotion());
   const [draft, setDraft] = useState('');
-  const listRef = useRef<HTMLDivElement>(null);
 
   const nonSystemCount = useMemo(
     () => messages.reduce((acc, m) => (m.system ? acc : acc + 1), 0),
     [messages],
   );
-
-  useEffect(() => {
-    const el = listRef.current;
-    if (el) {
-      el.scrollTop = el.scrollHeight;
-    }
-  }, [messages.length, messages[messages.length - 1]?.id]);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -63,85 +160,12 @@ export function LobbyChat({
         </span>
       </div>
 
-      <div ref={listRef} className="flex-1 space-y-2.5 overflow-y-auto px-4 py-3.5 text-sm sm:px-5">
-        {messages.length === 0 && (
-          <p className="py-10 text-center text-xs text-slate-500">
-            {streamerMode
-              ? 'Les messages de votre chat Twitch apparaîtront ici en direct.'
-              : 'Dites bonjour en attendant le lancement !'}
-          </p>
-        )}
-
-        {messages.map((msg) => {
-          if (msg.system) {
-            if (skipItemAnimation) {
-              return (
-                <div key={msg.id} className="text-xs italic text-[#ADADB8]/80">
-                  {msg.text}
-                </div>
-              );
-            }
-            return (
-              <motion.div
-                key={msg.id}
-                initial={{ opacity: 0, x: -6 }}
-                animate={{ opacity: 1, x: 0 }}
-                transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
-                className="text-xs italic text-[#ADADB8]/80"
-              >
-                {msg.text}
-              </motion.div>
-            );
-          }
-
-          const isMe = msg.playerId === currentPlayerId;
-          const content = (
-            <>
-              {msg.fromTwitch && (
-                <span className="mr-1.5 inline-block rounded bg-[#9146FF]/20 px-1.5 py-0.5 align-middle font-mono text-[9px] font-bold uppercase tracking-wider text-[#C4B5FD]">
-                  Twitch
-                </span>
-              )}
-              <span
-                className={`font-semibold ${
-                  msg.isHost
-                    ? 'text-amber-400'
-                    : msg.fromTwitch
-                      ? 'text-[#A970FF]'
-                      : isMe
-                        ? 'text-sky-400'
-                        : 'text-[#EFEFF1]'
-                }`}
-              >
-                {msg.nickname}
-                {msg.isHost ? ' (Hôte)' : ''}
-              </span>
-              <span className="text-slate-500"> : </span>
-              <span className="text-[#DADAE2]">{msg.text}</span>
-            </>
-          );
-
-          if (skipItemAnimation) {
-            return (
-              <div key={msg.id} className="leading-snug break-words">
-                {content}
-              </div>
-            );
-          }
-
-          return (
-            <motion.div
-              key={msg.id}
-              initial={{ opacity: 0, y: 6 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
-              className="leading-snug break-words"
-            >
-              {content}
-            </motion.div>
-          );
-        })}
-      </div>
+      <LobbyChatMessages
+        messages={messages}
+        currentPlayerId={currentPlayerId}
+        skipItemAnimation={skipItemAnimation}
+        streamerMode={streamerMode}
+      />
 
       <form
         onSubmit={handleSubmit}
@@ -182,4 +206,4 @@ export function LobbyChat({
       </form>
     </div>
   );
-}
+});

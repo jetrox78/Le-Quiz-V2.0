@@ -119,6 +119,12 @@ export const QuestionMedia = React.memo(function QuestionMedia({
   pausedRef.current = paused;
   const seekingTimeRef = useRef<number | null>(seekingTime);
   seekingTimeRef.current = seekingTime;
+  const currentTimeRef = useRef(currentTime);
+  const durationRef = useRef(duration);
+  durationRef.current = duration;
+  const lastDisplayedSecRef = useRef(-1);
+  const canvasSizeRef = useRef<{ width: number; height: number }>({ width: 0, height: 0 });
+  const drawFrameOnceRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
     const el = audioRef.current;
@@ -146,6 +152,9 @@ export const QuestionMedia = React.memo(function QuestionMedia({
     setAudioBlocked(false);
     setCurrentTime(0);
     setDuration(0);
+    currentTimeRef.current = 0;
+    durationRef.current = 0;
+    lastDisplayedSecRef.current = -1;
     setSeekingTime(null);
     setHoverInfo(null);
     hoverRatioRef.current = null;
@@ -188,18 +197,25 @@ export const QuestionMedia = React.memo(function QuestionMedia({
     };
     const onTimeUpdate = () => {
       if (!disposed && seekingTimeRef.current === null) {
-        setCurrentTime(el.currentTime);
+        currentTimeRef.current = el.currentTime;
+        const wholeSec = Math.floor(el.currentTime);
+        if (wholeSec !== lastDisplayedSecRef.current) {
+          lastDisplayedSecRef.current = wholeSec;
+          setCurrentTime(el.currentTime);
+        }
       }
     };
     const onLoadedMetadata = () => {
       if (disposed) return;
       if (Number.isFinite(el.duration) && el.duration > 0) {
+        durationRef.current = el.duration;
         setDuration(el.duration);
       }
       setAudioLoading(false);
     };
     const onDurationChange = () => {
       if (!disposed && Number.isFinite(el.duration) && el.duration > 0) {
+        durationRef.current = el.duration;
         setDuration(el.duration);
       }
     };
@@ -353,6 +369,14 @@ export const QuestionMedia = React.memo(function QuestionMedia({
     const shouldAnimate = (playing || audioLoading) && !prefersReducedMotion;
     const minFrameMs = isMobilePerf ? 42 : 16;
 
+    const measureCanvas = () => {
+      const rect = canvas.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        canvasSizeRef.current = { width: rect.width, height: rect.height };
+      }
+    };
+    measureCanvas();
+
     const drawFrame = (ts: number) => {
       if (shouldAnimate && document.hidden) return;
       if (shouldAnimate && lastDrawTs > 0 && ts - lastDrawTs < minFrameMs) {
@@ -361,10 +385,13 @@ export const QuestionMedia = React.memo(function QuestionMedia({
       }
       lastDrawTs = ts;
 
-      const rect = canvas.getBoundingClientRect();
+      if (canvasSizeRef.current.width <= 0 || canvasSizeRef.current.height <= 0) {
+        measureCanvas();
+      }
+      const cachedSize = canvasSizeRef.current;
       const dpr = Math.min(window.devicePixelRatio || 1, isMobilePerf ? 1 : 2);
-      const targetW = Math.max(220, Math.round(rect.width * dpr));
-      const targetH = Math.max(44, Math.round(rect.height * dpr));
+      const targetW = Math.max(220, Math.round(cachedSize.width * dpr));
+      const targetH = Math.max(44, Math.round(cachedSize.height * dpr));
       if (canvas.width !== targetW || canvas.height !== targetH) {
         canvas.width = targetW;
         canvas.height = targetH;
@@ -374,14 +401,21 @@ export const QuestionMedia = React.memo(function QuestionMedia({
       const h = canvas.height;
       ctx2d.clearRect(0, 0, w, h);
 
-      const effectiveDuration = duration > 0 ? duration : 1;
-      const shownTime = seekingTime !== null ? seekingTime : currentTime;
+      const liveDuration = durationRef.current;
+      const effectiveDuration = liveDuration > 0 ? liveDuration : 1;
+      const liveAudioTime =
+        playing && audioRef.current && Number.isFinite(audioRef.current.currentTime)
+          ? audioRef.current.currentTime
+          : currentTimeRef.current;
+      const shownTime = seekingTimeRef.current !== null ? seekingTimeRef.current : liveAudioTime;
       const progress = Math.max(0, Math.min(1, shownTime / effectiveDuration));
 
       const bars = smoothedBarsRef.current;
       const peaks = peakBarsRef.current;
       const tSec = ts / 1000;
-      const volScale = muted ? 0.25 : 0.35 + volume * 0.65;
+      const liveMuted = mutedRef.current;
+      const liveVolume = volumeRef.current;
+      const volScale = liveMuted ? 0.25 : 0.35 + liveVolume * 0.65;
       let maxDelta = 0;
 
       for (let i = 0; i < BAR_COUNT; i++) {
@@ -494,14 +528,14 @@ export const QuestionMedia = React.memo(function QuestionMedia({
       }
 
       // Hover preview vertical guide
-      if (hoverRatio !== null && duration > 0) {
+      if (hoverRatio !== null && liveDuration > 0) {
         const hoverX = Math.max(1 * dpr, Math.min(w - 1 * dpr, hoverRatio * w));
         ctx2d.fillStyle = 'rgba(255, 255, 255, 0.45)';
         ctx2d.fillRect(hoverX - 0.75 * dpr, 4 * dpr, 1.5 * dpr, h - 8 * dpr);
       }
 
       // Active playhead marker line
-      if (duration > 0) {
+      if (liveDuration > 0) {
         const headX = Math.max(1.5 * dpr, Math.min(w - 1.5 * dpr, progress * w));
         ctx2d.fillStyle = '#FFFFFF';
         ctx2d.fillRect(headX - 1 * dpr, 3 * dpr, 2 * dpr, h - 6 * dpr);
@@ -515,6 +549,41 @@ export const QuestionMedia = React.memo(function QuestionMedia({
       }
     };
 
+    drawFrameOnceRef.current = () => {
+      if (!shouldAnimate) {
+        cancelAnimationFrame(rafId);
+        rafId = requestAnimationFrame(drawFrame);
+      }
+    };
+
+    const handleResize = () => {
+      measureCanvas();
+      if (!shouldAnimate) {
+        cancelAnimationFrame(rafId);
+        rafId = requestAnimationFrame(drawFrame);
+      }
+    };
+
+    let resizeObserver: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      resizeObserver = new ResizeObserver((entries) => {
+        const entry = entries[0];
+        if (entry && entry.contentRect.width > 0 && entry.contentRect.height > 0) {
+          canvasSizeRef.current = {
+            width: entry.contentRect.width,
+            height: entry.contentRect.height,
+          };
+          if (!shouldAnimate) {
+            cancelAnimationFrame(rafId);
+            rafId = requestAnimationFrame(drawFrame);
+          }
+        }
+      });
+      resizeObserver.observe(canvas);
+    } else {
+      window.addEventListener('resize', handleResize);
+    }
+
     const handleVisibility = () => {
       if (!shouldAnimate) return;
       cancelAnimationFrame(rafId);
@@ -527,19 +596,16 @@ export const QuestionMedia = React.memo(function QuestionMedia({
     document.addEventListener('visibilitychange', handleVisibility);
     rafId = requestAnimationFrame(drawFrame);
     return () => {
+      drawFrameOnceRef.current = null;
       cancelAnimationFrame(rafId);
+      resizeObserver?.disconnect();
+      window.removeEventListener('resize', handleResize);
       document.removeEventListener('visibilitychange', handleVisibility);
     };
   }, [
     mediaType,
     playing,
     audioLoading,
-    currentTime,
-    seekingTime,
-    hoverInfo?.pct,
-    duration,
-    volume,
-    muted,
     streamerMode,
     prefersReducedMotion,
     isMobilePerf,
@@ -560,6 +626,7 @@ export const QuestionMedia = React.memo(function QuestionMedia({
             src={mediaUrl}
             alt={variant === 'reveal' ? 'Média explicatif de la réponse' : 'Illustration de la question'}
             referrerPolicy="no-referrer"
+            decoding="async"
             onError={() => setImgError(true)}
             className={`mx-auto w-full object-contain ${compact ? 'max-h-[155px] sm:max-h-[175px]' : 'max-h-[300px]'}`}
           />
@@ -613,7 +680,10 @@ export const QuestionMedia = React.memo(function QuestionMedia({
           // ignore InvalidStateError on unready mobile stream
         }
       }
+      currentTimeRef.current = 0;
+      lastDisplayedSecRef.current = 0;
       setCurrentTime(0);
+      drawFrameOnceRef.current?.();
       el.play()
         .then(() => {
           el.dataset.unlocked = '1';
@@ -657,7 +727,10 @@ export const QuestionMedia = React.memo(function QuestionMedia({
       const clamped = Math.max(0, Math.min(duration, nextTime));
       try {
         el.currentTime = clamped;
+        currentTimeRef.current = clamped;
+        lastDisplayedSecRef.current = Math.floor(clamped);
         setCurrentTime(clamped);
+        drawFrameOnceRef.current?.();
       } catch {
         // ignore seek errors before metadata/media ready
       }
@@ -681,6 +754,7 @@ export const QuestionMedia = React.memo(function QuestionMedia({
       const ratio = computeCanvasRatio(e.clientX, e.currentTarget);
       if (ratio !== null) {
         const nextSec = ratio * duration;
+        seekingTimeRef.current = nextSec;
         setSeekingTime(nextSec);
         seekTo(nextSec);
       }
@@ -694,8 +768,11 @@ export const QuestionMedia = React.memo(function QuestionMedia({
         setHoverInfo({ pct: ratio * 100, timeSec: ratio * duration });
         if (draggingCanvasRef.current) {
           const nextSec = ratio * duration;
+          seekingTimeRef.current = nextSec;
           setSeekingTime(nextSec);
           seekTo(nextSec);
+        } else {
+          drawFrameOnceRef.current?.();
         }
       }
     };
@@ -703,7 +780,9 @@ export const QuestionMedia = React.memo(function QuestionMedia({
     const handleCanvasPointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
       if (draggingCanvasRef.current) {
         draggingCanvasRef.current = false;
+        seekingTimeRef.current = null;
         setSeekingTime(null);
+        drawFrameOnceRef.current?.();
         try {
           e.currentTarget.releasePointerCapture(e.pointerId);
         } catch {
@@ -717,8 +796,10 @@ export const QuestionMedia = React.memo(function QuestionMedia({
       setHoverInfo(null);
       if (draggingCanvasRef.current) {
         draggingCanvasRef.current = false;
+        seekingTimeRef.current = null;
         setSeekingTime(null);
       }
+      drawFrameOnceRef.current?.();
     };
 
     const handleVolumeChange = (nextVol: number) => {

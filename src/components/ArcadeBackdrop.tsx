@@ -52,9 +52,14 @@ export function ArcadeBackdrop({
 
     let animId = 0;
     let lastDrawTs = 0;
+    let resizeTimer: ReturnType<typeof setTimeout> | null = null;
+    let lastW = window.innerWidth;
+    let lastH = window.innerHeight;
     const resize = () => {
-      canvas.width = window.innerWidth;
-      canvas.height = window.innerHeight;
+      lastW = window.innerWidth;
+      lastH = window.innerHeight;
+      canvas.width = lastW;
+      canvas.height = lastH;
     };
     resize();
 
@@ -274,8 +279,17 @@ export function ArcadeBackdrop({
     };
 
     const handleResize = () => {
-      resize();
-      if (staticOnly) drawStaticOnce();
+      if (resizeTimer) clearTimeout(resizeTimer);
+      resizeTimer = setTimeout(() => {
+        resizeTimer = null;
+        const nextW = window.innerWidth;
+        const nextH = window.innerHeight;
+        if (staticOnly && nextW === lastW && Math.abs(nextH - lastH) < 90) {
+          return;
+        }
+        resize();
+        if (staticOnly) drawStaticOnce();
+      }, 150);
     };
 
     const handleVisibility = () => {
@@ -298,6 +312,7 @@ export function ArcadeBackdrop({
 
     return () => {
       cancelAnimationFrame(animId);
+      if (resizeTimer) clearTimeout(resizeTimer);
       window.removeEventListener('resize', handleResize);
       document.removeEventListener('visibilitychange', handleVisibility);
     };

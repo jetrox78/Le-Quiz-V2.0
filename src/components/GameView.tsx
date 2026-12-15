@@ -65,6 +65,169 @@ const OPTION_ACCENTS = [
   'border-rose-500/35 hover:border-rose-400 hover:bg-rose-500/12',
 ];
 
+const QuestionTimerHud = React.memo(function QuestionTimerHud({
+  questionStartedAt,
+  questionEndsAt,
+  serverTime,
+  defaultTimeSec,
+  isStreamerMode,
+  isMobilePerf,
+  prefersReducedMotion,
+  hasAnswered,
+}: {
+  questionStartedAt: number | null;
+  questionEndsAt: number | null;
+  serverTime: number;
+  defaultTimeSec: number;
+  isStreamerMode: boolean;
+  isMobilePerf: boolean;
+  prefersReducedMotion: boolean;
+  hasAnswered: boolean;
+}) {
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const clockOffsetRef = useRef(serverTime - Date.now());
+  const lastSecondTickRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    clockOffsetRef.current = serverTime - Date.now();
+  }, [serverTime]);
+
+  useEffect(() => {
+    lastSecondTickRef.current = null;
+  }, [questionStartedAt, questionEndsAt]);
+
+  useEffect(() => {
+    const tickMs = isMobilePerf ? 200 : 120;
+    setNowMs(Date.now() + clockOffsetRef.current);
+    const interval = setInterval(() => {
+      if (!document.hidden) {
+        setNowMs(Date.now() + clockOffsetRef.current);
+      }
+    }, tickMs);
+    return () => clearInterval(interval);
+  }, [isMobilePerf, questionEndsAt]);
+
+  const remainingMs = questionEndsAt ? Math.max(0, questionEndsAt - nowMs) : 0;
+  const remainingSec = Math.ceil(remainingMs / 1000);
+  const totalQuestionMs =
+    questionEndsAt && questionStartedAt
+      ? Math.max(1000, questionEndsAt - questionStartedAt)
+      : defaultTimeSec * 1000;
+  const timerRatio = totalQuestionMs > 0 ? Math.max(0, Math.min(1, remainingMs / totalQuestionMs)) : 0;
+  const isUrgent = remainingSec <= 5;
+
+  useEffect(() => {
+    if (hasAnswered) return;
+    if (remainingSec > 0 && remainingSec <= 3 && lastSecondTickRef.current !== remainingSec) {
+      lastSecondTickRef.current = remainingSec;
+      soundFx.playTick(true);
+    }
+  }, [remainingSec, hasAnswered]);
+
+  const ringCircumference = 2 * Math.PI * 18;
+  const ringOffset = ringCircumference * (1 - timerRatio);
+
+  return (
+    <motion.div
+      animate={
+        isUrgent && !prefersReducedMotion && !isMobilePerf
+          ? { scale: [1, 1.05, 1] }
+          : { scale: 1 }
+      }
+      transition={
+        isUrgent && !prefersReducedMotion && !isMobilePerf
+          ? { duration: 0.75, repeat: Infinity, ease: 'easeInOut' }
+          : { duration: 0.15 }
+      }
+      className="flex items-center gap-2 pl-0.5"
+    >
+      <svg className="h-8 w-8 -rotate-90 sm:h-9 sm:w-9" viewBox="0 0 44 44" aria-hidden="true">
+        <circle
+          cx="22"
+          cy="22"
+          r="18"
+          fill="none"
+          stroke={isStreamerMode ? 'rgba(145, 70, 255, 0.2)' : 'rgba(255,255,255,0.1)'}
+          strokeWidth="3.5"
+        />
+        <circle
+          cx="22"
+          cy="22"
+          r="18"
+          fill="none"
+          stroke={isUrgent ? '#F43F5E' : isStreamerMode ? '#A970FF' : '#FBBF24'}
+          strokeWidth="3.5"
+          strokeLinecap="round"
+          strokeDasharray={ringCircumference}
+          strokeDashoffset={ringOffset}
+          className="transition-[stroke-dashoffset,stroke] duration-100"
+        />
+      </svg>
+      <span
+        className={`min-w-[2.2rem] text-right font-mono text-base font-extrabold tabular-nums sm:text-lg ${
+          isUrgent ? 'text-rose-400' : 'text-white'
+        }`}
+      >
+        {remainingSec}s
+      </span>
+    </motion.div>
+  );
+});
+
+const QuestionTimerRail = React.memo(function QuestionTimerRail({
+  questionStartedAt,
+  questionEndsAt,
+  serverTime,
+  defaultTimeSec,
+  isStreamerMode,
+  isMobilePerf,
+}: {
+  questionStartedAt: number | null;
+  questionEndsAt: number | null;
+  serverTime: number;
+  defaultTimeSec: number;
+  isStreamerMode: boolean;
+  isMobilePerf: boolean;
+}) {
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const clockOffsetRef = useRef(serverTime - Date.now());
+
+  useEffect(() => {
+    clockOffsetRef.current = serverTime - Date.now();
+  }, [serverTime]);
+
+  useEffect(() => {
+    const tickMs = isMobilePerf ? 200 : 120;
+    setNowMs(Date.now() + clockOffsetRef.current);
+    const interval = setInterval(() => {
+      if (!document.hidden) {
+        setNowMs(Date.now() + clockOffsetRef.current);
+      }
+    }, tickMs);
+    return () => clearInterval(interval);
+  }, [isMobilePerf, questionEndsAt]);
+
+  const remainingMs = questionEndsAt ? Math.max(0, questionEndsAt - nowMs) : 0;
+  const remainingSec = Math.ceil(remainingMs / 1000);
+  const totalQuestionMs =
+    questionEndsAt && questionStartedAt
+      ? Math.max(1000, questionEndsAt - questionStartedAt)
+      : defaultTimeSec * 1000;
+  const timerRatio = totalQuestionMs > 0 ? Math.max(0, Math.min(1, remainingMs / totalQuestionMs)) : 0;
+  const isUrgent = remainingSec <= 5;
+
+  return (
+    <div className="relative h-[3px] w-full overflow-hidden bg-white/[0.06]">
+      <div
+        className={`relative h-full w-full origin-left transition-transform duration-100 ${
+          isUrgent ? 'bg-rose-500' : isStreamerMode ? 'bg-[#9146FF]' : 'bg-amber-400'
+        }`}
+        style={{ transform: `scaleX(${timerRatio})` }}
+      />
+    </div>
+  );
+});
+
 export function GameView({
   room,
   currentPlayerId,
@@ -91,12 +254,11 @@ export function GameView({
   const [freeDraft, setFreeDraft] = useState('');
   const [submittedFreeText, setSubmittedFreeText] = useState<string | null>(null);
   const [submittedOrderIds, setSubmittedOrderIds] = useState<string[] | null>(null);
-  const [draftOrderIds, setDraftOrderIds] = useState<string[] | null>(null);
+  const draftOrderIdsRef = useRef<{ questionId: string; ids: string[] } | null>(null);
   const [submittedMapPin, setSubmittedMapPin] = useState<MapPinCoords | null>(null);
   const [skipping, setSkipping] = useState(false);
-  const [nowMs, setNowMs] = useState(() => Date.now());
+  const [isClosingSoon, setIsClosingSoon] = useState(false);
   const clockOffsetRef = useRef(0);
-  const lastSecondTickRef = useRef<number | null>(null);
   const revealedQuestionIdRef = useRef<string | null>(null);
 
   useEffect(() => {
@@ -109,10 +271,10 @@ export function GameView({
     setFreeDraft('');
     setSubmittedFreeText(null);
     setSubmittedOrderIds(null);
-    setDraftOrderIds(null);
+    draftOrderIdsRef.current = null;
     setSubmittedMapPin(null);
     setSkipping(false);
-    lastSecondTickRef.current = null;
+    setIsClosingSoon(false);
     if (room.phase === 'QUESTION') {
       soundFx.playQuestionStart();
     }
@@ -140,50 +302,22 @@ export function GameView({
   }, [room.phase, reveal, myRevealResult]);
 
   useEffect(() => {
-    if (room.phase !== 'QUESTION' && room.phase !== 'REVEAL') {
+    if (room.phase !== 'QUESTION' || !room.questionEndsAt) {
+      setIsClosingSoon(false);
       return;
     }
-    const tickMs =
-      room.phase === 'REVEAL'
-        ? 300
-        : isMobilePerf
-          ? 200
-          : 120;
-    const interval = setInterval(() => {
-      if (!document.hidden) {
-        setNowMs(Date.now() + clockOffsetRef.current);
-      }
-    }, tickMs);
-    return () => clearInterval(interval);
-  }, [room.phase, isMobilePerf]);
-
-  const remainingMs = useMemo(() => {
-    if (room.phase === 'QUESTION' && room.questionEndsAt) {
-      return Math.max(0, room.questionEndsAt - nowMs);
+    const nowSynced = Date.now() + clockOffsetRef.current;
+    const delayMs = Math.max(0, room.questionEndsAt - 900 - nowSynced);
+    if (delayMs === 0) {
+      setIsClosingSoon(true);
+      return;
     }
-    if (room.phase === 'REVEAL' && reveal?.autoAdvanceAt) {
-      return Math.max(0, reveal.autoAdvanceAt - nowMs);
-    }
-    return 0;
-  }, [room.phase, room.questionEndsAt, reveal?.autoAdvanceAt, nowMs]);
-
-  const remainingSec = Math.ceil(remainingMs / 1000);
-  const totalQuestionMs =
-    room.questionEndsAt && room.questionStartedAt
-      ? Math.max(1000, room.questionEndsAt - room.questionStartedAt)
-      : (room.settings?.timePerQuestion ?? 20) * 1000;
-  const timerRatio =
-    room.phase === 'QUESTION' && totalQuestionMs > 0
-      ? Math.max(0, Math.min(1, remainingMs / totalQuestionMs))
-      : 0;
-
-  useEffect(() => {
-    if (room.phase !== 'QUESTION' || me?.hasAnsweredCurrent) return;
-    if (remainingSec > 0 && remainingSec <= 3 && lastSecondTickRef.current !== remainingSec) {
-      lastSecondTickRef.current = remainingSec;
-      soundFx.playTick(true);
-    }
-  }, [room.phase, remainingSec, me?.hasAnsweredCurrent]);
+    setIsClosingSoon(false);
+    const timer = setTimeout(() => {
+      setIsClosingSoon(true);
+    }, delayMs);
+    return () => clearTimeout(timer);
+  }, [room.phase, room.questionEndsAt, room.serverTime]);
 
   useEffect(() => {
     if (
@@ -234,7 +368,7 @@ export function GameView({
     ) {
       return;
     }
-    if (remainingMs <= 600) {
+    if (isClosingSoon) {
       onUpdateDraft(question.id, freeDraft);
       return;
     }
@@ -248,7 +382,7 @@ export function GameView({
     question?.answerMode,
     hasAnswered,
     freeDraft,
-    remainingMs <= 600,
+    isClosingSoon,
     onUpdateDraft,
   ]);
 
@@ -257,6 +391,10 @@ export function GameView({
       void import('./RevealStage.tsx');
     }
   }, [room.phase]);
+
+  const handleLocalOrderDraftChange = useCallback((qId: string, orderedIds: string[]) => {
+    draftOrderIdsRef.current = { questionId: qId, ids: orderedIds };
+  }, []);
 
   const handleSubmitOrder = useCallback(
     (orderedIds: string[]) => {
@@ -326,16 +464,12 @@ export function GameView({
       });
   };
 
-  const ringCircumference = 2 * Math.PI * 18;
-  const ringOffset = ringCircumference * (1 - timerRatio);
-
   const difficultyMeta =
     question.difficulty === 'facile'
       ? { label: 'Facile', textClass: 'text-emerald-400' }
       : question.difficulty === 'difficile'
         ? { label: 'Difficile', textClass: 'text-rose-400' }
         : { label: 'Moyen', textClass: 'text-amber-300' };
-  const isUrgent = room.phase === 'QUESTION' && remainingSec <= 5;
 
   return (
     <main className="relative z-10 mx-auto w-full min-w-0 max-w-6xl flex-1 px-3.5 py-4 sm:px-6 sm:py-6 lg:py-8">
@@ -572,73 +706,30 @@ export function GameView({
             )}
 
             {room.phase === 'QUESTION' && (
-              <motion.div
-                animate={
-                  isUrgent && !prefersReducedMotion && !isMobilePerf
-                    ? { scale: [1, 1.05, 1] }
-                    : { scale: 1 }
-                }
-                transition={
-                  isUrgent && !prefersReducedMotion && !isMobilePerf
-                    ? { duration: 0.75, repeat: Infinity, ease: 'easeInOut' }
-                    : { duration: 0.15 }
-                }
-                className="flex items-center gap-2 pl-0.5"
-              >
-                <svg className="h-8 w-8 -rotate-90 sm:h-9 sm:w-9" viewBox="0 0 44 44" aria-hidden="true">
-                  <circle
-                    cx="22"
-                    cy="22"
-                    r="18"
-                    fill="none"
-                    stroke={isStreamerMode ? 'rgba(145, 70, 255, 0.2)' : 'rgba(255,255,255,0.1)'}
-                    strokeWidth="3.5"
-                  />
-                  <circle
-                    cx="22"
-                    cy="22"
-                    r="18"
-                    fill="none"
-                    stroke={
-                      isUrgent
-                        ? '#F43F5E'
-                        : isStreamerMode
-                          ? '#A970FF'
-                          : '#FBBF24'
-                    }
-                    strokeWidth="3.5"
-                    strokeLinecap="round"
-                    strokeDasharray={ringCircumference}
-                    strokeDashoffset={ringOffset}
-                    className="transition-[stroke-dashoffset,stroke] duration-100"
-                  />
-                </svg>
-                <span
-                  className={`min-w-[2.2rem] text-right font-mono text-base font-extrabold tabular-nums sm:text-lg ${
-                    isUrgent ? 'text-rose-400' : 'text-white'
-                  }`}
-                >
-                  {remainingSec}s
-                </span>
-              </motion.div>
+              <QuestionTimerHud
+                questionStartedAt={room.questionStartedAt}
+                questionEndsAt={room.questionEndsAt}
+                serverTime={room.serverTime}
+                defaultTimeSec={room.settings?.timePerQuestion ?? 20}
+                isStreamerMode={isStreamerMode}
+                isMobilePerf={isMobilePerf}
+                prefersReducedMotion={prefersReducedMotion}
+                hasAnswered={Boolean(me?.hasAnsweredCurrent)}
+              />
             )}
           </div>
         </div>
 
         {/* Seamless Edge-to-Edge Live Timer Rail */}
         {room.phase === 'QUESTION' && (
-          <div className="relative h-[3px] w-full overflow-hidden bg-white/[0.06]">
-            <div
-              className={`relative h-full w-full origin-left transition-transform duration-100 ${
-                isUrgent
-                  ? 'bg-rose-500'
-                  : isStreamerMode
-                    ? 'bg-[#9146FF]'
-                    : 'bg-amber-400'
-              }`}
-              style={{ transform: `scaleX(${timerRatio})` }}
-            />
-          </div>
+          <QuestionTimerRail
+            questionStartedAt={room.questionStartedAt}
+            questionEndsAt={room.questionEndsAt}
+            serverTime={room.serverTime}
+            defaultTimeSec={room.settings?.timePerQuestion ?? 20}
+            isStreamerMode={isStreamerMode}
+            isMobilePerf={isMobilePerf}
+          />
         )}
       </header>
 
@@ -664,11 +755,14 @@ export function GameView({
                   hideChoiceLive={hideChoiceLive}
                   selectedOption={selectedOption}
                   submittedFreeText={submittedFreeText}
-                  submittedOrderIds={submittedOrderIds ?? draftOrderIds}
+                  submittedOrderIds={
+                    submittedOrderIds ??
+                    (draftOrderIdsRef.current?.questionId === question.id
+                      ? draftOrderIdsRef.current.ids
+                      : null)
+                  }
                   submittedMapPin={submittedMapPin}
                   hasAnswered={hasAnswered}
-                  remainingSec={remainingSec}
-                  remainingMs={remainingMs}
                   onUpdateOrderDraft={onUpdateOrderDraft}
                   onSubmitOrder={handleSubmitOrder}
                   onNextQuestion={onNextQuestion}
@@ -904,11 +998,7 @@ export function GameView({
                     mySubmittedOrderIds={
                       myRevealResult?.submittedOrderIds ?? submittedOrderIds ?? undefined
                     }
-                    onLocalDraftChange={(qId, ids) => {
-                      if (qId === question.id) {
-                        setDraftOrderIds(ids);
-                      }
-                    }}
+                    onLocalDraftChange={handleLocalOrderDraftChange}
                     onUpdateDraft={onUpdateOrderDraft}
                     onSubmitOrder={handleSubmitOrder}
                   />
@@ -963,7 +1053,7 @@ export function GameView({
                   hasAnswered={hasAnswered}
                   streamerMode={isStreamerMode}
                   submittedPin={submittedMapPin}
-                  isClosingSoon={remainingMs <= 900}
+                  isClosingSoon={isClosingSoon}
                   onUpdateMapDraft={onUpdateMapDraft}
                   onSubmitMapPin={handleSubmitMapPin}
                 />

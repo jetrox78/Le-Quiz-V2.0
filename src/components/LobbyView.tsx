@@ -36,6 +36,7 @@ import type {
 } from '../shared/types.ts';
 import { LobbyChat } from './LobbyChat.tsx';
 import { LobbySettingsView } from './LobbySettingsView.tsx';
+import { isLowPowerDevice } from '../utils/perfMode.ts';
 
 const DEFAULT_FALLBACK_SETTINGS: RoomSettings = {
   questionCount: 15,
@@ -141,6 +142,7 @@ function WinnerAvatar({
         src={src}
         alt={entry.winnerNickname}
         referrerPolicy="no-referrer"
+        decoding="async"
         onError={(e) => {
           const fallback = getFallbackAvatarSrc(seed);
           if (e.currentTarget.dataset.fallback) {
@@ -181,6 +183,7 @@ export function LobbyView({
   startError,
 }: LobbyViewProps) {
   const prefersReducedMotion = Boolean(useReducedMotion());
+  const [isMobilePerf] = useState(() => isLowPowerDevice());
   const [viewMode, setViewMode] = useState<'salon' | 'settings'>('salon');
   const hasSwitchedViewRef = useRef(false);
   const switchViewMode = (next: 'salon' | 'settings') => {
@@ -393,6 +396,7 @@ export function LobbyView({
                           src={room.streamerAvatarUrl}
                           alt={room.streamerChannel || 'Streamer'}
                           referrerPolicy="no-referrer"
+                          decoding="async"
                           className="h-14 w-14 shrink-0 rounded-full object-cover ring-2 ring-[#9146FF]/65 ring-offset-2 ring-offset-[#171326] sm:h-16 sm:w-16"
                         />
                       ) : (
@@ -1405,7 +1409,7 @@ export function LobbyView({
                           return (
                             <motion.li
                               key={p.id}
-                              layout={!prefersReducedMotion}
+                              layout={!prefersReducedMotion && !isMobilePerf && displayedPlayers.length <= 16}
                               initial={
                                 prefersReducedMotion
                                   ? { opacity: 0 }

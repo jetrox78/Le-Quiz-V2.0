@@ -8,5 +8,8 @@ export function isLowPowerDevice(): boolean {
   const coarsePointer =
     typeof window.matchMedia === 'function' &&
     window.matchMedia('(pointer: coarse)').matches;
-  return smallViewport || coarsePointer;
+  const saveData = Boolean(
+    (navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData,
+  );
+  return smallViewport || coarsePointer || saveData;
 }
