@@ -74,7 +74,7 @@ export function TwitchViewerBadge({
         )}
         <span
           className={`relative inline-flex h-2 w-2 rounded-full ${
-            isLive ? 'bg-[#EB0400] shadow-[0_0_8px_rgba(235,4,0,0.75)]' : 'bg-slate-500'
+            isLive ? 'bg-[#EB0400]' : 'bg-slate-500'
           }`}
         />
       </span>

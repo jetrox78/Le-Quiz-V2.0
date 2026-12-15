@@ -92,7 +92,6 @@ export function QuestionMedia({
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const ambientGlowRef = useRef<HTMLDivElement>(null);
   const smoothedBarsRef = useRef<Float32Array>(new Float32Array(BAR_COUNT));
   const peakBarsRef = useRef<Float32Array>(new Float32Array(BAR_COUNT));
   const hoverRatioRef = useRef<number | null>(null);
@@ -383,7 +382,6 @@ export function QuestionMedia({
       const peaks = peakBarsRef.current;
       const tSec = ts / 1000;
       const volScale = muted ? 0.25 : 0.35 + volume * 0.65;
-      let energyAccum = 0;
       let maxDelta = 0;
 
       for (let i = 0; i < BAR_COUNT; i++) {
@@ -413,21 +411,6 @@ export function QuestionMedia({
         } else {
           peaks[i] = Math.max(nextVal, prevPeak - 0.0095);
         }
-
-        if (i < 16) energyAccum += nextVal;
-      }
-
-      // Update GPU-accelerated ambient halo without React re-renders (desktop only)
-      if (ambientGlowRef.current && !isMobilePerf) {
-        const avgBass = energyAccum / 16;
-        const glowOpacity = playing
-          ? Math.min(0.68, 0.2 + avgBass * 0.58)
-          : audioLoading
-            ? 0.24
-            : 0.12;
-        const glowScale = prefersReducedMotion || !playing ? 1 : 0.96 + avgBass * 0.16;
-        ambientGlowRef.current.style.opacity = glowOpacity.toFixed(3);
-        ambientGlowRef.current.style.transform = `scale(${glowScale.toFixed(3)})`;
       }
 
       const gap = Math.max(2 * dpr, w / (BAR_COUNT * 3.1));
@@ -438,19 +421,18 @@ export function QuestionMedia({
 
       // Subtle horizon line
       ctx2d.fillStyle = streamerMode
-        ? 'rgba(192, 132, 252, 0.16)'
-        : 'rgba(251, 191, 36, 0.14)';
+        ? 'rgba(169, 112, 255, 0.16)'
+        : 'rgba(245, 158, 11, 0.15)';
       ctx2d.fillRect(0, baselineY - 0.5 * dpr, w, 1 * dpr);
 
-      const playedTop = streamerMode ? '#E879F9' : '#FCD34D';
-      const playedBottom = streamerMode ? '#8B5CF6' : '#38BDF8';
+      const playedColor = streamerMode ? '#A970FF' : '#F59E0B';
       const unplayedColor = streamerMode
-        ? 'rgba(168, 85, 247, 0.24)'
+        ? 'rgba(169, 112, 255, 0.22)'
         : 'rgba(148, 163, 184, 0.22)';
       const mirrorPlayedColor = streamerMode
-        ? 'rgba(192, 132, 252, 0.24)'
-        : 'rgba(56, 189, 248, 0.20)';
-      const mirrorUnplayedColor = 'rgba(148, 163, 184, 0.09)';
+        ? 'rgba(169, 112, 255, 0.24)'
+        : 'rgba(245, 158, 11, 0.22)';
+      const mirrorUnplayedColor = 'rgba(148, 163, 184, 0.08)';
 
       const hoverRatio = hoverRatioRef.current;
 
@@ -466,10 +448,7 @@ export function QuestionMedia({
         // Upper primary bar
         const topY = baselineY - amp;
         if (isPlayed) {
-          const grad = ctx2d.createLinearGradient(0, topY, 0, baselineY);
-          grad.addColorStop(0, playedTop);
-          grad.addColorStop(1, playedBottom);
-          ctx2d.fillStyle = grad;
+          ctx2d.fillStyle = playedColor;
         } else if (isHovered) {
           ctx2d.fillStyle = streamerMode
             ? 'rgba(192, 132, 252, 0.45)'
@@ -798,10 +777,10 @@ export function QuestionMedia({
 
     if (isSpeechBubble) {
       const bubbleBorderClass = streamerMode
-        ? 'border-[#A970FF]/80 bg-[#161229] shadow-[4px_5px_0_rgba(145,70,255,0.28)]'
-        : 'border-amber-300/75 bg-[#10182B] shadow-[4px_5px_0_rgba(251,191,36,0.24)]';
+        ? 'border-[#A970FF]/70 bg-[#161229] shadow-[4px_5px_0_rgba(0,0,0,0.65)]'
+        : 'border-amber-300/65 bg-[#10182B] shadow-[4px_5px_0_rgba(0,0,0,0.65)]';
       const bubbleTailFill = streamerMode ? '#161229' : '#10182B';
-      const bubbleTailStroke = streamerMode ? 'rgba(169, 112, 255, 0.8)' : 'rgba(252, 211, 77, 0.75)';
+      const bubbleTailStroke = streamerMode ? 'rgba(169, 112, 255, 0.7)' : 'rgba(252, 211, 77, 0.65)';
 
       return (
         <motion.div
@@ -859,7 +838,7 @@ export function QuestionMedia({
 
             <div
               className={`relative overflow-hidden border-2 transition-colors duration-200 ${
-                isCompact ? 'rounded-2xl p-3' : 'rounded-3xl p-4 sm:p-5'
+                isCompact ? 'rounded-xl p-3' : 'rounded-2xl p-4 sm:p-5'
               } ${bubbleBorderClass}`}
             >
               {/* Subtle comic halftone dot texture accent in corner */}
@@ -1064,9 +1043,7 @@ export function QuestionMedia({
                   <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/10">
                     <div
                       className={`h-full rounded-full transition-[width] duration-75 ${
-                        streamerMode
-                          ? 'bg-gradient-to-r from-[#772CE8] via-[#A970FF] to-[#E879F9]'
-                          : 'bg-gradient-to-r from-amber-400 via-amber-300 to-sky-400'
+                        streamerMode ? 'bg-[#9146FF]' : 'bg-amber-400'
                       }`}
                       style={{ width: `${progressPct}%` }}
                     />
@@ -1107,33 +1084,18 @@ export function QuestionMedia({
         initial={prefersReducedMotion ? false : { opacity: 0, y: 8, scale: 0.99 }}
         animate={{ opacity: 1, y: 0, scale: 1 }}
         transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
-        className={`relative overflow-hidden border transition-colors duration-300 ${
+        className={`relative overflow-hidden border transition-colors duration-200 ${
           isCompact ? 'rounded-xl p-3' : 'rounded-2xl p-4 sm:p-5'
         } ${
           streamerMode
             ? isCompact
-              ? 'border-[#9146FF]/30 bg-[#130E22]'
-              : 'border-[#9146FF]/35 bg-gradient-to-br from-[#19132B] via-[#120E20] to-[#0D0B16] shadow-[0_20px_50px_-20px_rgba(145,70,255,0.42)]'
+              ? 'border-[#9146FF]/28 bg-[#130E22]'
+              : 'border-[#9146FF]/30 bg-[#120E1E] shadow-[0_14px_30px_-18px_rgba(0,0,0,0.88)]'
             : isCompact
-              ? 'border-amber-400/25 bg-[#0C1220]'
-              : 'border-amber-400/28 bg-gradient-to-br from-[#141C2E]/95 via-[#0B101B] to-[#0E1626] shadow-[0_20px_50px_-20px_rgba(251,191,36,0.22)]'
+              ? 'border-white/12 bg-[#0B101C]'
+              : 'border-white/12 bg-[#0C111E] shadow-[0_14px_30px_-18px_rgba(0,0,0,0.88)]'
         }`}
       >
-        {/* Ambient GPU-only audio-reactive radial halo (desktop full player only) */}
-        {!isCompact && (
-          <div
-            ref={ambientGlowRef}
-            aria-hidden="true"
-            className="hidden sm:block pointer-events-none absolute -top-24 left-1/2 h-64 w-[480px] -translate-x-1/2 rounded-full transition-opacity duration-200 will-change-transform"
-            style={{
-              opacity: 0.14,
-              background: streamerMode
-                ? 'radial-gradient(circle, rgba(192,132,252,0.45) 0%, rgba(145,70,255,0.18) 52%, transparent 72%)'
-                : 'radial-gradient(circle, rgba(251,191,36,0.38) 0%, rgba(56,189,248,0.2) 52%, transparent 72%)',
-            }}
-          />
-        )}
-
         {/* Top Control Deck: Vinyl Turntable + Track State + Actions */}
         <div
           className={`relative z-10 flex items-center justify-between ${
@@ -1155,16 +1117,12 @@ export function QuestionMedia({
                       ? 'Mettre en pause'
                       : 'Lire l’extrait audio'
                 }
-                className={`group relative flex items-center justify-center rounded-full p-1 transition-shadow cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 ${
+                className={`group relative flex items-center justify-center rounded-full p-1 shadow-[0_4px_12px_rgba(0,0,0,0.72)] transition-transform cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 ${
                   isCompact ? 'h-10 w-10' : 'h-14 w-14 sm:h-16 sm:w-16'
                 } ${
                   streamerMode
-                    ? isCompact
-                      ? 'focus-visible:outline-[#A970FF]'
-                      : 'shadow-[0_0_26px_rgba(145,70,255,0.35)] focus-visible:outline-[#A970FF]'
-                    : isCompact
-                      ? 'focus-visible:outline-amber-400'
-                      : 'shadow-[0_0_26px_rgba(251,191,36,0.25)] focus-visible:outline-amber-400'
+                    ? 'focus-visible:outline-[#A970FF]'
+                    : 'focus-visible:outline-amber-400'
                 }`}
               >
                 {/* Rotating Vinyl Record */}
@@ -1189,12 +1147,12 @@ export function QuestionMedia({
 
                 {/* Center Play/Pause Hub */}
                 <span
-                  className={`relative z-10 flex items-center justify-center rounded-full shadow-inner transition-colors ${
+                  className={`relative z-10 flex items-center justify-center rounded-full transition-colors ${
                     isCompact ? 'h-6 w-6' : 'h-8 w-8 sm:h-9 sm:w-9'
                   } ${
                     streamerMode
-                      ? 'bg-gradient-to-br from-[#B98CFF] to-[#772CE8] text-white'
-                      : 'bg-gradient-to-br from-amber-300 to-amber-500 text-slate-950'
+                      ? 'bg-[#772CE8] text-white group-hover:bg-[#8945F0]'
+                      : 'bg-[#F59E0B] text-[#090D16] group-hover:bg-[#FBBF24]'
                   }`}
                 >
                   {audioError ? (
@@ -1268,10 +1226,10 @@ export function QuestionMedia({
             {/* -5s / +5s tactile skip (full mode only so compact stays single-row) */}
             {!isCompact && (
               <div
-                className={`hidden items-center rounded-xl border p-0.5 sm:flex ${
+                className={`hidden items-center divide-x divide-white/[0.08] rounded-lg border sm:flex ${
                   streamerMode
-                    ? 'border-[#9146FF]/25 bg-[#120E1E]'
-                    : 'border-white/10 bg-[#070A10]/75'
+                    ? 'border-[#9146FF]/22 bg-[#0D0A16]'
+                    : 'border-white/[0.08] bg-[#070A10]'
                 }`}
               >
                 <button
@@ -1279,7 +1237,7 @@ export function QuestionMedia({
                   disabled={duration <= 0}
                   onClick={() => seekRelative(-5)}
                   title="Reculer de 5 secondes"
-                  className="inline-flex h-8 items-center gap-1 rounded-lg px-2 font-mono text-[11px] font-bold text-slate-300 transition-colors hover:bg-white/10 hover:text-white disabled:opacity-35 cursor-pointer"
+                  className="inline-flex h-8 items-center gap-1 px-2.5 font-mono text-[11px] font-bold text-slate-300 transition-colors hover:bg-white/[0.06] hover:text-white disabled:opacity-35 cursor-pointer"
                 >
                   <RotateCcw className="h-3 w-3" />
                   <span>5s</span>
@@ -1289,7 +1247,7 @@ export function QuestionMedia({
                   disabled={duration <= 0}
                   onClick={() => seekRelative(5)}
                   title="Avancer de 5 secondes"
-                  className="inline-flex h-8 items-center gap-1 rounded-lg px-2 font-mono text-[11px] font-bold text-slate-300 transition-colors hover:bg-white/10 hover:text-white disabled:opacity-35 cursor-pointer"
+                  className="inline-flex h-8 items-center gap-1 px-2.5 font-mono text-[11px] font-bold text-slate-300 transition-colors hover:bg-white/[0.06] hover:text-white disabled:opacity-35 cursor-pointer"
                 >
                   <span>5s</span>
                   <RotateCw className="h-3 w-3" />
@@ -1300,11 +1258,11 @@ export function QuestionMedia({
             {/* Volume slider */}
             <div
               className={`flex items-center rounded-lg border ${
-                isCompact ? 'gap-1.5 px-2 py-1' : 'gap-2 rounded-xl px-2.5 py-1.5'
+                isCompact ? 'gap-1.5 px-2 py-1' : 'gap-2 px-2.5 py-1'
               } ${
                 streamerMode
-                  ? 'border-[#9146FF]/25 bg-[#120E1E]'
-                  : 'border-white/10 bg-[#070A10]/75'
+                  ? 'border-[#9146FF]/22 bg-[#0D0A16]'
+                  : 'border-white/[0.08] bg-[#070A10]'
               }`}
             >
               <button
@@ -1312,7 +1270,7 @@ export function QuestionMedia({
                 onClick={toggleMute}
                 aria-label={muted || effectiveVolume === 0 ? 'Réactiver le son' : 'Couper le son'}
                 className={`flex shrink-0 items-center justify-center rounded-md text-slate-300 transition-colors hover:bg-white/10 hover:text-white cursor-pointer ${
-                  isCompact ? 'h-6 w-6' : 'h-7 w-7 rounded-lg'
+                  isCompact ? 'h-6 w-6' : 'h-6 w-6'
                 }`}
               >
                 {muted || effectiveVolume === 0 ? (
@@ -1334,12 +1292,12 @@ export function QuestionMedia({
                 aria-label="Volume audio"
                 style={{
                   background: `linear-gradient(to right, ${
-                    streamerMode ? '#A970FF' : '#FBBF24'
-                  } 0%, ${streamerMode ? '#A970FF' : '#FBBF24'} ${volumePct}%, rgba(255,255,255,0.14) ${volumePct}%, rgba(255,255,255,0.14) 100%)`,
+                    streamerMode ? '#9146FF' : '#F59E0B'
+                  } 0%, ${streamerMode ? '#9146FF' : '#F59E0B'} ${volumePct}%, rgba(255,255,255,0.14) ${volumePct}%, rgba(255,255,255,0.14) 100%)`,
                 }}
                 className={`h-1.5 cursor-pointer appearance-none rounded-full ${
                   isCompact ? 'w-14 sm:w-16' : 'w-18 sm:w-22'
-                } ${streamerMode ? 'accent-[#C084FC]' : 'accent-amber-400'}`}
+                } ${streamerMode ? 'accent-[#A970FF]' : 'accent-amber-400'}`}
               />
 
               {!isCompact && (
@@ -1356,11 +1314,11 @@ export function QuestionMedia({
               onClick={audioError ? retryLoad : replay}
               title={audioError ? 'Réessayer' : 'Rejouer depuis le début'}
               className={`inline-flex items-center gap-1.5 rounded-lg border font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                isCompact ? 'min-h-[32px] px-2.5 py-1 text-xs' : 'min-h-[38px] rounded-xl px-3 py-1.5 text-xs'
+                isCompact ? 'min-h-[32px] px-2.5 py-1 text-xs' : 'min-h-[34px] px-3 py-1.5 text-xs'
               } ${
                 streamerMode
-                  ? 'border-[#9146FF]/35 bg-[#161227] text-[#EFEFF1] hover:border-[#9146FF]/65 hover:bg-[#1F1936]'
-                  : 'border-white/14 bg-[#070A10]/80 text-slate-200 hover:border-amber-400/45 hover:text-white'
+                  ? 'border-[#9146FF]/30 bg-[#161227] text-[#EFEFF1] hover:border-[#9146FF]/60 hover:bg-[#1F1936]'
+                  : 'border-white/12 bg-[#070A10] text-slate-200 hover:border-white/30 hover:text-white'
               }`}
             >
               <motion.span
@@ -1395,14 +1353,14 @@ export function QuestionMedia({
           </button>
         )}
 
-        {/* Live Mirrored Spectrum Canvas with Interactive Hover Scrub */}
+        {/* Recessed Matte Spectrum Canvas */}
         <div
           className={`relative z-10 rounded-lg border ${
-            isCompact ? 'mt-2.5 px-2 py-1.5' : 'mt-4 rounded-xl px-3 py-2.5'
+            isCompact ? 'mt-2.5 px-2 py-1.5' : 'mt-3.5 px-3 py-2'
           } ${
             streamerMode
-              ? 'border-[#9146FF]/24 bg-[#0A0813]/90'
-              : 'border-white/10 bg-[#050810]/85'
+              ? 'border-[#9146FF]/18 bg-[#0A0812]'
+              : 'border-white/[0.06] bg-[#070A11]'
           }`}
         >
           {hoverInfo && duration > 0 && (
@@ -1438,9 +1396,7 @@ export function QuestionMedia({
             <div className={`w-full overflow-hidden rounded-full bg-white/10 ${isCompact ? 'h-1.5' : 'h-2'}`}>
               <div
                 className={`h-full rounded-full transition-[width] duration-75 ${
-                  streamerMode
-                    ? 'bg-gradient-to-r from-[#772CE8] via-[#A970FF] to-[#E879F9]'
-                    : 'bg-gradient-to-r from-amber-400 via-amber-300 to-sky-400'
+                  streamerMode ? 'bg-[#9146FF]' : 'bg-amber-400'
                 }`}
                 style={{ width: `${progressPct}%` }}
               />
@@ -1472,8 +1428,8 @@ export function QuestionMedia({
                   isCompact ? 'h-3 w-3' : 'h-4 w-4'
                 } ${
                   streamerMode
-                    ? 'border-[#120E20] bg-[#E879F9]'
-                    : 'border-[#0B101B] bg-amber-300'
+                    ? 'border-[#120E20] bg-[#A970FF]'
+                    : 'border-[#0B101B] bg-amber-400'
                 }`}
                 style={{ left: `${progressPct}%` }}
               />

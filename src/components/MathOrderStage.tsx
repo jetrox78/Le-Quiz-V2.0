@@ -1,0 +1,545 @@
+import {
+  ArrowDown,
+  ArrowUp,
+  Check,
+  CheckCircle2,
+  GripVertical,
+  Lock,
+  MessageSquare,
+  X,
+} from 'lucide-react';
+import { motion, Reorder, useReducedMotion } from 'motion/react';
+import type { ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import type { OrderMusicItem, OrderRevealResult, RoomPhase } from '../shared/types.ts';
+
+interface MathChalkboardFrameProps {
+  children: ReactNode;
+  className?: string;
+}
+
+/**
+ * Classic green school chalkboard with beechwood molding and a chalk ledge.
+ */
+export function MathChalkboardFrame({
+  children,
+  className = '',
+}: MathChalkboardFrameProps) {
+  return (
+    <div className={`math-chalkboard-frame rounded-2xl p-2 pb-3 sm:p-3 sm:pb-3.5 ${className}`}>
+      <div className="math-chalkboard-surface rounded-xl px-4 py-4 sm:px-7 sm:py-6">
+        {children}
+      </div>
+
+      {/* Bottom wooden chalk ledge with two chalk sticks & felt eraser */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none relative mx-auto mt-1.5 flex h-2.5 w-[94%] items-end justify-between px-4"
+      >
+        <div className="flex items-end gap-2">
+          <span className="block h-1.5 w-8 rounded-xs bg-[#F5F7F2] shadow-[0_1px_1px_rgba(0,0,0,0.45)]" />
+          <span className="block h-1.5 w-6 rounded-xs bg-[#FDE68A] shadow-[0_1px_1px_rgba(0,0,0,0.45)]" />
+        </div>
+        <div className="flex items-end">
+          <span className="block h-2 w-10 rounded-xs border-t-2 border-[#D4A373] bg-[#2D2A26] shadow-[0_1px_2px_rgba(0,0,0,0.55)]" />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+interface MathOrderStageProps {
+  questionId: string;
+  genreLabel?: string;
+  items: Omit<OrderMusicItem, 'rank' | 'metricValue' | 'metricDisplay'>[];
+  phase: RoomPhase;
+  hasAnswered: boolean;
+  streamerMode?: boolean;
+  hideChoiceLive?: boolean;
+  revealOrderResults?: OrderRevealResult[];
+  mySubmittedOrderIds?: string[];
+  onLocalDraftChange?: (questionId: string, orderedIds: string[]) => void;
+  onUpdateDraft: (questionId: string, orderedIds: string[]) => void;
+  onSubmitOrder: (orderedIds: string[]) => void;
+}
+
+function buildExampleSequence(count: number): { compact: string; spaced: string } {
+  const sample =
+    count === 4
+      ? [3, 1, 4, 2]
+      : count === 5
+        ? [3, 1, 5, 2, 4]
+        : Array.from({ length: count }, (_, i) => count - i);
+  return {
+    compact: sample.join(''),
+    spaced: sample.join(' '),
+  };
+}
+
+export function MathOrderStage({
+  questionId,
+  genreLabel,
+  items,
+  phase,
+  hasAnswered,
+  streamerMode = false,
+  revealOrderResults,
+  mySubmittedOrderIds,
+  onLocalDraftChange,
+  onUpdateDraft,
+  onSubmitOrder,
+}: MathOrderStageProps) {
+  const prefersReducedMotion = Boolean(useReducedMotion());
+  const [orderedIds, setOrderedIds] = useState<string[]>(() => items.map((item) => item.id));
+  const [hasInteracted, setHasInteracted] = useState(false);
+  const draftTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingFlushRef = useRef<{ questionId: string; orderedIds: string[] } | null>(null);
+
+  const itemById = useMemo(
+    () => new Map(items.map((item) => [item.id, item])),
+    [items],
+  );
+
+  // Fixed N°1..N°4 number bound to initial order for Streamer chat
+  const originalNumberById = useMemo(() => {
+    const map = new Map<string, number>();
+    items.forEach((item, idx) => map.set(item.id, idx + 1));
+    return map;
+  }, [items]);
+
+  const exampleSeq = useMemo(() => buildExampleSequence(items.length), [items.length]);
+
+  useEffect(() => {
+    setOrderedIds(items.map((item) => item.id));
+    setHasInteracted(false);
+    pendingFlushRef.current = null;
+    if (draftTimerRef.current) {
+      clearTimeout(draftTimerRef.current);
+      draftTimerRef.current = null;
+    }
+  }, [questionId]);
+
+  useEffect(() => {
+    return () => {
+      if (draftTimerRef.current) {
+        clearTimeout(draftTimerRef.current);
+        draftTimerRef.current = null;
+      }
+      if (pendingFlushRef.current) {
+        const pending = pendingFlushRef.current;
+        pendingFlushRef.current = null;
+        onUpdateDraft(pending.questionId, pending.orderedIds);
+      }
+    };
+  }, [onUpdateDraft]);
+
+  const queueDraftSync = (nextIds: string[], immediate = false) => {
+    onLocalDraftChange?.(questionId, nextIds);
+    if (draftTimerRef.current) {
+      clearTimeout(draftTimerRef.current);
+      draftTimerRef.current = null;
+    }
+    if (immediate) {
+      pendingFlushRef.current = null;
+      onUpdateDraft(questionId, nextIds);
+      return;
+    }
+    pendingFlushRef.current = { questionId, orderedIds: nextIds };
+    draftTimerRef.current = setTimeout(() => {
+      pendingFlushRef.current = null;
+      onUpdateDraft(questionId, nextIds);
+    }, 300);
+  };
+
+  const handleReorder = (nextIds: string[]) => {
+    if (phase !== 'QUESTION' || hasAnswered) return;
+    setOrderedIds(nextIds);
+    const shouldSyncImmediately = !hasInteracted;
+    setHasInteracted(true);
+    queueDraftSync(nextIds, shouldSyncImmediately);
+  };
+
+  const moveItem = (index: number, direction: -1 | 1) => {
+    if (phase !== 'QUESTION' || hasAnswered) return;
+    const target = index + direction;
+    if (target < 0 || target >= orderedIds.length) return;
+    const next = [...orderedIds];
+    [next[index], next[target]] = [next[target], next[index]];
+    setOrderedIds(next);
+    setHasInteracted(true);
+    queueDraftSync(next, true);
+  };
+
+  const handleValidate = () => {
+    if (phase !== 'QUESTION' || hasAnswered) return;
+    if (draftTimerRef.current) {
+      clearTimeout(draftTimerRef.current);
+      draftTimerRef.current = null;
+    }
+    pendingFlushRef.current = null;
+    onLocalDraftChange?.(questionId, orderedIds);
+    onSubmitOrder(orderedIds);
+  };
+
+  const topChalkLine = (
+    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-dashed border-white/25 pb-2.5">
+      <div className="math-chalk-text flex min-w-0 items-center gap-2 text-base sm:text-lg">
+        <span className="text-white/75">Chapitre :</span>
+        <strong className="truncate font-bold text-white">
+          {genreLabel || 'Calcul mental'}
+        </strong>
+      </div>
+      <span className="math-chalk-text text-sm sm:text-base text-white/85">
+        2 pts par calcul bien placé
+      </span>
+    </div>
+  );
+
+  // REVEAL VIEW: Side-by-side "Ta réponse" vs "Bonne réponse" on the chalkboard
+  if (phase === 'REVEAL' && revealOrderResults && revealOrderResults.length > 0) {
+    const comparedOrder =
+      mySubmittedOrderIds && mySubmittedOrderIds.length === revealOrderResults.length
+        ? mySubmittedOrderIds
+        : hasInteracted
+          ? orderedIds
+          : undefined;
+
+    const officialById = new Map(revealOrderResults.map((r) => [r.id, r]));
+    const myCorrectCount = comparedOrder
+      ? comparedOrder.reduce(
+          (acc, id, idx) => (revealOrderResults[idx]?.id === id ? acc + 1 : acc),
+          0,
+        )
+      : 0;
+
+    return (
+      <div className="mt-3 space-y-4">
+        {topChalkLine}
+
+        {/* Clear chalk score summary */}
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-dashed border-white/25 bg-white/[0.04] px-3.5 py-2.5">
+          {comparedOrder ? (
+            <>
+              <span className="math-chalk-text text-base font-bold text-white sm:text-lg">
+                {myCorrectCount === revealOrderResults.length
+                  ? `Parfait ! ${myCorrectCount}/${revealOrderResults.length} bien placés`
+                  : `Ton bilan : ${myCorrectCount}/${revealOrderResults.length} bien placé${myCorrectCount > 1 ? 's' : ''}`}
+              </span>
+              <span
+                className={`math-chalk-text text-sm font-bold sm:text-base ${
+                  myCorrectCount === revealOrderResults.length
+                    ? 'text-[#86EFAC]'
+                    : myCorrectCount > 0
+                      ? 'text-[#FEF08A]'
+                      : 'text-[#FCA5A5]'
+                }`}
+              >
+                +{myCorrectCount * 2} pts de placement
+              </span>
+            </>
+          ) : (
+            <span className="math-chalk-text text-base text-white/80">
+              Tu n’as pas validé de classement sur cette manche.
+            </span>
+          )}
+        </div>
+
+        {/* Side-by-side comparison: My Order vs Official Order */}
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+          {/* LEFT: Player's exact submitted order */}
+          <div className="space-y-2 rounded-xl border border-dashed border-white/25 bg-black/15 p-3">
+            <div className="math-chalk-text flex items-center justify-between border-b border-dashed border-white/20 pb-2 text-sm sm:text-base">
+              <span className="font-bold text-white">Ta réponse</span>
+              <span className="text-xs text-white/75 sm:text-sm">Ton ordre choisi</span>
+            </div>
+
+            {comparedOrder ? (
+              <div className="space-y-2">
+                {comparedOrder.map((id, idx) => {
+                  const official = officialById.get(id);
+                  const fallbackItem = itemById.get(id);
+                  const title = official?.title ?? fallbackItem?.title ?? '—';
+                  const resultText = official?.metricDisplay || '';
+                  const isExactMatch = revealOrderResults[idx]?.id === id;
+
+                  return (
+                    <div
+                      key={`my-${id}`}
+                      className={`flex items-center justify-between gap-2 rounded-lg border px-3 py-2 ${
+                        isExactMatch
+                          ? 'border-[#86EFAC]/70 bg-[#86EFAC]/[0.12]'
+                          : 'border-[#FCA5A5]/55 bg-[#7F1D1D]/25'
+                      }`}
+                    >
+                      <div className="flex min-w-0 items-center gap-2.5">
+                        <span
+                          className={`math-chalk-text flex h-7 w-7 shrink-0 items-center justify-center rounded-md border text-sm font-bold ${
+                            isExactMatch
+                              ? 'border-[#86EFAC]/80 bg-[#14532D]/70 text-[#BBF7D0]'
+                              : 'border-[#FCA5A5]/70 bg-[#7F1D1D]/50 text-[#FECACA]'
+                          }`}
+                        >
+                          #{idx + 1}
+                        </span>
+                        <div className="math-chalk-text min-w-0 truncate text-base font-bold text-white sm:text-lg">
+                          <span>{title}</span>
+                          {resultText && (
+                            <span className="ml-2 text-sm text-white/75 sm:text-base">
+                              ({resultText.replace(/^=\s*/, '')})
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      {isExactMatch ? (
+                        <span className="math-chalk-text inline-flex shrink-0 items-center gap-1 text-xs font-bold text-[#86EFAC] sm:text-sm">
+                          <Check className="h-3.5 w-3.5 stroke-[3]" />
+                          Juste
+                        </span>
+                      ) : (
+                        <span className="math-chalk-text inline-flex shrink-0 items-center gap-1 text-xs font-bold text-[#FCA5A5] sm:text-sm">
+                          <X className="h-3.5 w-3.5 stroke-[2.75]" />
+                          Place #{official?.correctPosition ?? '?'}
+                        </span>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="math-chalk-text flex min-h-[168px] items-center justify-center rounded-lg border border-dashed border-white/15 px-4 text-center text-base text-white/70">
+                Aucune réponse envoyée à temps.
+              </div>
+            )}
+          </div>
+
+          {/* RIGHT: Official ascending solution */}
+          <div className="space-y-2 rounded-xl border border-dashed border-[#FEF08A]/45 bg-white/[0.04] p-3">
+            <div className="math-chalk-text flex items-center justify-between border-b border-dashed border-white/20 pb-2 text-sm sm:text-base">
+              <span className="font-bold text-[#FEF08A]">Bonne réponse</span>
+              <span className="text-xs text-white/75 sm:text-sm">Du + petit au + grand</span>
+            </div>
+
+            <div className="space-y-2">
+              {revealOrderResults.map((entry, idx) => {
+                const mySlotIdx = comparedOrder ? comparedOrder.indexOf(entry.id) : -1;
+                const isExactMatch = mySlotIdx === idx;
+                const originalNum = originalNumberById.get(entry.id);
+                const resultText = entry.metricDisplay || '';
+
+                return (
+                  <motion.div
+                    key={entry.id}
+                    initial={prefersReducedMotion ? false : { opacity: 0, y: 6 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{
+                      duration: 0.22,
+                      delay: prefersReducedMotion ? 0 : idx * 0.05,
+                      ease: [0.16, 1, 0.3, 1],
+                    }}
+                    className={`flex items-center justify-between gap-2 rounded-lg border px-3 py-2 ${
+                      isExactMatch
+                        ? 'border-[#86EFAC]/75 bg-[#86EFAC]/[0.12]'
+                        : 'border-dashed border-white/30 bg-white/[0.03]'
+                    }`}
+                  >
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      <span
+                        className={`math-chalk-text flex h-7 w-7 shrink-0 items-center justify-center rounded-md border text-sm font-bold ${
+                          isExactMatch
+                            ? 'border-[#86EFAC]/80 bg-[#14532D]/70 text-[#BBF7D0]'
+                            : 'border-dashed border-[#FEF08A]/65 bg-white/[0.06] text-[#FEF08A]'
+                        }`}
+                      >
+                        #{entry.correctPosition}
+                      </span>
+
+                      {streamerMode && originalNum && (
+                        <span
+                          title={`Numéro fixe du chat Twitch : ${originalNum}`}
+                          className="flex h-6 shrink-0 items-center justify-center rounded border border-[#C49BFF]/60 bg-[#2E1E54]/70 px-1.5 font-mono text-[11px] font-extrabold tabular-nums text-[#EFE7FF]"
+                        >
+                          N°{originalNum}
+                        </span>
+                      )}
+
+                      <span className="math-chalk-text truncate text-base font-bold text-white sm:text-lg">
+                        {entry.title}
+                      </span>
+                    </div>
+
+                    {resultText && (
+                      <span className="math-chalk-text shrink-0 text-base font-bold text-[#FEF08A] sm:text-lg">
+                        {resultText}
+                      </span>
+                    )}
+                  </motion.div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // ACTIVE QUESTION VIEW
+  const canDrag = phase === 'QUESTION' && !hasAnswered;
+
+  return (
+    <div className="mt-4 space-y-3">
+      {topChalkLine}
+
+      {streamerMode && phase === 'QUESTION' && (
+        <div className="flex items-start gap-2.5 rounded-xl border border-dashed border-[#D8BFFF]/45 bg-[#120E1F]/55 px-3.5 py-2.5 text-xs leading-relaxed text-[#EFE7FF]">
+          <MessageSquare className="mt-0.5 h-4 w-4 shrink-0 text-[#D8BFFF]" />
+          <p className="math-chalk-text text-sm sm:text-base">
+            <strong className="font-bold text-white">Viewers :</strong> repérez le numéro fixe (
+            <span className="font-mono font-bold text-[#D8BFFF]">N°1</span> à{' '}
+            <span className="font-mono font-bold text-[#D8BFFF]">N°{items.length}</span>), puis
+            envoyez les {items.length} chiffres dans le chat{' '}
+            <strong className="text-[#FEF08A]">du plus petit (#1) au plus grand</strong> (ex :{' '}
+            <span className="font-mono font-bold text-[#D8BFFF]">{exampleSeq.compact}</span> ou{' '}
+            <span className="font-mono font-bold text-[#D8BFFF]">{exampleSeq.spaced}</span>).
+          </p>
+        </div>
+      )}
+
+      {/* Top anchor label */}
+      <div className="math-chalk-text flex flex-wrap items-center justify-between gap-2 text-sm sm:text-base">
+        <span className="inline-flex items-center gap-1.5 font-bold text-[#FEF08A]">
+          <ArrowUp className="h-4 w-4" />
+          1. Résultat le plus petit
+        </span>
+        <span className="text-white/80">
+          Glissez les calculs ou utilisez les flèches
+        </span>
+      </div>
+
+      {/* Draggable Chalk Calculation Rows — clean Reorder without conflicting layout/hover transitions */}
+      <Reorder.Group
+        axis="y"
+        values={orderedIds}
+        onReorder={handleReorder}
+        className="space-y-2.5"
+      >
+        {orderedIds.map((id, idx) => {
+          const item = itemById.get(id);
+          if (!item) return null;
+          const fixedNumber = originalNumberById.get(id);
+
+          return (
+            <Reorder.Item
+              key={id}
+              value={id}
+              dragListener={canDrag}
+              whileDrag={
+                prefersReducedMotion
+                  ? undefined
+                  : {
+                      scale: 1.02,
+                      zIndex: 30,
+                      boxShadow: '0 18px 34px -10px rgba(0, 0, 0, 0.78)',
+                    }
+              }
+              transition={{ type: 'spring', stiffness: 520, damping: 36 }}
+              className={`math-chalk-card group relative flex items-center justify-between gap-3 rounded-xl px-3.5 py-3 select-none sm:px-4 sm:py-3.5 ${
+                canDrag ? 'cursor-grab touch-none active:cursor-grabbing' : 'cursor-default'
+              } ${hasAnswered ? 'border-solid border-[#FEF08A]/55 bg-white/[0.07]' : ''}`}
+            >
+              <div className="flex min-w-0 flex-1 items-center gap-2.5 sm:gap-3.5">
+                <div className="flex shrink-0 items-center gap-1.5">
+                  {canDrag && (
+                    <GripVertical
+                      aria-hidden="true"
+                      className="h-4 w-4 text-white/50 transition-colors group-hover:text-white/90"
+                    />
+                  )}
+                  <span className="math-chalk-text flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-dashed border-white/50 bg-white/[0.06] text-base font-bold text-white">
+                    #{idx + 1}
+                  </span>
+                </div>
+
+                {streamerMode && fixedNumber !== undefined && (
+                  <span
+                    title={`Numéro fixe pour le chat Twitch : ${fixedNumber}`}
+                    className="flex h-8 min-w-[40px] shrink-0 items-center justify-center rounded-lg border border-[#C49BFF]/65 bg-[#2E1E54]/75 px-2 font-mono text-xs font-black tabular-nums text-[#EFE7FF]"
+                  >
+                    N°{fixedNumber}
+                  </span>
+                )}
+
+                <p className="math-chalk-text truncate text-2xl font-bold tracking-wide text-white sm:text-[26px]">
+                  {item.title}
+                </p>
+              </div>
+
+              {canDrag && (
+                <div
+                  onPointerDown={(e) => e.stopPropagation()}
+                  className="relative z-10 flex shrink-0 items-center gap-1.5"
+                >
+                  <button
+                    type="button"
+                    disabled={idx === 0}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      moveItem(idx, -1);
+                    }}
+                    aria-label={`Monter ${item.title}`}
+                    title="Monter"
+                    className="flex h-9 w-9 items-center justify-center rounded-lg border border-white/30 bg-white/[0.07] text-white transition-colors hover:border-white/65 hover:bg-white/[0.16] disabled:cursor-not-allowed disabled:opacity-25 cursor-pointer"
+                  >
+                    <ArrowUp className="h-4 w-4" />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={idx === orderedIds.length - 1}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      moveItem(idx, 1);
+                    }}
+                    aria-label={`Descendre ${item.title}`}
+                    title="Descendre"
+                    className="flex h-9 w-9 items-center justify-center rounded-lg border border-white/30 bg-white/[0.07] text-white transition-colors hover:border-white/65 hover:bg-white/[0.16] disabled:cursor-not-allowed disabled:opacity-25 cursor-pointer"
+                  >
+                    <ArrowDown className="h-4 w-4" />
+                  </button>
+                </div>
+              )}
+            </Reorder.Item>
+          );
+        })}
+      </Reorder.Group>
+
+      {/* Bottom anchor & Chalk Validate CTA */}
+      <div className="flex flex-col gap-3 pt-1.5 sm:flex-row sm:items-center sm:justify-between">
+        <span className="math-chalk-text inline-flex items-center gap-1.5 text-sm font-bold text-white/85 sm:text-base">
+          <ArrowDown className="h-4 w-4" />
+          {orderedIds.length}. Résultat le plus grand
+        </span>
+
+        {phase === 'QUESTION' && !hasAnswered ? (
+          <motion.button
+            type="button"
+            whileTap={prefersReducedMotion ? undefined : { scale: 0.97 }}
+            onClick={handleValidate}
+            className="font-chalk inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl border border-white/75 bg-[#F6F8F3] px-5 py-2.5 text-lg font-bold text-[#12301F] shadow-[0_3px_10px_rgba(0,0,0,0.45)] transition-colors hover:bg-white cursor-pointer sm:w-auto"
+          >
+            <CheckCircle2 className="h-4 w-4 shrink-0" />
+            <span>Valider mon classement</span>
+          </motion.button>
+        ) : phase === 'QUESTION' && hasAnswered ? (
+          <span className="math-chalk-text inline-flex items-center justify-center gap-2 rounded-xl border border-dashed border-[#FEF08A]/55 bg-white/[0.06] px-4 py-2 text-base font-bold text-[#FEF08A]">
+            <Lock className="h-3.5 w-3.5 shrink-0" />
+            <span>
+              {streamerMode
+                ? 'Classement verrouillé · Le chat continue de répondre'
+                : 'Classement verrouillé · En attente des joueurs'}
+            </span>
+          </span>
+        ) : null}
+      </div>
+    </div>
+  );
+}

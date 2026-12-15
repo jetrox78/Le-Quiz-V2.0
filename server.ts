@@ -65,6 +65,7 @@ import {
   revokeAdminToken,
   saveGameHistoryRecord,
   seedDefaultGuessLanguageQuestionsIfNeeded,
+  seedDefaultMathQuestionsIfNeeded,
   seedDefaultOrderCountryQuestionsIfNeeded,
   setDeezerRavusFlag,
   validateAdminQuestionInput,
@@ -1307,6 +1308,7 @@ async function startServer() {
   await initAdminSchema();
   const seededCountries = await seedDefaultOrderCountryQuestionsIfNeeded();
   const seededLanguages = await seedDefaultGuessLanguageQuestionsIfNeeded();
+  const seededMath = await seedDefaultMathQuestionsIfNeeded();
   const backfilledIds = await ensurePostgresQuestionIds();
   const pgLoaded = await loadQuestionsFromPostgres();
   postgresQuestions = ensureUniqueShortIds(pgLoaded.questions);
@@ -1316,6 +1318,9 @@ async function startServer() {
   }
   if (seededLanguages) {
     console.log('[postgres] Seeded default "Devine la langue" questions');
+  }
+  if (seededMath) {
+    console.log('[postgres] Seeded default "Mathématiques" questions');
   }
   if (backfilledIds > 0) {
     console.log(`[postgres] Assigned permanent IDs to ${backfilledIds} questions`);

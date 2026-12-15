@@ -117,6 +117,7 @@ const QUICK_PRESETS: QuickPreset[] = [
       'Sciences',
       'Histoire',
       'Géographie',
+      'Mathématiques',
       'Drapeaux',
       GUESS_LANGUAGE_CATEGORY,
       'Animaux',

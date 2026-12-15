@@ -15,13 +15,18 @@ import {
 } from 'lucide-react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import React, { lazy, Suspense, useEffect, useMemo, useState } from 'react';
-import { GUESS_LANGUAGE_CATEGORY, ORDER_MUSIC_CATEGORY } from '../shared/types.ts';
+import {
+  GUESS_LANGUAGE_CATEGORY,
+  MATH_CATEGORY,
+  ORDER_MUSIC_CATEGORY,
+} from '../shared/types.ts';
 import type {
   PlayerRoundResult,
   RevealPayload,
   RoomStatePayload,
   SanitizedQuestion,
 } from '../shared/types.ts';
+import { MathChalkboardFrame } from './MathOrderStage.tsx';
 import { QuestionMedia } from './QuestionMedia.tsx';
 
 const OrderMusicStage = lazy(() =>
@@ -29,6 +34,9 @@ const OrderMusicStage = lazy(() =>
 );
 const OrderGeneralStage = lazy(() =>
   import('./OrderGeneralStage.tsx').then((m) => ({ default: m.OrderGeneralStage })),
+);
+const MathOrderStage = lazy(() =>
+  import('./MathOrderStage.tsx').then((m) => ({ default: m.MathOrderStage })),
 );
 
 const OPTION_LABELS = ['A', 'B', 'C', 'D'];
@@ -192,6 +200,7 @@ export function RevealStage({
   );
   const hasQuestionMedia = Boolean(question.mediaType !== 'none' && question.mediaUrl);
   const isOrderQuestion = question.answerMode === 'order';
+  const isMathChalkboard = question.category === MATH_CATEGORY;
   const isMusicOrder =
     question.category === ORDER_MUSIC_CATEGORY ||
     Boolean(question.orderItems?.some((item) => Boolean(item.previewUrl)));
@@ -552,6 +561,42 @@ export function RevealStage({
             showFastestPanel ? 'md:col-span-7' : 'md:col-span-12'
           }`}
         >
+          {isMathChalkboard && isOrderQuestion && question.orderItems ? (
+            <MathChalkboardFrame>
+              <p className="math-chalk-text text-lg font-bold leading-snug text-white sm:text-2xl [text-wrap:balance]">
+                {question.prompt}
+              </p>
+
+              <Suspense
+                fallback={
+                  <div className="mt-4 h-48 rounded-xl border border-dashed border-white/25 bg-white/[0.04]" />
+                }
+              >
+                <MathOrderStage
+                  questionId={question.id}
+                  genreLabel={question.orderGenreLabel}
+                  items={question.orderItems}
+                  phase="REVEAL"
+                  hasAnswered={hasAnswered}
+                  streamerMode={isStreamerMode}
+                  hideChoiceLive={hideChoiceLive}
+                  revealOrderResults={reveal.orderResults}
+                  mySubmittedOrderIds={
+                    myRevealResult?.submittedOrderIds ?? submittedOrderIds ?? undefined
+                  }
+                  onUpdateDraft={onUpdateOrderDraft}
+                  onSubmitOrder={onSubmitOrder}
+                />
+              </Suspense>
+
+              {reveal.explanation && (
+                <p className="math-chalk-text mt-4 border-t border-dashed border-white/20 pt-3 text-sm leading-relaxed text-white/90 sm:text-base">
+                  {reveal.explanation}
+                </p>
+              )}
+            </MathChalkboardFrame>
+          ) : (
+            <>
           <p className="font-display text-sm font-bold leading-snug text-white sm:text-base [text-wrap:balance]">
             {question.prompt}
           </p>
@@ -721,6 +766,8 @@ export function RevealStage({
                 />
               )}
             </Suspense>
+          )}
+            </>
           )}
         </div>
 
@@ -920,7 +967,7 @@ export function RevealStage({
       </div>
 
       {/* BAND 2B: Full-Width Explanation & Compact Cover / Media Strip */}
-      {(reveal.explanation || hasExplanationMedia) && (
+      {((reveal.explanation && !(isMathChalkboard && isOrderQuestion)) || hasExplanationMedia) && (
         <div className="border-b border-white/[0.08] bg-[#080B14]/60 px-4 py-3 sm:px-5">
           {hasExplanationMedia && reveal.explanationMediaType === 'image' ? (
             <div className="flex items-center gap-3.5">

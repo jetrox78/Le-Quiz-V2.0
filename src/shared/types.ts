@@ -30,6 +30,7 @@ export interface ThemeGroup {
 export const ORDER_MUSIC_CATEGORY = "Range dans l'ordre (Musique) (Bêta)";
 export const ORDER_GENERAL_CATEGORY = "Range dans l'ordre";
 export const GUESS_LANGUAGE_CATEGORY = 'Devine la langue';
+export const MATH_CATEGORY = 'Mathématiques';
 
 export const STREAMER_DISABLED_CATEGORIES = new Set<string>();
 
@@ -37,7 +38,13 @@ export const THEME_GROUPS: ThemeGroup[] = [
   {
     id: 'Culture',
     label: 'Culture',
-    categories: ['Culture générale', 'Sciences', 'Histoire', 'Géographie'],
+    categories: [
+      'Culture générale',
+      'Sciences',
+      'Histoire',
+      'Géographie',
+      MATH_CATEGORY,
+    ],
   },
   {
     id: 'Divertissement',
@@ -79,6 +86,7 @@ export const CATEGORY_EMOJIS: Record<string, string> = {
   Sciences: '🔬',
   Histoire: '📜',
   Géographie: '🌍',
+  [MATH_CATEGORY]: '📐',
   Cinéma: '🎬',
   Séries: '📺',
   'Jeux-Vidéos': '🎮',
@@ -287,7 +295,7 @@ export const BLINDTEST_V2_GENRES: BlindtestV2GenreMeta[] = BLINDTEST_V2_GENRE_GR
 
 export const ALL_BLINDTEST_V2_GENRE_IDS: string[] = BLINDTEST_V2_GENRES.map((g) => g.id);
 
-export type OrderItemKind = 'music' | 'country' | 'generic';
+export type OrderItemKind = 'music' | 'country' | 'generic' | 'math';
 
 export interface OrderMusicItem {
   id: string;

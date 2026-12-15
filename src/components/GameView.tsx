@@ -5,12 +5,14 @@ import {
   CATEGORY_EMOJIS,
   GUESS_LANGUAGE_CATEGORY,
   isBetaCategory,
+  MATH_CATEGORY,
   ORDER_MUSIC_CATEGORY,
 } from '../shared/types.ts';
 import type { PlayerInfo, PlayerRoundResult, RoomStatePayload } from '../shared/types.ts';
 import { isLowPowerDevice } from '../utils/perfMode.ts';
 import { soundFx } from '../utils/soundFx.ts';
 import { LeaderboardPanel } from './LeaderboardPanel.tsx';
+import { MathChalkboardFrame } from './MathOrderStage.tsx';
 import { QuestionMedia } from './QuestionMedia.tsx';
 import { RevealStage } from './RevealStage.tsx';
 
@@ -19,6 +21,9 @@ const OrderMusicStage = lazy(() =>
 );
 const OrderGeneralStage = lazy(() =>
   import('./OrderGeneralStage.tsx').then((m) => ({ default: m.OrderGeneralStage })),
+);
+const MathOrderStage = lazy(() =>
+  import('./MathOrderStage.tsx').then((m) => ({ default: m.MathOrderStage })),
 );
 
 interface GameViewProps {
@@ -74,6 +79,7 @@ export function GameView({
   const [freeDraft, setFreeDraft] = useState('');
   const [submittedFreeText, setSubmittedFreeText] = useState<string | null>(null);
   const [submittedOrderIds, setSubmittedOrderIds] = useState<string[] | null>(null);
+  const [draftOrderIds, setDraftOrderIds] = useState<string[] | null>(null);
   const [skipping, setSkipping] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const clockOffsetRef = useRef(0);
@@ -90,6 +96,7 @@ export function GameView({
     setFreeDraft('');
     setSubmittedFreeText(null);
     setSubmittedOrderIds(null);
+    setDraftOrderIds(null);
     setSkipping(false);
     lastSecondTickRef.current = null;
     if (room.phase === 'QUESTION') {
@@ -591,10 +598,10 @@ export function GameView({
             <div
               className={`relative h-full w-full origin-left transition-transform duration-100 ${
                 isUrgent
-                  ? 'bg-gradient-to-r from-rose-600 to-rose-400'
+                  ? 'bg-rose-500'
                   : isStreamerMode
-                    ? 'bg-gradient-to-r from-[#772CE8] via-[#9146FF] to-[#D4B8FF]'
-                    : 'bg-gradient-to-r from-amber-500 to-amber-300'
+                    ? 'bg-[#9146FF]'
+                    : 'bg-amber-400'
               }`}
               style={{ transform: `scaleX(${timerRatio})` }}
             />
@@ -619,7 +626,7 @@ export function GameView({
                 hideChoiceLive={hideChoiceLive}
                 selectedOption={selectedOption}
                 submittedFreeText={submittedFreeText}
-                submittedOrderIds={submittedOrderIds}
+                submittedOrderIds={submittedOrderIds ?? draftOrderIds}
                 hasAnswered={hasAnswered}
                 remainingSec={remainingSec}
                 remainingMs={remainingMs}
@@ -636,23 +643,43 @@ export function GameView({
                 animate={{ opacity: 1, y: 0, scale: 1 }}
                 exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -8, scale: 0.99 }}
                 transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
-                className={`${
-                  isStreamerMode ? 'streamer-surface' : 'arcade-surface'
-                } min-w-0 rounded-2xl p-4 sm:p-7`}
+                className={
+                  question.category === MATH_CATEGORY
+                    ? 'min-w-0'
+                    : `${isStreamerMode ? 'streamer-surface' : 'arcade-surface'} min-w-0 rounded-2xl p-4 sm:p-7`
+                }
               >
-            <h1 className="font-display text-lg font-bold leading-snug text-white break-words sm:text-2xl [text-wrap:balance]">
+                {(() => {
+                  const isMathBoard = question.category === MATH_CATEGORY;
+                  const innerContent = (
+                    <>
+            <h1
+              className={
+                isMathBoard
+                  ? 'math-chalk-text text-xl font-bold leading-snug text-white break-words sm:text-[26px] [text-wrap:balance]'
+                  : 'font-display text-lg font-bold leading-snug text-white break-words sm:text-2xl [text-wrap:balance]'
+              }
+            >
               {question.prompt}
             </h1>
             {question.author && (
               <p
                 className={`mt-1.5 text-xs ${
-                  isStreamerMode ? 'text-[#ADADB8]' : 'text-slate-400'
+                  isMathBoard
+                    ? 'math-chalk-text text-white/75'
+                    : isStreamerMode
+                      ? 'text-[#ADADB8]'
+                      : 'text-slate-400'
                 }`}
               >
                 Question proposée par{' '}
                 <span
                   className={`font-semibold ${
-                    isStreamerMode ? 'text-[#D4B8FF]' : 'text-slate-200'
+                    isMathBoard
+                      ? 'text-white'
+                      : isStreamerMode
+                        ? 'text-[#D4B8FF]'
+                        : 'text-slate-200'
                   }`}
                 >
                   {question.author}
@@ -703,7 +730,7 @@ export function GameView({
                   if (room.phase === 'QUESTION' && showSelectedLive) {
                     stateStyle = isStreamerMode
                       ? 'border-[#A970FF] bg-[#1E1835] text-white'
-                      : 'border-amber-400 bg-amber-400/20 text-amber-100 shadow-[0_4px_0_rgba(251,191,36,0.3)]';
+                      : 'border-amber-400 bg-amber-400/15 text-amber-100 shadow-[0_3px_0_rgba(0,0,0,0.65)]';
                   }
 
                   return (
@@ -815,14 +842,35 @@ export function GameView({
               </div>
             )}
 
-            {/* Range dans l'ordre (Musique ou Général / Pays) */}
+            {/* Range dans l'ordre (Mathématiques, Musique ou Général / Pays) */}
             {question.answerMode === 'order' && question.orderItems && (
               <Suspense
                 fallback={
                   <div className="mt-5 h-64 rounded-xl border border-white/10 bg-[#0A0E17]/70" />
                 }
               >
-                {question.category === ORDER_MUSIC_CATEGORY ||
+                {question.category === MATH_CATEGORY ? (
+                  <MathOrderStage
+                    questionId={question.id}
+                    genreLabel={question.orderGenreLabel}
+                    items={question.orderItems}
+                    phase={room.phase}
+                    hasAnswered={hasAnswered}
+                    streamerMode={isStreamerMode}
+                    hideChoiceLive={hideChoiceLive}
+                    revealOrderResults={reveal?.orderResults}
+                    mySubmittedOrderIds={
+                      myRevealResult?.submittedOrderIds ?? submittedOrderIds ?? undefined
+                    }
+                    onLocalDraftChange={(qId, ids) => {
+                      if (qId === question.id) {
+                        setDraftOrderIds(ids);
+                      }
+                    }}
+                    onUpdateDraft={onUpdateOrderDraft}
+                    onSubmitOrder={handleSubmitOrder}
+                  />
+                ) : question.category === ORDER_MUSIC_CATEGORY ||
                 question.orderItems.some((item) => Boolean(item.previewUrl)) ? (
                   <OrderMusicStage
                     questionId={question.id}
@@ -874,12 +922,25 @@ export function GameView({
             <div className="mt-4 flex items-center justify-end">
               <span
                 className={`pointer-events-none select-none font-mono text-[11px] tracking-wider tabular-nums ${
-                  isStreamerMode ? 'text-[#ADADB8]/65' : 'text-slate-500'
+                  isMathBoard
+                    ? 'text-white/55'
+                    : isStreamerMode
+                      ? 'text-[#ADADB8]/65'
+                      : 'text-slate-500'
                 }`}
               >
                 ID {question.shortId ?? question.id}
               </span>
             </div>
+                    </>
+                  );
+
+                  return isMathBoard ? (
+                    <MathChalkboardFrame>{innerContent}</MathChalkboardFrame>
+                  ) : (
+                    innerContent
+                  );
+                })()}
               </motion.div>
             )}
           </AnimatePresence>

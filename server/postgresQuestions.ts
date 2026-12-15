@@ -2,6 +2,7 @@ import { Pool } from 'pg';
 import { deriveShortIdFromSeed, normalizeShortId } from '../src/shared/shortId.ts';
 import {
   GUESS_LANGUAGE_CATEGORY,
+  MATH_CATEGORY,
   ORDER_GENERAL_CATEGORY,
   ORDER_MUSIC_CATEGORY,
   THEME_GROUPS,
@@ -32,6 +33,8 @@ const SLUG_CATEGORY_MAP: Record<string, { category: string; theme: string }> = {
   histoire: { category: 'Histoire', theme: 'Culture' },
   geography: { category: 'Géographie', theme: 'Culture' },
   geographie: { category: 'Géographie', theme: 'Culture' },
+  mathematiques: { category: MATH_CATEGORY, theme: 'Culture' },
+  maths: { category: MATH_CATEGORY, theme: 'Culture' },
   cinema: { category: 'Cinéma', theme: 'Divertissement' },
   series: { category: 'Séries', theme: 'Divertissement' },
   jeuxvideos: { category: 'Jeux-Vidéos', theme: 'Divertissement' },
@@ -344,7 +347,10 @@ function mapQuizContentItem(
           : undefined;
       const itemKindRaw = obj['itemKind'];
       const itemKind: OrderItemKind | undefined =
-        itemKindRaw === 'country' || itemKindRaw === 'music' || itemKindRaw === 'generic'
+        itemKindRaw === 'country' ||
+        itemKindRaw === 'music' ||
+        itemKindRaw === 'generic' ||
+        itemKindRaw === 'math'
           ? itemKindRaw
           : countryCode
             ? 'country'

@@ -42,6 +42,7 @@ import {
   ALL_CATEGORIES,
   ALL_DIFFICULTIES,
   isBetaCategory,
+  MATH_CATEGORY,
   ORDER_GENERAL_CATEGORY,
 } from '../shared/types.ts';
 import { CountryFlag } from './CountryFlag.tsx';
@@ -136,9 +137,15 @@ const PHASE_LABELS: Record<RoomPhase, string> = {
 };
 
 function createEmptyForm(defaultCategory = ALL_CATEGORIES[0] || 'Culture générale'): QuestionFormState {
-  const isOrderCategory = defaultCategory === ORDER_GENERAL_CATEGORY;
+  const isOrderCountryCategory = defaultCategory === ORDER_GENERAL_CATEGORY;
+  const isMathCategory = defaultCategory === MATH_CATEGORY;
+  const isOrderCategory = isOrderCountryCategory || isMathCategory;
   return {
-    prompt: isOrderCategory ? 'Range ces pays du plus peuplé au moins peuplé :' : '',
+    prompt: isOrderCountryCategory
+      ? 'Range ces pays du plus peuplé au moins peuplé :'
+      : isMathCategory
+        ? 'Classe ces calculs du plus petit résultat au plus grand'
+        : '',
     category: defaultCategory,
     difficulty: 'moyen',
     answerMode: isOrderCategory ? 'order' : 'qcm',
@@ -959,17 +966,17 @@ export function AdminDashboardView() {
       <div className="relative flex min-h-screen flex-col items-center justify-center overflow-hidden bg-[#090C15] px-4 py-10 text-slate-100">
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute -top-36 left-1/2 h-[420px] w-[680px] -translate-x-1/2 rounded-full opacity-35 blur-[120px]"
+          className="pointer-events-none absolute -top-36 left-1/2 h-[480px] w-[760px] -translate-x-1/2 rounded-full opacity-35"
           style={{
             background:
-              'radial-gradient(circle, rgba(251, 191, 36, 0.22) 0%, rgba(56, 189, 248, 0.12) 55%, transparent 80%)',
+              'radial-gradient(circle, rgba(251, 191, 36, 0.16) 0%, rgba(56, 189, 248, 0.08) 50%, transparent 72%)',
           }}
         />
         <motion.div
           initial={{ opacity: 0, y: 14, scale: 0.98 }}
           animate={{ opacity: 1, y: 0, scale: 1 }}
           transition={{ duration: 0.28, ease: EASE_OUT_EXPO }}
-          className="relative z-10 w-full max-w-md rounded-2xl border border-white/10 bg-[#0E1320]/95 p-6 shadow-2xl backdrop-blur-md sm:p-8"
+          className="relative z-10 w-full max-w-md rounded-2xl border border-white/10 bg-[#0E1320] p-6 shadow-2xl sm:p-8"
         >
           <div className="flex items-center gap-3.5">
             <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-amber-400/30 bg-amber-400/10 text-amber-300">
@@ -1073,15 +1080,15 @@ export function AdminDashboardView() {
       {/* Subtle architectural top glow */}
       <div
         aria-hidden="true"
-        className="pointer-events-none fixed inset-x-0 top-0 h-[420px] opacity-30 blur-[130px]"
+        className="pointer-events-none fixed inset-x-0 top-0 h-[440px] opacity-30"
         style={{
           background:
-            'radial-gradient(ellipse at 50% -10%, rgba(251, 191, 36, 0.16) 0%, rgba(56, 189, 248, 0.08) 55%, transparent 80%)',
+            'radial-gradient(ellipse at 50% -10%, rgba(251, 191, 36, 0.12) 0%, rgba(56, 189, 248, 0.06) 52%, transparent 74%)',
         }}
       />
 
       {/* Top Bar Contract: 3 clean zones */}
-      <header className="sticky top-0 z-30 border-b border-white/10 bg-[#0B0F1A]/90 backdrop-blur-md">
+      <header className="sticky top-0 z-30 border-b border-white/10 bg-[#0B0F1A]/96 sm:bg-[#0B0F1A]/90 sm:backdrop-blur-md">
         <div className="mx-auto flex max-w-6xl items-center justify-between gap-8 px-4 py-3.5 sm:px-6 lg:px-8">
           <a
             href="/"
@@ -2504,7 +2511,7 @@ export function AdminDashboardView() {
             role="dialog"
             aria-modal="true"
             aria-labelledby="question-editor-title"
-            className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/82 p-4 sm:bg-black/75 sm:backdrop-blur-sm"
           >
             <motion.div
               initial={{ opacity: 0, scale: 0.96, y: 12 }}
@@ -2558,16 +2565,21 @@ export function AdminDashboardView() {
                       onChange={(e) => {
                         const nextCat = e.target.value;
                         setFormState((s) => {
-                          const switchingToOrder =
+                          const switchingToOrderCountry =
                             nextCat === ORDER_GENERAL_CATEGORY && !editingId;
+                          const switchingToMath =
+                            nextCat === MATH_CATEGORY && !editingId;
+                          const switchingToOrder = switchingToOrderCountry || switchingToMath;
                           return {
                             ...s,
                             category: nextCat,
                             answerMode: switchingToOrder ? 'order' : s.answerMode,
                             prompt:
-                              switchingToOrder && !s.prompt.trim()
+                              switchingToOrderCountry && !s.prompt.trim()
                                 ? 'Range ces pays du plus peuplé au moins peuplé :'
-                                : s.prompt,
+                                : switchingToMath && !s.prompt.trim()
+                                  ? 'Classe ces calculs du plus petit résultat au plus grand'
+                                  : s.prompt,
                           };
                         });
                       }}

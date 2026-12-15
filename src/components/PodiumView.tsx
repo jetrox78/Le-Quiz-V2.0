@@ -3,16 +3,14 @@ import {
   ChevronRight,
   Crosshair,
   Crown,
-  FastForward,
   Medal,
   RotateCcw,
   Search,
-  Sparkles,
   Trophy,
   X,
 } from 'lucide-react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { PlayerInfo, RoomStatePayload } from '../shared/types.ts';
 import { isLowPowerDevice } from '../utils/perfMode.ts';
 import { soundFx } from '../utils/soundFx.ts';
@@ -221,7 +219,6 @@ export function PodiumView({
 
   // Reveal choreography:
   // 0 = drumroll suspense, 1 = 3rd revealed, 2 = 2nd revealed, 3 = 1st anticipation, 4 = 1st champion revealed, 5 = complete
-  const [revealRunId, setRevealRunId] = useState(1);
   const [revealStep, setRevealStep] = useState<number>(() => (prefersReducedMotion ? 5 : 0));
   const [confettiSeed, setConfettiSeed] = useState(0);
   const revealTimersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
@@ -233,16 +230,6 @@ export function PodiumView({
   const show3 = revealStep >= 1;
   const show2 = revealStep >= 2;
   const show1 = revealStep >= 4;
-  const isRevealComplete = revealStep >= 5;
-
-  const startRevealSequence = useCallback(() => {
-    if (prefersReducedMotion) {
-      setRevealStep(5);
-      return;
-    }
-    setRevealStep(0);
-    setRevealRunId((id) => id + 1);
-  }, [prefersReducedMotion]);
 
   useEffect(() => {
     revealTimersRef.current.forEach(clearTimeout);
@@ -313,17 +300,7 @@ export function PodiumView({
       timers.forEach(clearTimeout);
       revealTimersRef.current = [];
     };
-  }, [revealRunId, prefersReducedMotion]);
-
-  const handleSkipIntro = () => {
-    revealTimersRef.current.forEach(clearTimeout);
-    revealTimersRef.current = [];
-    setRevealStep(5);
-    if (confettiSeed === 0) {
-      setConfettiSeed(1);
-      soundFx.playVictory();
-    }
-  };
+  }, [prefersReducedMotion]);
 
   // Dual-cannon + falling confetti triggered cleanly on Champion #1 reveal
   useEffect(() => {
@@ -573,7 +550,7 @@ export function PodiumView({
         aria-hidden="true"
       />
 
-      {/* Header + Reveal Control */}
+      {/* Header */}
       <motion.header
         initial={prefersReducedMotion ? false : { opacity: 0, y: 10 }}
         animate={{ opacity: 1, y: 0 }}
@@ -592,35 +569,11 @@ export function PodiumView({
         <h1 className="mt-1.5 font-display text-3xl font-extrabold tracking-tight text-white sm:text-5xl text-balance">
           {isStreamerMode ? 'Podium du Chat Twitch' : 'Classement final'}
         </h1>
-
-        {!prefersReducedMotion && (
-          <div className="mt-3">
-            {!isRevealComplete ? (
-              <button
-                type="button"
-                onClick={handleSkipIntro}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.04] px-3 py-1.5 text-xs font-medium text-slate-300 transition-colors hover:border-white/25 hover:text-white cursor-pointer whitespace-nowrap"
-              >
-                <FastForward className="h-3.5 w-3.5" />
-                <span>Passer la révélation</span>
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={startRevealSequence}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.03] px-3 py-1.5 text-xs font-medium text-slate-400 transition-colors hover:border-white/25 hover:text-white cursor-pointer whitespace-nowrap"
-              >
-                <Sparkles className="h-3.5 w-3.5" />
-                <span>Revoir la révélation</span>
-              </button>
-            )}
-          </div>
-        )}
       </motion.header>
 
       {/* Architectural Stepped Podium Stage (3 -> 2 -> 1 Suspense Choreography) */}
       <section aria-label="Podium des trois premiers" className="mt-7 sm:mt-10">
-        <div className="grid grid-cols-1 items-end gap-4 sm:grid-cols-3 sm:gap-5">
+        <div className="grid grid-cols-1 items-end gap-5 sm:grid-cols-3 sm:gap-5">
           {/* 2nd Place (Silver - Left on desktop) */}
           <div className="order-2 min-w-0 sm:order-1 sm:pt-10">
             {second && (
@@ -638,36 +591,67 @@ export function PodiumView({
                       transition={{ duration: 0.42, ease }}
                       className="flex w-full flex-col items-center"
                     >
-                      <div className="relative mb-3">
+                      <div className="relative z-10 mb-3">
                         <PlayerAvatar
                           player={second}
-                          sizeClass="h-16 w-16 text-lg sm:h-[74px] sm:w-[74px] sm:text-xl"
-                          ringClass="ring-2 ring-slate-300/80 ring-offset-2 ring-offset-[#090C15]"
+                          sizeClass="h-16 w-16 text-lg sm:h-[76px] sm:w-[76px] sm:text-xl"
+                          ringClass="ring-2 ring-slate-200/85 ring-offset-2 ring-offset-[#090C15]"
                         />
                         <motion.span
                           initial={prefersReducedMotion ? false : { scale: 0, rotate: -20 }}
                           animate={{ scale: 1, rotate: 0 }}
                           transition={{ delay: 0.14, type: 'spring', stiffness: 360, damping: 18 }}
-                          className="absolute -bottom-1.5 left-1/2 -translate-x-1/2 rounded-full border border-slate-300/70 bg-slate-800 px-2 py-0.5 font-mono text-[11px] font-extrabold text-slate-100 shadow"
+                          className="absolute -bottom-2 left-1/2 -translate-x-1/2 rounded-lg border border-white/55 px-2.5 py-0.5 font-mono text-[11px] font-black tracking-tight text-slate-950 shadow-[0_3px_8px_rgba(0,0,0,0.65)]"
+                          style={{
+                            background:
+                              'linear-gradient(160deg, #F8FAFC 0%, #CBD5E1 52%, #94A3B8 100%)',
+                          }}
                         >
                           2e
                         </motion.span>
                       </div>
 
                       <div
-                        className={`relative flex w-full flex-col justify-between overflow-hidden rounded-2xl border px-4 py-5 text-center sm:min-h-[168px] ${
+                        className={`relative flex w-full flex-col justify-between overflow-hidden rounded-2xl border px-4 pb-4 pt-4 text-center shadow-[0_22px_44px_-18px_rgba(0,0,0,0.9)] sm:min-h-[206px] ${
                           second.id === currentPlayerId
-                            ? 'border-sky-400/55 bg-[#121A2E]'
-                            : isStreamerMode
-                              ? 'border-slate-300/22 bg-[#1A172B]'
-                              : 'border-slate-300/22 bg-[#121829]'
+                            ? 'border-sky-400/70'
+                            : 'border-slate-300/35'
                         }`}
+                        style={{
+                          background: isStreamerMode
+                            ? 'linear-gradient(162deg, #24213A 0%, #161526 48%, #10101B 100%)'
+                            : 'linear-gradient(162deg, #232B3D 0%, #151B28 48%, #0F131D 100%)',
+                          boxShadow:
+                            'inset 0 1px 0 rgba(241, 245, 249, 0.20), 0 22px 44px -18px rgba(0, 0, 0, 0.9)',
+                        }}
                       >
-                        <div className="min-w-0">
-                          <span className="font-mono text-[11px] font-semibold uppercase tracking-[0.16em] text-slate-300">
-                            Argent{second.id === currentPlayerId ? ' · Vous' : ''}
+                        {/* Top Brushed Platinum Crest Bar */}
+                        <div
+                          aria-hidden="true"
+                          className="pointer-events-none absolute inset-x-0 top-0 h-[3px]"
+                          style={{
+                            background:
+                              'linear-gradient(90deg, rgba(148,163,184,0.2) 0%, #F1F5F9 50%, rgba(148,163,184,0.2) 100%)',
+                          }}
+                        />
+
+                        <div className="flex items-center justify-center gap-1.5 border-b border-white/[0.08] pb-2.5">
+                          <Medal className="h-3.5 w-3.5 text-slate-200" />
+                          <span className="font-mono text-[11px] font-bold uppercase tracking-[0.18em] text-slate-200">
+                            Argent
                           </span>
-                          <p className="mt-1 truncate font-display text-lg font-bold text-white sm:text-xl">
+                          {second.id === currentPlayerId && (
+                            <>
+                              <span aria-hidden="true" className="text-slate-500">·</span>
+                              <span className="font-mono text-[11px] font-bold text-sky-300">
+                                Vous
+                              </span>
+                            </>
+                          )}
+                        </div>
+
+                        <div className="my-3.5 min-w-0">
+                          <p className="break-words font-display text-lg font-extrabold leading-snug text-white sm:text-xl">
                             {second.nickname}
                           </p>
                           {second.twitchLogin &&
@@ -678,15 +662,31 @@ export function PodiumView({
                             )}
                         </div>
 
-                        <div className="mt-4">
-                          <p className="font-mono text-2xl font-extrabold tabular-nums text-slate-100 sm:text-[26px]">
+                        {/* Recessed Telemetry Score Bay */}
+                        <div
+                          className="rounded-xl border border-slate-300/15 bg-[#080B12]/90 px-3 py-2.5"
+                          style={{
+                            boxShadow:
+                              'inset 0 2px 8px rgba(0, 0, 0, 0.85), 0 1px 0 rgba(255, 255, 255, 0.05)',
+                          }}
+                        >
+                          <p className="font-mono text-2xl font-black tabular-nums text-slate-100 sm:text-[26px]">
                             <AnimatedScore
                               value={second.score}
                               active={show2}
                               reducedMotion={prefersReducedMotion}
                             />{' '}
-                            <span className="text-sm font-semibold text-slate-400">pts</span>
+                            <span className="text-xs font-bold uppercase tracking-wider text-slate-400">
+                              pts
+                            </span>
                           </p>
+                          {first && (
+                            <p className="mt-0.5 font-mono text-[11px] tabular-nums text-slate-400">
+                              {first.score > second.score
+                                ? `−${(first.score - second.score).toLocaleString('fr-FR')} pts du 1er`
+                                : 'Ex æquo avec le 1er'}
+                            </p>
+                          )}
                         </div>
                       </div>
                     </motion.div>
@@ -696,21 +696,27 @@ export function PodiumView({
                       exit={{ opacity: 0, scale: 0.95, transition: { duration: 0.14 } }}
                       className="flex w-full flex-col items-center"
                     >
-                      <div className="mb-3 flex h-16 w-16 items-center justify-center rounded-full border border-dashed border-slate-400/35 bg-[#101422] font-display text-xl font-extrabold text-slate-400 sm:h-[74px] sm:w-[74px]">
+                      <div className="mb-3 flex h-16 w-16 items-center justify-center rounded-full border border-dashed border-slate-400/35 bg-[#101422] font-display text-xl font-extrabold text-slate-400 sm:h-[76px] sm:w-[76px]">
                         ?
                       </div>
-                      <div className="flex w-full flex-col justify-between rounded-2xl border border-white/[0.08] bg-[#0D111E] px-4 py-5 text-center sm:min-h-[168px]">
+                      <div className="relative flex w-full flex-col justify-between overflow-hidden rounded-2xl border border-white/[0.1] bg-[#0D111E] px-4 py-5 text-center sm:min-h-[206px]">
+                        <div
+                          aria-hidden="true"
+                          className="pointer-events-none absolute inset-x-0 top-0 h-[2px] bg-slate-400/25"
+                        />
                         <div>
-                          <span className="font-mono text-[11px] font-semibold uppercase tracking-[0.16em] text-slate-400">
-                            2e place
+                          <span className="font-mono text-[11px] font-bold uppercase tracking-[0.18em] text-slate-400">
+                            2e place · Argent
                           </span>
-                          <p className="mt-2 font-display text-base font-bold text-slate-500">
-                            En attente...
+                          <p className="mt-3 font-display text-base font-bold text-slate-500">
+                            Révélation imminente...
                           </p>
                         </div>
-                        <p className="mt-4 font-mono text-xl font-extrabold tabular-nums text-slate-500">
-                          <SuspenseTickerScore /> <span className="text-xs">pts</span>
-                        </p>
+                        <div className="mt-4 rounded-xl border border-white/[0.06] bg-[#070A11] px-3 py-2.5">
+                          <p className="font-mono text-xl font-extrabold tabular-nums text-slate-500">
+                            <SuspenseTickerScore /> <span className="text-xs">pts</span>
+                          </p>
+                        </div>
                       </div>
                     </motion.div>
                   )}
@@ -736,7 +742,7 @@ export function PodiumView({
                       transition={{ type: 'spring', stiffness: 260, damping: 20 }}
                       className="flex w-full flex-col items-center"
                     >
-                      <div className="relative mb-3.5 pt-6">
+                      <div className="relative z-10 mb-3.5 pt-6">
                         <motion.div
                           initial={
                             prefersReducedMotion
@@ -780,33 +786,52 @@ export function PodiumView({
                           }
                           className="absolute -top-0.5 left-1/2 -translate-x-1/2"
                         >
-                          <Crown className="h-8 w-8 fill-amber-400/30 text-amber-400" />
+                          <Crown className="h-8 w-8 fill-amber-400/35 text-amber-300" />
                         </motion.div>
 
                         <PlayerAvatar
                           player={first}
                           sizeClass="h-20 w-20 text-xl sm:h-24 sm:w-24 sm:text-2xl"
-                          ringClass="ring-[3px] ring-amber-400 ring-offset-[3px] ring-offset-[#090C15]"
+                          ringClass="ring-[3px] ring-[#F4D06F] ring-offset-[3px] ring-offset-[#090C15]"
                         />
                         <motion.span
                           initial={prefersReducedMotion ? false : { scale: 0, rotate: -15 }}
                           animate={{ scale: 1, rotate: 0 }}
                           transition={{ delay: 0.18, type: 'spring', stiffness: 360, damping: 16 }}
-                          className="absolute -bottom-1.5 left-1/2 -translate-x-1/2 rounded-full border border-amber-200/80 bg-amber-400 px-2.5 py-0.5 font-mono text-[11px] font-black text-slate-950 shadow"
+                          className="absolute -bottom-2 left-1/2 -translate-x-1/2 rounded-lg border border-amber-100/75 px-3 py-0.5 font-mono text-[11px] font-black tracking-tight text-[#171105] shadow-[0_4px_10px_rgba(0,0,0,0.75)]"
+                          style={{
+                            background:
+                              'linear-gradient(160deg, #FEF0B8 0%, #F5C353 52%, #C98B22 100%)',
+                          }}
                         >
                           1er
                         </motion.span>
                       </div>
 
                       <div
-                        className={`relative flex w-full flex-col justify-between overflow-hidden rounded-2xl border px-5 py-6 text-center shadow-[0_24px_48px_-18px_rgba(0,0,0,0.85)] sm:min-h-[214px] sm:py-7 ${
+                        className={`relative flex w-full flex-col justify-between overflow-hidden rounded-2xl border px-5 pb-5 pt-4 text-center sm:min-h-[246px] ${
                           first.id === currentPlayerId
-                            ? 'border-amber-400/75 bg-[#1B1816]'
-                            : isStreamerMode
-                              ? 'border-amber-400/55 bg-[#1F1933]'
-                              : 'border-amber-400/55 bg-[#161926]'
+                            ? 'border-[#F7D77E]/80'
+                            : 'border-[#E6BE62]/60'
                         }`}
+                        style={{
+                          background: isStreamerMode
+                            ? 'linear-gradient(162deg, #2D223B 0%, #1C1624 46%, #131018 100%)'
+                            : 'linear-gradient(162deg, #2D2310 0%, #1A150D 46%, #110F0B 78%, #221B0E 100%)',
+                          boxShadow:
+                            'inset 0 1px 0 rgba(254, 240, 184, 0.26), 0 26px 52px -18px rgba(0, 0, 0, 0.94)',
+                        }}
                       >
+                        {/* Top Brushed Gold Crest Bar */}
+                        <div
+                          aria-hidden="true"
+                          className="pointer-events-none absolute inset-x-0 top-0 h-[3px]"
+                          style={{
+                            background:
+                              'linear-gradient(90deg, rgba(217,119,6,0.25) 0%, #FDE68A 50%, rgba(217,119,6,0.25) 100%)',
+                          }}
+                        />
+
                         {!prefersReducedMotion && !isMobilePerf && (
                           <motion.div
                             aria-hidden="true"
@@ -819,33 +844,59 @@ export function PodiumView({
                               repeatDelay: 4.5,
                               ease: 'easeInOut',
                             }}
-                            className="pointer-events-none absolute inset-y-0 left-0 w-1/2 -skew-x-12 bg-gradient-to-r from-transparent via-amber-200/12 to-transparent"
+                            className="pointer-events-none absolute inset-y-0 left-0 w-1/2 -skew-x-12 bg-gradient-to-r from-transparent via-amber-200/14 to-transparent"
                           />
                         )}
 
-                        <div className="relative min-w-0">
-                          <span className="font-mono text-[11px] font-bold uppercase tracking-[0.18em] text-amber-400">
-                            Vainqueur{first.id === currentPlayerId ? ' · Vous' : ''}
+                        <div className="relative flex items-center justify-center gap-1.5 border-b border-amber-200/15 pb-2.5">
+                          <Trophy className="h-3.5 w-3.5 text-[#F6D57A]" />
+                          <span className="font-mono text-[11px] font-bold uppercase tracking-[0.2em] text-[#F6D57A]">
+                            Vainqueur
                           </span>
-                          <p className="mt-1.5 truncate font-display text-2xl font-extrabold text-white sm:text-[28px]">
+                          {first.id === currentPlayerId && (
+                            <>
+                              <span aria-hidden="true" className="text-amber-300/40">·</span>
+                              <span className="font-mono text-[11px] font-bold text-emerald-300">
+                                Vous
+                              </span>
+                            </>
+                          )}
+                        </div>
+
+                        <div className="relative my-4 min-w-0">
+                          <p className="break-words font-display text-2xl font-extrabold leading-tight text-white sm:text-[28px]">
                             {first.nickname}
                           </p>
                           {first.twitchLogin &&
                             first.twitchLogin.toLowerCase() !== first.nickname.toLowerCase() && (
-                              <p className="mt-0.5 truncate font-mono text-xs text-amber-200/75">
+                              <p className="mt-1 truncate font-mono text-xs text-amber-200/75">
                                 @{first.twitchLogin}
                               </p>
                             )}
                         </div>
 
-                        <div className="relative mt-5">
-                          <p className="font-mono text-3xl font-black tabular-nums text-amber-400 sm:text-4xl">
+                        {/* Recessed Championship Score Bay */}
+                        <div
+                          className="relative rounded-xl border border-amber-200/20 bg-[#090B0E]/92 px-4 py-3"
+                          style={{
+                            boxShadow:
+                              'inset 0 2px 9px rgba(0, 0, 0, 0.88), 0 1px 0 rgba(254, 240, 184, 0.08)',
+                          }}
+                        >
+                          <p className="font-mono text-3xl font-black tabular-nums text-[#F8D676] sm:text-4xl">
                             <AnimatedScore
                               value={first.score}
                               active={show1}
                               reducedMotion={prefersReducedMotion}
                             />{' '}
-                            <span className="text-base font-bold text-amber-300/80">pts</span>
+                            <span className="text-sm font-bold uppercase tracking-wider text-amber-200/75">
+                              pts
+                            </span>
+                          </p>
+                          <p className="mt-0.5 font-mono text-[11px] tabular-nums text-amber-100/65">
+                            {second && first.score > second.score
+                              ? `+${(first.score - second.score).toLocaleString('fr-FR')} pts d’avance`
+                              : 'Champion de la partie'}
                           </p>
                         </div>
                       </div>
@@ -866,23 +917,29 @@ export function PodiumView({
                         ?
                       </div>
                       <div
-                        className={`flex w-full flex-col justify-between rounded-2xl border px-5 py-6 text-center sm:min-h-[214px] sm:py-7 ${
+                        className={`relative flex w-full flex-col justify-between overflow-hidden rounded-2xl border px-5 py-6 text-center sm:min-h-[246px] ${
                           revealStep === 3
-                            ? 'border-amber-400/55 bg-[#161A29]'
+                            ? 'border-amber-400/60 bg-[#171513]'
                             : 'border-white/[0.1] bg-[#0E1220]'
                         }`}
                       >
+                        <div
+                          aria-hidden="true"
+                          className="pointer-events-none absolute inset-x-0 top-0 h-[3px] bg-amber-400/35"
+                        />
                         <div>
-                          <span className="font-mono text-[11px] font-bold uppercase tracking-[0.18em] text-amber-400/85">
-                            1re place
+                          <span className="font-mono text-[11px] font-bold uppercase tracking-[0.2em] text-amber-400/90">
+                            1re place · Or
                           </span>
-                          <p className="mt-2 font-display text-xl font-bold text-slate-300">
+                          <p className="mt-3 font-display text-xl font-bold text-slate-300">
                             {revealStep === 3 ? 'Roulement de tambour...' : 'Qui remporte le titre ?'}
                           </p>
                         </div>
-                        <p className="mt-5 font-mono text-2xl font-black tabular-nums text-amber-400/60 sm:text-3xl">
-                          <SuspenseTickerScore /> <span className="text-sm">pts</span>
-                        </p>
+                        <div className="mt-5 rounded-xl border border-amber-200/12 bg-[#080A10] px-4 py-3">
+                          <p className="font-mono text-2xl font-black tabular-nums text-amber-400/65 sm:text-3xl">
+                            <SuspenseTickerScore /> <span className="text-sm">pts</span>
+                          </p>
+                        </div>
                       </div>
                     </motion.div>
                   )}
@@ -908,36 +965,67 @@ export function PodiumView({
                       transition={{ duration: 0.4, ease }}
                       className="flex w-full flex-col items-center"
                     >
-                      <div className="relative mb-3">
+                      <div className="relative z-10 mb-3">
                         <PlayerAvatar
                           player={third}
-                          sizeClass="h-14 w-14 text-base sm:h-16 sm:w-16 sm:text-lg"
-                          ringClass="ring-2 ring-amber-600/85 ring-offset-2 ring-offset-[#090C15]"
+                          sizeClass="h-14 w-14 text-base sm:h-[68px] sm:w-[68px] sm:text-lg"
+                          ringClass="ring-2 ring-[#E08A4E]/90 ring-offset-2 ring-offset-[#090C15]"
                         />
                         <motion.span
                           initial={prefersReducedMotion ? false : { scale: 0, rotate: -20 }}
                           animate={{ scale: 1, rotate: 0 }}
                           transition={{ delay: 0.14, type: 'spring', stiffness: 360, damping: 18 }}
-                          className="absolute -bottom-1.5 left-1/2 -translate-x-1/2 rounded-full border border-amber-500/70 bg-amber-950 px-2 py-0.5 font-mono text-[11px] font-extrabold text-amber-300 shadow"
+                          className="absolute -bottom-2 left-1/2 -translate-x-1/2 rounded-lg border border-orange-200/55 px-2.5 py-0.5 font-mono text-[11px] font-black tracking-tight text-[#1E0E04] shadow-[0_3px_8px_rgba(0,0,0,0.65)]"
+                          style={{
+                            background:
+                              'linear-gradient(160deg, #FED7AA 0%, #EA8D4B 52%, #B45309 100%)',
+                          }}
                         >
                           3e
                         </motion.span>
                       </div>
 
                       <div
-                        className={`flex w-full flex-col justify-between rounded-2xl border px-4 py-4 text-center sm:min-h-[140px] sm:py-5 ${
+                        className={`relative flex w-full flex-col justify-between overflow-hidden rounded-2xl border px-4 pb-4 pt-3.5 text-center sm:min-h-[178px] ${
                           third.id === currentPlayerId
-                            ? 'border-sky-400/55 bg-[#121A2E]'
-                            : isStreamerMode
-                              ? 'border-amber-600/30 bg-[#181427]'
-                              : 'border-amber-600/30 bg-[#111524]'
+                            ? 'border-sky-400/70'
+                            : 'border-[#D98245]/45'
                         }`}
+                        style={{
+                          background: isStreamerMode
+                            ? 'linear-gradient(162deg, #271C2B 0%, #18131E 48%, #100E16 100%)'
+                            : 'linear-gradient(162deg, #271A13 0%, #17110E 48%, #100D0B 100%)',
+                          boxShadow:
+                            'inset 0 1px 0 rgba(253, 186, 116, 0.18), 0 18px 38px -18px rgba(0, 0, 0, 0.9)',
+                        }}
                       >
-                        <div className="min-w-0">
-                          <span className="font-mono text-[11px] font-semibold uppercase tracking-[0.16em] text-amber-500">
-                            Bronze{third.id === currentPlayerId ? ' · Vous' : ''}
+                        {/* Top Brushed Copper-Bronze Crest Bar */}
+                        <div
+                          aria-hidden="true"
+                          className="pointer-events-none absolute inset-x-0 top-0 h-[3px]"
+                          style={{
+                            background:
+                              'linear-gradient(90deg, rgba(194,65,12,0.22) 0%, #FDBA74 50%, rgba(194,65,12,0.22) 100%)',
+                          }}
+                        />
+
+                        <div className="flex items-center justify-center gap-1.5 border-b border-orange-200/10 pb-2">
+                          <Medal className="h-3.5 w-3.5 text-[#F3AD76]" />
+                          <span className="font-mono text-[11px] font-bold uppercase tracking-[0.18em] text-[#F3AD76]">
+                            Bronze
                           </span>
-                          <p className="mt-1 truncate font-display text-lg font-bold text-white">
+                          {third.id === currentPlayerId && (
+                            <>
+                              <span aria-hidden="true" className="text-orange-200/35">·</span>
+                              <span className="font-mono text-[11px] font-bold text-sky-300">
+                                Vous
+                              </span>
+                            </>
+                          )}
+                        </div>
+
+                        <div className="my-3 min-w-0">
+                          <p className="break-words font-display text-lg font-extrabold leading-snug text-white">
                             {third.nickname}
                           </p>
                           {third.twitchLogin &&
@@ -948,15 +1036,31 @@ export function PodiumView({
                             )}
                         </div>
 
-                        <div className="mt-3">
-                          <p className="font-mono text-xl font-extrabold tabular-nums text-amber-200 sm:text-2xl">
+                        {/* Recessed Telemetry Score Bay */}
+                        <div
+                          className="rounded-xl border border-orange-300/15 bg-[#09080A]/90 px-3 py-2"
+                          style={{
+                            boxShadow:
+                              'inset 0 2px 8px rgba(0, 0, 0, 0.85), 0 1px 0 rgba(255, 255, 255, 0.04)',
+                          }}
+                        >
+                          <p className="font-mono text-xl font-black tabular-nums text-[#F8D0A8] sm:text-2xl">
                             <AnimatedScore
                               value={third.score}
                               active={show3}
                               reducedMotion={prefersReducedMotion}
                             />{' '}
-                            <span className="text-sm font-semibold text-slate-400">pts</span>
+                            <span className="text-xs font-bold uppercase tracking-wider text-orange-200/60">
+                              pts
+                            </span>
                           </p>
+                          {first && (
+                            <p className="mt-0.5 font-mono text-[11px] tabular-nums text-slate-400">
+                              {first.score > third.score
+                                ? `−${(first.score - third.score).toLocaleString('fr-FR')} pts du 1er`
+                                : 'Ex æquo avec le 1er'}
+                            </p>
+                          )}
                         </div>
                       </div>
                     </motion.div>
@@ -966,21 +1070,27 @@ export function PodiumView({
                       exit={{ opacity: 0, scale: 0.95, transition: { duration: 0.14 } }}
                       className="flex w-full flex-col items-center"
                     >
-                      <div className="mb-3 flex h-14 w-14 items-center justify-center rounded-full border border-dashed border-amber-600/40 bg-[#101422] font-display text-lg font-extrabold text-amber-500/75 sm:h-16 sm:w-16">
+                      <div className="mb-3 flex h-14 w-14 items-center justify-center rounded-full border border-dashed border-amber-600/40 bg-[#101422] font-display text-lg font-extrabold text-amber-500/75 sm:h-[68px] sm:w-[68px]">
                         ?
                       </div>
-                      <div className="flex w-full flex-col justify-between rounded-2xl border border-white/[0.08] bg-[#0D111E] px-4 py-4 text-center sm:min-h-[140px] sm:py-5">
+                      <div className="relative flex w-full flex-col justify-between overflow-hidden rounded-2xl border border-white/[0.1] bg-[#0D111E] px-4 py-4 text-center sm:min-h-[178px] sm:py-5">
+                        <div
+                          aria-hidden="true"
+                          className="pointer-events-none absolute inset-x-0 top-0 h-[2px] bg-orange-400/25"
+                        />
                         <div>
-                          <span className="font-mono text-[11px] font-semibold uppercase tracking-[0.16em] text-amber-500/70">
-                            3e place
+                          <span className="font-mono text-[11px] font-bold uppercase tracking-[0.18em] text-[#E69E68]/80">
+                            3e place · Bronze
                           </span>
-                          <p className="mt-2 font-display text-base font-bold text-slate-500">
-                            En attente...
+                          <p className="mt-2.5 font-display text-base font-bold text-slate-500">
+                            Révélation imminente...
                           </p>
                         </div>
-                        <p className="mt-3 font-mono text-lg font-extrabold tabular-nums text-slate-500">
-                          <SuspenseTickerScore /> <span className="text-xs">pts</span>
-                        </p>
+                        <div className="mt-3 rounded-xl border border-white/[0.06] bg-[#070A11] px-3 py-2">
+                          <p className="font-mono text-lg font-extrabold tabular-nums text-slate-500">
+                            <SuspenseTickerScore /> <span className="text-xs">pts</span>
+                          </p>
+                        </div>
                       </div>
                     </motion.div>
                   )}

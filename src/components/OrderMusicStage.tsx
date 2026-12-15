@@ -144,7 +144,7 @@ function TrackMiniPlayer({
       title={isPlaying ? 'Mettre en pause' : 'Écouter un extrait (30s)'}
       className={`group/player relative flex shrink-0 items-center gap-2 rounded-xl border px-2 py-1.5 transition-all cursor-pointer ${
         isPlaying
-          ? 'border-[#E6C56F]/55 bg-[#1D222F] shadow-[0_0_16px_-4px_rgba(230,197,111,0.38)]'
+          ? 'border-[#E6C56F]/65 bg-[#1D222F] shadow-[0_4px_12px_rgba(0,0,0,0.65)]'
           : 'border-white/12 bg-[#0A0D15]/90 hover:border-[#D6BE86]/45 hover:bg-[#141926]'
       }`}
     >
@@ -689,7 +689,7 @@ export function OrderMusicStage({
                             style={{ transformOrigin: 'left' }}
                             className={`h-full w-full rounded-full ${
                               idx === 0
-                                ? 'bg-gradient-to-r from-[#B89038] to-[#F0D68D]'
+                                ? 'bg-[#E6C56F]'
                                 : isExactMatch
                                   ? 'bg-emerald-400'
                                   : 'bg-slate-400/75'
@@ -838,7 +838,7 @@ export function OrderMusicStage({
                     title={`Numéro fixe pour le chat Twitch : ${fixedNumber}`}
                     className={`flex h-9 min-w-[44px] shrink-0 items-center justify-center rounded-xl border px-2 font-mono text-sm font-black tabular-nums transition-colors ${
                       isPlaying
-                        ? 'border-[#C49BFF] bg-[#9146FF] text-white shadow-[0_0_14px_rgba(145,70,255,0.45)]'
+                        ? 'border-[#C49BFF] bg-[#772CE8] text-white'
                         : 'border-[#A970FF]/60 bg-[#9146FF]/22 text-[#EFE7FF]'
                     }`}
                   >

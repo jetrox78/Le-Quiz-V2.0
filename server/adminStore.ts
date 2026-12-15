@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { Pool } from 'pg';
 import { ORDER_COUNTRY_QUESTIONS } from '../src/shared/orderCountries.ts';
 import { GUESS_LANGUAGE_QUESTIONS } from '../src/shared/guessLanguageQuestions.ts';
+import { MATH_QUESTIONS } from '../src/shared/mathQuestions.ts';
 import {
   allocateUniqueShortId,
   deriveShortIdFromSeed,
@@ -10,6 +11,7 @@ import {
 import {
   ALL_DIFFICULTIES,
   GUESS_LANGUAGE_CATEGORY,
+  MATH_CATEGORY,
   ORDER_GENERAL_CATEGORY,
   ORDER_MUSIC_CATEGORY,
   THEME_GROUPS,
@@ -35,6 +37,7 @@ const CATEGORY_TO_SLUG: Record<string, string> = {
   Sciences: 'science',
   Histoire: 'history',
   Géographie: 'geography',
+  [MATH_CATEGORY]: 'mathematiques',
   Cinéma: 'cinema',
   Séries: 'series',
   'Jeux-Vidéos': 'jeuxvideos',
@@ -522,7 +525,10 @@ export function validateAdminQuestionInput(
 
       const kindRaw = itemObj['itemKind'];
       const itemKind: OrderItemKind =
-        kindRaw === 'country' || kindRaw === 'music' || kindRaw === 'generic'
+        kindRaw === 'country' ||
+        kindRaw === 'music' ||
+        kindRaw === 'generic' ||
+        kindRaw === 'math'
           ? kindRaw
           : countryCode
             ? 'country'
@@ -1027,6 +1033,106 @@ export async function seedDefaultGuessLanguageQuestionsIfNeeded(): Promise<boole
     }
   } catch (err) {
     console.error('[admin] Guess language seed check failed:', err);
+    return false;
+  }
+}
+
+export async function seedDefaultMathQuestionsIfNeeded(): Promise<boolean> {
+  const pool = getPool();
+  if (!pool) return false;
+  const SEED_KEY = 'seeded_math_v1';
+  try {
+    await initAdminSchema();
+    const flagRes = await pool.query<{ value: string }>(
+      `SELECT value FROM public.quiz_admin_config WHERE key = $1 LIMIT 1`,
+      [SEED_KEY],
+    );
+    if (flagRes.rows[0]?.value === '1') {
+      return false;
+    }
+
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const res = await client.query<{ id: number; content: unknown; col_type: string }>(
+        `SELECT id, content, pg_typeof(content)::text AS col_type FROM public.quiz_content ORDER BY id ASC LIMIT 1 FOR UPDATE`,
+      );
+      const row = res.rows[0];
+      const parsedContent = parseJsonObjectColumn(row?.content);
+      if (!row || !parsedContent) {
+        await client.query('ROLLBACK');
+        return false;
+      }
+      const existingArr = Array.isArray(parsedContent['questions'])
+        ? [...parsedContent['questions']]
+        : [];
+      const existingIds = new Set<string>();
+      const seenShortIds = new Set<string>();
+      for (const entry of existingArr) {
+        if (entry && typeof entry === 'object') {
+          const rec = entry as Record<string, unknown>;
+          if (typeof rec['id'] === 'string') {
+            existingIds.add(rec['id'].trim());
+          }
+          const sid = normalizeShortId(rec['shortId']);
+          if (sid) seenShortIds.add(sid);
+        }
+      }
+
+      const toInsert: Record<string, unknown>[] = [];
+      for (const q of MATH_QUESTIONS) {
+        if (existingIds.has(q.id)) continue;
+        const shortId = allocateUniqueShortId(q.id, seenShortIds);
+        toInsert.push(
+          buildRawQuizContentItem(
+            q.id,
+            {
+              prompt: q.prompt,
+              category: q.category,
+              difficulty: q.difficulty ?? 'moyen',
+              answerMode: 'order',
+              mediaType: 'none',
+              orderItems: q.orderItems,
+              correctOrderIds: q.correctOrderIds,
+              orderGenreLabel: q.orderGenreLabel,
+              correctAnswerDisplay: q.correctAnswerDisplay,
+              explanation: q.explanation,
+            },
+            undefined,
+            shortId,
+          ),
+        );
+      }
+
+      if (toInsert.length > 0) {
+        const nextContent = {
+          ...parsedContent,
+          questions: [...toInsert, ...existingArr],
+        };
+        const valueExpr = sqlCastExprForType(row.col_type);
+        await client.query(
+          `UPDATE public.quiz_content SET content = ${valueExpr} WHERE id = $2`,
+          [JSON.stringify(nextContent), row.id],
+        );
+      }
+
+      await client.query(
+        `INSERT INTO public.quiz_admin_config (key, value, updated_at)
+         VALUES ($1, $2, $3)
+         ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = EXCLUDED.updated_at`,
+        [SEED_KEY, '1', Date.now()],
+      );
+      await client.query('COMMIT');
+      return toInsert.length > 0;
+    } catch (err) {
+      await client.query('ROLLBACK').catch(() => undefined);
+      console.error('[admin] Failed to seed default math questions:', err);
+      return false;
+    } finally {
+      client.release();
+    }
+  } catch (err) {
+    console.error('[admin] Math seed check failed:', err);
     return false;
   }
 }
