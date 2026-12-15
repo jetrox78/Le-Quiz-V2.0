@@ -14,6 +14,7 @@ import { motion, useReducedMotion } from 'motion/react';
 import React, { useEffect, useRef, useState } from 'react';
 import type { MediaType } from '../shared/types.ts';
 import { getPersistentMediaAudio } from '../utils/mediaAudioUnlock.ts';
+import { TalkingHeadAvatar } from './TalkingHeadAvatar.tsx';
 
 interface QuestionMediaProps {
   questionId: string;
@@ -23,6 +24,7 @@ interface QuestionMediaProps {
   paused?: boolean;
   variant?: 'question' | 'reveal';
   compact?: boolean;
+  presentation?: 'default' | 'speech-bubble';
 }
 
 const VOLUME_STORAGE_KEY = 'lequiz-audio-volume';
@@ -82,6 +84,7 @@ export function QuestionMedia({
   paused = false,
   variant = 'question',
   compact = false,
+  presentation = 'default',
 }: QuestionMediaProps) {
   const prefersReducedMotion = Boolean(useReducedMotion());
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -735,17 +738,334 @@ export function QuestionMedia({
       }
     };
 
+    const isSpeechBubble = presentation === 'speech-bubble';
     const statusLabel = audioError
-      ? 'Extrait indisponible'
+      ? isSpeechBubble
+        ? 'Extrait vocal indisponible'
+        : 'Extrait indisponible'
       : audioBlocked
-        ? 'Cliquez pour lancer la lecture'
+        ? isSpeechBubble
+          ? 'Cliquez pour écouter la voix'
+          : 'Cliquez pour lancer la lecture'
         : audioLoading && !playing
-          ? 'Chargement de l’extrait...'
+          ? isSpeechBubble
+            ? 'Préparation de la voix...'
+            : 'Chargement de l’extrait...'
           : playing
-            ? 'Lecture en cours'
+            ? isSpeechBubble
+              ? 'Parole en cours...'
+              : 'Lecture en cours'
             : variant === 'reveal'
               ? 'Extrait audio explicatif'
-              : 'Extrait audio prêt';
+              : isSpeechBubble
+                ? 'Extrait vocal prêt'
+                : 'Extrait audio prêt';
+
+    if (isSpeechBubble) {
+      const bubbleBorderClass = streamerMode
+        ? 'border-[#A970FF]/80 bg-[#161229] shadow-[4px_5px_0_rgba(145,70,255,0.28)]'
+        : 'border-amber-300/75 bg-[#10182B] shadow-[4px_5px_0_rgba(251,191,36,0.24)]';
+      const bubbleTailFill = streamerMode ? '#161229' : '#10182B';
+      const bubbleTailStroke = streamerMode ? 'rgba(169, 112, 255, 0.8)' : 'rgba(252, 211, 77, 0.75)';
+
+      return (
+        <motion.div
+          initial={prefersReducedMotion ? false : { opacity: 0, y: 8, scale: 0.99 }}
+          animate={{ opacity: 1, y: 0, scale: 1 }}
+          transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
+          className={`flex flex-col items-center sm:flex-row sm:items-center ${
+            isCompact ? 'gap-3' : 'gap-4 sm:gap-5'
+          }`}
+        >
+          {/* Left: Expressive Talking Head Portrait */}
+          <TalkingHeadAvatar
+            seed={questionId}
+            playing={playing}
+            loading={audioLoading && !playing}
+            error={audioError}
+            compact={isCompact}
+            streamerMode={streamerMode}
+            onToggle={audioError ? retryLoad : togglePlay}
+          />
+
+          {/* Right: Comic-Book Speech Bubble Containing the Audio Clip */}
+          <div className="relative min-w-0 w-full flex-1">
+            {/* Desktop / Tablet Left Speech Tail pointing toward the speaker's mouth */}
+            <svg
+              aria-hidden="true"
+              viewBox="0 0 18 26"
+              className="pointer-events-none absolute -left-[15px] top-1/2 z-20 hidden h-[26px] w-[18px] -translate-y-1/2 sm:block"
+            >
+              <path
+                d="M18 1 L2 12.5 L18 24"
+                fill={bubbleTailFill}
+                stroke={bubbleTailStroke}
+                strokeWidth="2.2"
+                strokeLinejoin="round"
+              />
+              <line x1="17" y1="2" x2="17" y2="23" stroke={bubbleTailFill} strokeWidth="3.5" />
+            </svg>
+
+            {/* Mobile Top Speech Tail pointing up toward the speaker's portrait */}
+            <svg
+              aria-hidden="true"
+              viewBox="0 0 26 16"
+              className="pointer-events-none absolute -top-[13px] left-1/2 z-20 block h-[16px] w-[26px] -translate-x-1/2 sm:hidden"
+            >
+              <path
+                d="M1 16 L13 2 L25 16"
+                fill={bubbleTailFill}
+                stroke={bubbleTailStroke}
+                strokeWidth="2.2"
+                strokeLinejoin="round"
+              />
+              <line x1="2" y1="15" x2="24" y2="15" stroke={bubbleTailFill} strokeWidth="3.5" />
+            </svg>
+
+            <div
+              className={`relative overflow-hidden border-2 transition-colors duration-200 ${
+                isCompact ? 'rounded-2xl p-3' : 'rounded-3xl p-4 sm:p-5'
+              } ${bubbleBorderClass}`}
+            >
+              {/* Subtle comic halftone dot texture accent in corner */}
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute right-2 top-2 h-14 w-20 opacity-[0.08]"
+                style={{
+                  backgroundImage:
+                    'radial-gradient(circle, currentColor 1.4px, transparent 1.6px)',
+                  backgroundSize: '8px 8px',
+                }}
+              />
+
+              {/* Speech Bubble Header Controls */}
+              <div
+                className={`relative z-10 flex items-center justify-between ${
+                  isCompact ? 'gap-2' : 'flex-wrap gap-3'
+                }`}
+              >
+                <div className={`flex min-w-0 items-center ${isCompact ? 'gap-2.5' : 'gap-3'}`}>
+                  <motion.button
+                    type="button"
+                    onClick={audioError ? retryLoad : togglePlay}
+                    whileTap={prefersReducedMotion ? undefined : { scale: 0.94 }}
+                    aria-label={
+                      audioError
+                        ? 'Réessayer le chargement vocal'
+                        : playing
+                          ? 'Mettre en pause'
+                          : 'Écouter l’extrait vocal'
+                    }
+                    className={`flex shrink-0 items-center justify-center rounded-full border-2 border-[#090D16]/70 font-bold shadow-sm transition-transform cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 ${
+                      isCompact ? 'h-9 w-9' : 'h-11 w-11'
+                    } ${
+                      streamerMode
+                        ? 'bg-[#9146FF] text-white hover:bg-[#A970FF] focus-visible:outline-[#A970FF]'
+                        : 'bg-amber-400 text-slate-950 hover:bg-amber-300 focus-visible:outline-amber-400'
+                    }`}
+                  >
+                    {audioError ? (
+                      <RotateCcw className={isCompact ? 'h-4 w-4' : 'h-5 w-5'} />
+                    ) : playing ? (
+                      <Pause className={`${isCompact ? 'h-4 w-4' : 'h-5 w-5'} fill-current`} />
+                    ) : (
+                      <Play className={`ml-0.5 ${isCompact ? 'h-4 w-4' : 'h-5 w-5'} fill-current`} />
+                    )}
+                  </motion.button>
+
+                  <div className="min-w-0">
+                    <p
+                      className={`truncate font-display font-bold text-white ${
+                        isCompact ? 'text-xs' : 'text-sm sm:text-base'
+                      }`}
+                    >
+                      {statusLabel}
+                    </p>
+                    {(!isCompact || audioBlocked) && (
+                      <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-slate-400">
+                        {!isCompact && (
+                          <span className="font-mono font-semibold tabular-nums text-slate-300">
+                            {formatTime(activeTime)} / {formatTime(duration)}
+                          </span>
+                        )}
+                        {audioBlocked && (
+                          <span className={streamerMode ? 'text-[#C49BFF]' : 'text-amber-300'}>
+                            Autoplay bloqué
+                          </span>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* Volume & Replay */}
+                <div className={`flex shrink-0 items-center ${isCompact ? 'gap-1.5' : 'gap-2'}`}>
+                  <div
+                    className={`flex items-center rounded-lg border ${
+                      isCompact ? 'gap-1.5 px-2 py-1' : 'gap-2 rounded-xl px-2.5 py-1.5'
+                    } ${
+                      streamerMode
+                        ? 'border-[#9146FF]/30 bg-[#100C1D]'
+                        : 'border-white/12 bg-[#080D18]'
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={toggleMute}
+                      aria-label={muted || effectiveVolume === 0 ? 'Réactiver le son' : 'Couper le son'}
+                      className={`flex shrink-0 items-center justify-center rounded-md text-slate-300 transition-colors hover:bg-white/10 hover:text-white cursor-pointer ${
+                        isCompact ? 'h-6 w-6' : 'h-7 w-7 rounded-lg'
+                      }`}
+                    >
+                      {muted || effectiveVolume === 0 ? (
+                        <VolumeX className="h-3.5 w-3.5 text-rose-400" />
+                      ) : effectiveVolume < 0.5 ? (
+                        <Volume1 className="h-3.5 w-3.5" />
+                      ) : (
+                        <Volume2 className="h-3.5 w-3.5" />
+                      )}
+                    </button>
+
+                    <input
+                      type="range"
+                      min={0}
+                      max={1}
+                      step={0.02}
+                      value={effectiveVolume}
+                      onChange={(e) => handleVolumeChange(Number(e.target.value))}
+                      aria-label="Volume audio"
+                      style={{
+                        background: `linear-gradient(to right, ${
+                          streamerMode ? '#A970FF' : '#FBBF24'
+                        } 0%, ${streamerMode ? '#A970FF' : '#FBBF24'} ${volumePct}%, rgba(255,255,255,0.14) ${volumePct}%, rgba(255,255,255,0.14) 100%)`,
+                      }}
+                      className={`h-1.5 cursor-pointer appearance-none rounded-full ${
+                        isCompact ? 'w-14 sm:w-16' : 'w-16 sm:w-20'
+                      } ${streamerMode ? 'accent-[#C084FC]' : 'accent-amber-400'}`}
+                    />
+                  </div>
+
+                  <motion.button
+                    type="button"
+                    whileTap={prefersReducedMotion ? undefined : { scale: 0.95 }}
+                    onClick={audioError ? retryLoad : replay}
+                    title={audioError ? 'Réessayer' : 'Réécouter depuis le début'}
+                    className={`inline-flex items-center gap-1.5 rounded-lg border font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                      isCompact ? 'min-h-[32px] px-2.5 py-1 text-xs' : 'min-h-[38px] rounded-xl px-3 py-1.5 text-xs'
+                    } ${
+                      streamerMode
+                        ? 'border-[#9146FF]/40 bg-[#1B1432] text-[#EFEFF1] hover:border-[#9146FF]/75 hover:bg-[#241B42]'
+                        : 'border-white/15 bg-[#080D18] text-slate-200 hover:border-amber-300/60 hover:text-white'
+                    }`}
+                  >
+                    <motion.span
+                      key={replaySpinTick}
+                      initial={prefersReducedMotion || replaySpinTick === 0 ? false : { rotate: 0 }}
+                      animate={{ rotate: -360 }}
+                      transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
+                      className="inline-flex"
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" />
+                    </motion.span>
+                    <span>{audioError ? 'Réessayer' : 'Rejouer'}</span>
+                  </motion.button>
+                </div>
+              </div>
+
+              {/* Mobile Autoplay Recovery */}
+              {audioBlocked && !playing && !audioError && (
+                <button
+                  type="button"
+                  onClick={togglePlay}
+                  className={`relative z-10 flex w-full items-center justify-center gap-2 rounded-xl border px-3.5 font-bold transition-colors cursor-pointer ${
+                    isCompact ? 'mt-2 py-2 text-xs' : 'mt-3 py-2.5 text-xs sm:text-sm'
+                  } ${
+                    streamerMode
+                      ? 'border-[#C084FC]/50 bg-[#9146FF]/22 text-white hover:bg-[#9146FF]/35'
+                      : 'border-amber-400/55 bg-amber-400/18 text-amber-100 hover:bg-amber-400/28'
+                  }`}
+                >
+                  <Play className="h-4 w-4 shrink-0 fill-current" />
+                  <span>Son bloqué · Appuyez ici pour écouter la voix</span>
+                </button>
+              )}
+
+              {/* Voice Waveform Canvas inside the Comic Bubble */}
+              <div
+                className={`relative z-10 rounded-xl ${
+                  isCompact ? 'mt-2.5 bg-black/25 px-2 py-1.5' : 'mt-3.5 bg-black/30 px-3 py-2'
+                }`}
+              >
+                {hoverInfo && duration > 0 && (
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute top-1.5 z-20 -translate-x-1/2 rounded-md border border-white/15 bg-slate-950/95 px-1.5 py-0.5 font-mono text-[10px] font-bold tabular-nums text-white shadow"
+                    style={{ left: `${Math.min(94, Math.max(6, hoverInfo.pct))}%` }}
+                  >
+                    {formatTime(hoverInfo.timeSec)}
+                  </div>
+                )}
+
+                <canvas
+                  ref={canvasRef}
+                  onPointerDown={handleCanvasPointerDown}
+                  onPointerMove={handleCanvasPointerMove}
+                  onPointerUp={handleCanvasPointerUp}
+                  onPointerLeave={handleCanvasPointerLeave}
+                  title="Cliquez ou glissez pour naviguer dans l’extrait vocal"
+                  className={`block w-full touch-none cursor-pointer ${
+                    isCompact ? 'h-10 sm:h-11' : 'h-16 sm:h-20'
+                  }`}
+                />
+              </div>
+
+              {/* Compact Scrub Bar */}
+              <div className={`relative z-10 flex items-center ${isCompact ? 'mt-1.5 gap-2' : 'mt-2.5 gap-3'}`}>
+                <span className="w-8 shrink-0 font-mono text-[11px] font-semibold tabular-nums text-slate-300">
+                  {formatTime(activeTime)}
+                </span>
+
+                <div className="group/scrub relative flex flex-1 items-center py-1">
+                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+                    <div
+                      className={`h-full rounded-full transition-[width] duration-75 ${
+                        streamerMode
+                          ? 'bg-gradient-to-r from-[#772CE8] via-[#A970FF] to-[#E879F9]'
+                          : 'bg-gradient-to-r from-amber-400 via-amber-300 to-sky-400'
+                      }`}
+                      style={{ width: `${progressPct}%` }}
+                    />
+                  </div>
+
+                  <input
+                    type="range"
+                    min={0}
+                    max={duration > 0 ? duration : 1}
+                    step={0.05}
+                    disabled={duration <= 0}
+                    value={duration > 0 ? activeTime : 0}
+                    onChange={(e) => {
+                      const val = Number(e.target.value);
+                      setSeekingTime(val);
+                      seekTo(val);
+                    }}
+                    onMouseUp={() => setSeekingTime(null)}
+                    onTouchEnd={() => setSeekingTime(null)}
+                    onBlur={() => setSeekingTime(null)}
+                    aria-label="Position dans l’extrait vocal"
+                    className="absolute inset-0 h-full w-full cursor-pointer opacity-0 disabled:cursor-default"
+                  />
+                </div>
+
+                <span className="w-8 shrink-0 text-right font-mono text-[11px] font-semibold tabular-nums text-slate-400">
+                  {formatTime(duration)}
+                </span>
+              </div>
+            </div>
+          </div>
+        </motion.div>
+      );
+    }
 
     return (
       <motion.div

@@ -29,6 +29,7 @@ export interface ThemeGroup {
 
 export const ORDER_MUSIC_CATEGORY = "Range dans l'ordre (Musique) (Bêta)";
 export const ORDER_GENERAL_CATEGORY = "Range dans l'ordre";
+export const GUESS_LANGUAGE_CATEGORY = 'Devine la langue';
 
 export const STREAMER_DISABLED_CATEGORIES = new Set<string>();
 
@@ -59,7 +60,7 @@ export const THEME_GROUPS: ThemeGroup[] = [
   {
     id: 'Thématiques',
     label: 'Thématiques',
-    categories: ['Cuisine', 'Animaux', 'Drapeaux', ORDER_GENERAL_CATEGORY],
+    categories: ['Cuisine', 'Animaux', 'Drapeaux', GUESS_LANGUAGE_CATEGORY, ORDER_GENERAL_CATEGORY],
   },
   {
     id: 'Internet',
@@ -90,6 +91,7 @@ export const CATEGORY_EMOJIS: Record<string, string> = {
   Cuisine: '🍽️',
   Animaux: '🐾',
   Drapeaux: '🚩',
+  [GUESS_LANGUAGE_CATEGORY]: '🗣️',
   [ORDER_GENERAL_CATEGORY]: '📊',
   RAVUS: '⚡',
   Meme: '😂',

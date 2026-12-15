@@ -64,11 +64,18 @@ import {
   recordLoginFailure,
   revokeAdminToken,
   saveGameHistoryRecord,
+  seedDefaultGuessLanguageQuestionsIfNeeded,
   seedDefaultOrderCountryQuestionsIfNeeded,
   setDeezerRavusFlag,
   validateAdminQuestionInput,
   verifyAdminPassword,
 } from './server/adminStore.ts';
+import {
+  getLanguageClipErrorStatus,
+  getOrGenerateLanguageClipWav,
+  prewarmLanguageClips,
+  sendWavWithRangeSupport,
+} from './server/languageAudioService.ts';
 import { humographRouter } from './server/humograph/humographRouter.ts';
 import {
   buildBlindtestV2QuestionsForGame,
@@ -76,6 +83,7 @@ import {
   ensureDeezerWarmup,
   getAdminDeezerCatalogQuestions,
   getBlindtestV2StatsSummary,
+  getDeezerCacheSignature,
   getDeezerChartTracks,
   getLoadedDeezerRavusCount,
   getOrderMusicAvailableStats,
@@ -1288,12 +1296,16 @@ const STATE_COOKIE_BASE = {
 async function startServer() {
   await initAdminSchema();
   const seededCountries = await seedDefaultOrderCountryQuestionsIfNeeded();
+  const seededLanguages = await seedDefaultGuessLanguageQuestionsIfNeeded();
   const backfilledIds = await ensurePostgresQuestionIds();
   const pgLoaded = await loadQuestionsFromPostgres();
   postgresQuestions = ensureUniqueShortIds(pgLoaded.questions);
   postgresStatus = pgLoaded.status;
   if (seededCountries) {
     console.log('[postgres] Seeded default "Range dans l\'ordre" country questions');
+  }
+  if (seededLanguages) {
+    console.log('[postgres] Seeded default "Devine la langue" questions');
   }
   if (backfilledIds > 0) {
     console.log(`[postgres] Assigned permanent IDs to ${backfilledIds} questions`);
@@ -1481,20 +1493,46 @@ async function startServer() {
     broadcastQuestionStatsToLobbies();
   }
 
+  let cachedCombinedBankKey = '';
+  let cachedCombinedBank: QuizQuestion[] = [];
+  let cachedCombinedShortIdMap = new Map<string, string>();
+
   function getAdminCombinedQuestionBank(): QuizQuestion[] {
+    const ravusSet = getDeezerRavusIdSet();
+    const key = `${questionBankVersion}:${deezerCacheVersion}:${getDeezerCacheSignature()}:${ravusSet.size}:${Array.from(ravusSet).sort().join(',')}`;
+    if (cachedCombinedBankKey === key && cachedCombinedBank.length > 0) {
+      return cachedCombinedBank;
+    }
     const baseBank = getGlobalQuestionBank();
-    const deezerItems = getAdminDeezerCatalogQuestions(getDeezerRavusIdSet());
+    const deezerItems = getAdminDeezerCatalogQuestions(ravusSet);
     if (deezerItems.length === 0) {
+      cachedCombinedBankKey = key;
+      cachedCombinedBank = baseBank;
+      cachedCombinedShortIdMap = new Map(
+        baseBank.map((q) => [q.id, q.shortId ?? deriveShortIdFromSeed(q.id)]),
+      );
       return baseBank;
     }
     const baseWithoutProto = baseBank.filter((q) => !q.id.startsWith('proto-btv2-'));
-    return ensureUniqueShortIds([...baseWithoutProto, ...deezerItems]);
+    const combined = ensureUniqueShortIds([...baseWithoutProto, ...deezerItems]);
+    cachedCombinedBankKey = key;
+    cachedCombinedBank = combined;
+    cachedCombinedShortIdMap = new Map(
+      combined.map((q) => [q.id, q.shortId ?? deriveShortIdFromSeed(q.id)]),
+    );
+    return combined;
+  }
+
+  function getAdminCombinedShortIdMap(): Map<string, string> {
+    getAdminCombinedQuestionBank();
+    return cachedCombinedShortIdMap;
   }
 
   function filterAdminQuestionsList(
     bank: QuizQuestion[],
     params: {
       q?: unknown;
+      id?: unknown;
       category?: unknown;
       difficulty?: unknown;
       answerMode?: unknown;
@@ -1503,6 +1541,8 @@ async function startServer() {
   ): QuizQuestion[] {
     const search = typeof params.q === 'string' ? params.q.trim().toLowerCase() : '';
     const cleanedCodeSearch = search.replace(/^(?:#|id\s*[:·-]?\s*)/i, '').trim();
+    const rawIdParam = typeof params.id === 'string' ? params.id.trim().toLowerCase() : '';
+    const cleanedIdSearch = rawIdParam.replace(/^(?:#|id\s*[:·-]?\s*)/i, '').trim();
     const categoryFilter = typeof params.category === 'string' ? params.category.trim() : '';
     const difficultyFilter = typeof params.difficulty === 'string' ? params.difficulty.trim() : '';
     const modeFilter = typeof params.answerMode === 'string' ? params.answerMode.trim() : '';
@@ -1516,6 +1556,15 @@ async function startServer() {
       if (modeFilter && q.answerMode !== modeFilter) return false;
       if (ravusFilter === 'only' && !q.isRavus) return false;
       if (ravusFilter === 'exclude' && q.isRavus) return false;
+
+      if (cleanedIdSearch) {
+        const shortLower = (q.shortId ?? deriveShortIdFromSeed(q.id)).toLowerCase();
+        const fullIdLower = q.id.toLowerCase();
+        if (!shortLower.includes(cleanedIdSearch) && !fullIdLower.includes(cleanedIdSearch)) {
+          return false;
+        }
+      }
+
       if (search) {
         const shortLower = (q.shortId ?? deriveShortIdFromSeed(q.id)).toLowerCase();
         if (cleanedCodeSearch.length >= 2 && shortLower.includes(cleanedCodeSearch)) {
@@ -1541,12 +1590,18 @@ async function startServer() {
       return true;
     });
 
-    if (cleanedCodeSearch.length >= 2) {
-      filtered.sort((a, b) => {
-        const aExact = (a.shortId ?? '').toLowerCase() === cleanedCodeSearch ? 1 : 0;
-        const bExact = (b.shortId ?? '').toLowerCase() === cleanedCodeSearch ? 1 : 0;
-        return bExact - aExact;
-      });
+    const rankKey = cleanedIdSearch || (cleanedCodeSearch.length >= 2 ? cleanedCodeSearch : '');
+    if (rankKey) {
+      const scoreMatch = (q: QuizQuestion): number => {
+        const shortLower = (q.shortId ?? '').toLowerCase();
+        const fullLower = q.id.toLowerCase();
+        if (shortLower === rankKey) return 4;
+        if (fullLower === rankKey) return 3;
+        if (shortLower.startsWith(rankKey)) return 2;
+        if (fullLower.includes(rankKey)) return 1;
+        return 0;
+      };
+      filtered.sort((a, b) => scoreMatch(b) - scoreMatch(a));
     }
 
     return filtered;
@@ -1643,7 +1698,7 @@ async function startServer() {
   });
 
   app.get('/api/admin/overview', requireAdminAuth, async (_req, res) => {
-    await ensureDeezerWarmup(3500);
+    await ensureDeezerWarmup(8000);
     const bank = getAdminCombinedQuestionBank();
     const byCategory: Record<string, number> = {};
     const byDifficulty: Record<QuestionDifficulty, number> = {
@@ -1704,10 +1759,11 @@ async function startServer() {
   });
 
   app.get('/api/admin/questions', requireAdminAuth, async (req, res) => {
-    await ensureDeezerWarmup(3500);
+    await ensureDeezerWarmup(8000);
     const bank = getAdminCombinedQuestionBank();
     const filtered = filterAdminQuestionsList(bank, {
       q: req.query['q'],
+      id: req.query['id'],
       category: req.query['category'],
       difficulty: req.query['difficulty'],
       answerMode: req.query['answerMode'],
@@ -1824,11 +1880,12 @@ async function startServer() {
       return;
     }
     const isRavus = req.body.isRavus === true;
-    await ensureDeezerWarmup(3500);
+    await ensureDeezerWarmup(8000);
 
     const bank = getAdminCombinedQuestionBank();
     const filtered = filterAdminQuestionsList(bank, {
       q: req.body?.q,
+      id: req.body?.id,
       category: req.body?.category,
       difficulty: req.body?.difficulty,
       answerMode: req.body?.answerMode,
@@ -1885,7 +1942,7 @@ async function startServer() {
     const isRavus = req.body.isRavus === true;
 
     if (isDeezerCatalogQuestionId(questionId)) {
-      await ensureDeezerWarmup(2500);
+      await ensureDeezerWarmup(5000);
       const exists = getAdminCombinedQuestionBank().some((q) => q.id === questionId);
       if (!exists) {
         res.status(404).json({ error: 'Question Deezer introuvable.' });
@@ -2270,6 +2327,26 @@ async function startServer() {
     res.setHeader('Content-Length', cached.buf.length);
     res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
     res.send(cached.buf);
+  });
+
+  app.get('/api/media/language/:clipKey', async (req, res) => {
+    try {
+      const wavBuf = await getOrGenerateLanguageClipWav(req.params.clipKey || '');
+      if (!wavBuf) {
+        res.status(404).send('Language audio clip not found');
+        return;
+      }
+      sendWavWithRangeSupport(req, res, wavBuf);
+    } catch (err) {
+      const status = getLanguageClipErrorStatus(err);
+      console.error('[language-audio] Failed to serve language clip:', err);
+      res.status(status).json({
+        error:
+          status === 429
+            ? 'Quota TTS atteint temporairement. Réessayez plus tard ou utilisez une clé API facturée.'
+            : 'Impossible de générer cet extrait vocal pour le moment.',
+      });
+    }
   });
 
   app.get('/api/media/flag/:country', (req, res) => {
@@ -3687,6 +3764,18 @@ async function startServer() {
       ...(playersDelta ? { playersDelta } : {}),
     }));
 
+    const languageClipKeys = room.deck
+      .map((q) => {
+        const match = typeof q.mediaUrl === 'string'
+          ? /\/api\/media\/language\/([^/?#]+?)(?:\.wav)?(?:[?#]|$)/i.exec(q.mediaUrl)
+          : null;
+        return match?.[1] ?? null;
+      })
+      .filter((k): k is string => Boolean(k));
+    if (languageClipKeys.length > 0) {
+      prewarmLanguageClips(languageClipKeys.slice(0, 1));
+    }
+
     room.countdownTimer = setTimeout(() => {
       startQuestion(room, 0);
     }, START_COUNTDOWN_MS + 80);
@@ -4197,7 +4286,11 @@ async function startServer() {
     }
 
     if (combined.length > 0) {
-      room.sessionBlindtestQuestions = combined;
+      const shortIdById = getAdminCombinedShortIdMap();
+      room.sessionBlindtestQuestions = combined.map((q) => {
+        const resolvedShort = shortIdById.get(q.id);
+        return resolvedShort ? { ...q, shortId: resolvedShort } : q;
+      });
       room.cachedAmbiguousKey = undefined;
     }
   }

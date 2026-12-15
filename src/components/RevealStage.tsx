@@ -15,7 +15,7 @@ import {
 } from 'lucide-react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import React, { lazy, Suspense, useEffect, useMemo, useState } from 'react';
-import { ORDER_MUSIC_CATEGORY } from '../shared/types.ts';
+import { GUESS_LANGUAGE_CATEGORY, ORDER_MUSIC_CATEGORY } from '../shared/types.ts';
 import type {
   PlayerRoundResult,
   RevealPayload,
@@ -564,6 +564,9 @@ export function RevealStage({
               mediaUrl={question.mediaUrl}
               streamerMode={isStreamerMode}
               compact={true}
+              presentation={
+                question.category === GUESS_LANGUAGE_CATEGORY ? 'speech-bubble' : 'default'
+              }
               paused={shouldPauseQuestionMedia}
             />
           )}

@@ -1,6 +1,11 @@
 import { Pool } from 'pg';
 import { deriveShortIdFromSeed, normalizeShortId } from '../src/shared/shortId.ts';
-import { ORDER_GENERAL_CATEGORY, ORDER_MUSIC_CATEGORY, THEME_GROUPS } from '../src/shared/types.ts';
+import {
+  GUESS_LANGUAGE_CATEGORY,
+  ORDER_GENERAL_CATEGORY,
+  ORDER_MUSIC_CATEGORY,
+  THEME_GROUPS,
+} from '../src/shared/types.ts';
 import type {
   AnswerMode,
   MediaType,
@@ -40,6 +45,9 @@ const SLUG_CATEGORY_MAP: Record<string, { category: string; theme: string }> = {
   cuisine: { category: 'Cuisine', theme: 'Thématiques' },
   animaux: { category: 'Animaux', theme: 'Thématiques' },
   drapeaux: { category: 'Drapeaux', theme: 'Thématiques' },
+  devinelalangue: { category: GUESS_LANGUAGE_CATEGORY, theme: 'Thématiques' },
+  guesslanguage: { category: GUESS_LANGUAGE_CATEGORY, theme: 'Thématiques' },
+  langues: { category: GUESS_LANGUAGE_CATEGORY, theme: 'Thématiques' },
   rangedanslordre: { category: ORDER_GENERAL_CATEGORY, theme: 'Thématiques' },
   rangedanslordremusique: { category: ORDER_MUSIC_CATEGORY, theme: 'Divertissement' },
   ravus: { category: 'RAVUS', theme: 'Internet' },

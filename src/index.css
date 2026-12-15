@@ -234,10 +234,80 @@
   animation: lequiz-emoji-pop 280ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
+@keyframes lequiz-mouth-talk {
+  0%, 100% {
+    transform: scaleY(0.45) scaleX(1);
+  }
+  25% {
+    transform: scaleY(1.15) scaleX(0.95);
+  }
+  50% {
+    transform: scaleY(0.7) scaleX(1.05);
+  }
+  75% {
+    transform: scaleY(1.28) scaleX(0.92);
+  }
+}
+
+.lequiz-mouth-talk {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: lequiz-mouth-talk 420ms ease-in-out infinite;
+}
+
+@keyframes lequiz-head-talk {
+  0%, 100% {
+    transform: translateY(0px) rotate(0deg);
+  }
+  35% {
+    transform: translateY(-1.5px) rotate(1.5deg);
+  }
+  70% {
+    transform: translateY(0.5px) rotate(-1deg);
+  }
+}
+
+.lequiz-head-talk {
+  transform-box: fill-box;
+  transform-origin: 50% 80%;
+  animation: lequiz-head-talk 900ms ease-in-out infinite;
+}
+
+@keyframes lequiz-voice-arc {
+  0% {
+    opacity: 0.18;
+    transform: translateX(-1px) scale(0.94);
+  }
+  50% {
+    opacity: 0.95;
+    transform: translateX(2px) scale(1.03);
+  }
+  100% {
+    opacity: 0.18;
+    transform: translateX(-1px) scale(0.94);
+  }
+}
+
+.lequiz-voice-arc-1 {
+  transform-box: fill-box;
+  transform-origin: left center;
+  animation: lequiz-voice-arc 640ms ease-in-out infinite;
+}
+
+.lequiz-voice-arc-2 {
+  transform-box: fill-box;
+  transform-origin: left center;
+  animation: lequiz-voice-arc 640ms ease-in-out 180ms infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .lequiz-vinyl-spin,
   .lequiz-cat-sheen,
-  .lequiz-emoji-pop {
+  .lequiz-emoji-pop,
+  .lequiz-mouth-talk,
+  .lequiz-head-talk,
+  .lequiz-voice-arc-1,
+  .lequiz-voice-arc-2 {
     animation: none !important;
   }
 }

@@ -1,5 +1,6 @@
 import type { QuizQuestion } from './types.ts';
 import { ORDER_COUNTRY_QUESTIONS } from './orderCountries.ts';
+import { GUESS_LANGUAGE_QUESTIONS } from './guessLanguageQuestions.ts';
 
 export const PROTOTYPE_QUESTIONS: QuizQuestion[] = [
   // CULTURE
@@ -439,4 +440,5 @@ export const PROTOTYPE_QUESTIONS: QuizQuestion[] = [
   },
 
   ...ORDER_COUNTRY_QUESTIONS,
+  ...GUESS_LANGUAGE_QUESTIONS,
 ];

@@ -437,17 +437,44 @@ export async function getBlindtestV2GenrePool(genreId: string): Promise<GenreTra
   return fetchPromise;
 }
 
+function isGenreCacheFresh(genreId: string, now = Date.now()): boolean {
+  const cached = genrePoolCache.get(genreId);
+  return Boolean(cached && cached.tracks.length > 0 && cached.expiresAt > now);
+}
+
 export async function warmBlindtestV2Cache(onComplete?: () => void): Promise<void> {
   if (globalDeezer.__deezerWarmupPromise) {
     return globalDeezer.__deezerWarmupPromise;
   }
   const run = (async () => {
     try {
-      const batchSize = 4;
-      for (let i = 0; i < ALL_BLINDTEST_V2_GENRE_IDS.length; i += batchSize) {
-        const batch = ALL_BLINDTEST_V2_GENRE_IDS.slice(i, i + batchSize);
-        await Promise.all(batch.map((id) => getBlindtestV2GenrePool(id)));
+      const now = Date.now();
+      const missingOrExpired = ALL_BLINDTEST_V2_GENRE_IDS.filter(
+        (id) => !isGenreCacheFresh(id, now),
+      );
+      if (missingOrExpired.length === 0) {
+        return;
       }
+
+      const batchSize = 3;
+      const failedGenres: string[] = [];
+      for (let i = 0; i < missingOrExpired.length; i += batchSize) {
+        const batch = missingOrExpired.slice(i, i + batchSize);
+        const results = await Promise.all(batch.map((id) => getBlindtestV2GenrePool(id)));
+        batch.forEach((id, idx) => {
+          if (results[idx].length === 0) {
+            failedGenres.push(id);
+          }
+        });
+      }
+
+      if (failedGenres.length > 0) {
+        await new Promise<void>((resolve) => setTimeout(resolve, 350));
+        for (const id of failedGenres) {
+          await getBlindtestV2GenrePool(id);
+        }
+      }
+
       const loadedSummary = ALL_BLINDTEST_V2_GENRE_IDS.map(
         (id) => `${id}:${genrePoolCache.get(id)?.tracks.length ?? 0}`,
       ).join(' ');
@@ -455,6 +482,8 @@ export async function warmBlindtestV2Cache(onComplete?: () => void): Promise<voi
       onComplete?.();
     } catch (err) {
       console.warn('[deezer] Blindtest V2 warmup warning:', err);
+    } finally {
+      globalDeezer.__deezerWarmupPromise = null;
     }
   })();
   globalDeezer.__deezerWarmupPromise = run;
@@ -462,12 +491,207 @@ export async function warmBlindtestV2Cache(onComplete?: () => void): Promise<voi
 }
 
 export async function ensureDeezerWarmup(timeoutMs = 4500): Promise<void> {
-  if (genrePoolCache.size >= ALL_BLINDTEST_V2_GENRE_IDS.length) return;
+  const now = Date.now();
+  const hasMissing = ALL_BLINDTEST_V2_GENRE_IDS.some(
+    (id) => !isGenreCacheFresh(id, now),
+  );
+  if (!hasMissing) return;
   const promise = globalDeezer.__deezerWarmupPromise ?? warmBlindtestV2Cache();
   await Promise.race([
     promise,
     new Promise<void>((resolve) => setTimeout(resolve, timeoutMs)),
   ]);
+}
+
+export function getDeezerCacheSignature(): string {
+  return ALL_BLINDTEST_V2_GENRE_IDS.map((id) => {
+    const cached = genrePoolCache.get(id);
+    return cached ? `${id}:${cached.fetchedAt}:${cached.tracks.length}` : `${id}:0`;
+  }).join('|');
+}
+
+const ORDER_MUSIC_ROUNDS_PER_GENRE = 6;
+const ORDER_MUSIC_ROUND_DIFFICULTIES: QuestionDifficulty[] = [
+  'facile',
+  'moyen',
+  'difficile',
+  'facile',
+  'moyen',
+  'difficile',
+];
+
+function fnv1aSeed(input: string): number {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < input.length; i += 1) {
+    hash ^= input.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return hash >>> 0;
+}
+
+function createSeededRng(seedStr: string): () => number {
+  let state = fnv1aSeed(seedStr) || 1;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = state;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function seededShuffleArray<T>(items: T[], rng: () => number): T[] {
+  const copy = [...items];
+  for (let i = copy.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(rng() * (i + 1));
+    [copy[i], copy[j]] = [copy[j], copy[i]];
+  }
+  return copy;
+}
+
+function pickFiveTracksDeterministic(
+  sortedPoolDesc: GenreTrackEntry[],
+  usageCounts: Map<number, number>,
+  seedStr: string,
+): GenreTrackEntry[] | null {
+  if (sortedPoolDesc.length < 5) return null;
+  const rng = createSeededRng(seedStr);
+  const total = sortedPoolDesc.length;
+  const selected: GenreTrackEntry[] = [];
+  const usedArtists = new Set<string>();
+  const usedIds = new Set<number>();
+
+  for (let tier = 0; tier < 5; tier += 1) {
+    const start = Math.floor((tier * total) / 5);
+    const end = Math.max(start + 1, Math.floor(((tier + 1) * total) / 5));
+    const slice = seededShuffleArray(sortedPoolDesc.slice(start, end), rng);
+    slice.sort((a, b) => (usageCounts.get(a.id) ?? 0) - (usageCounts.get(b.id) ?? 0));
+
+    const prevSelected = selected[selected.length - 1];
+    let chosen: GenreTrackEntry | undefined = slice.find((cand) => {
+      if (usedIds.has(cand.id)) return false;
+      const artistKey = normalizeDedupKey(cand.cleanArtist);
+      if (usedArtists.has(artistKey)) return false;
+      if (prevSelected && prevSelected.rank - cand.rank < 12000) return false;
+      return true;
+    });
+
+    if (!chosen) {
+      chosen = slice.find((cand) => {
+        if (usedIds.has(cand.id)) return false;
+        const artistKey = normalizeDedupKey(cand.cleanArtist);
+        if (usedArtists.has(artistKey)) return false;
+        if (prevSelected && prevSelected.rank <= cand.rank) return false;
+        return true;
+      });
+    }
+
+    if (!chosen) {
+      chosen = sortedPoolDesc.find((cand) => {
+        if (usedIds.has(cand.id)) return false;
+        if (prevSelected && prevSelected.rank <= cand.rank) return false;
+        return true;
+      });
+    }
+
+    if (!chosen) return null;
+    usedIds.add(chosen.id);
+    usedArtists.add(normalizeDedupKey(chosen.cleanArtist));
+    selected.push(chosen);
+  }
+
+  const strictlySorted = [...selected].sort((a, b) => b.rank - a.rank);
+  for (let i = 1; i < strictlySorted.length; i += 1) {
+    if (strictlySorted[i].rank >= strictlySorted[i - 1].rank) {
+      return null;
+    }
+  }
+  return strictlySorted;
+}
+
+function buildDeterministicOrderRoundsForGenre(
+  genreId: string,
+  tracks: GenreTrackEntry[],
+  ravusIds?: Set<string>,
+  shortIdById?: Map<string, string>,
+): QuizQuestion[] {
+  const sortedPool = [...tracks].sort((a, b) => b.rank - a.rank || a.id - b.id);
+  if (sortedPool.length < 5) return [];
+
+  const meta = GENRE_META_BY_ID.get(genreId);
+  const genreLabel = meta ? meta.label : genreId;
+  const genreLegacyRavus = Boolean(ravusIds?.has(`deezer-order-${genreId}`));
+  const usageCounts = new Map<number, number>();
+  const rounds: QuizQuestion[] = [];
+  const seenSignatures = new Set<string>();
+
+  for (let r = 0; r < ORDER_MUSIC_ROUNDS_PER_GENRE; r += 1) {
+    let sorted5: GenreTrackEntry[] | null = null;
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      const candidate = pickFiveTracksDeterministic(
+        sortedPool,
+        usageCounts,
+        `${genreId}#order-r${r + 1}#a${attempt}`,
+      );
+      if (!candidate) continue;
+      const sig = candidate.map((t) => t.id).join(',');
+      if (!seenSignatures.has(sig) || attempt === 3) {
+        seenSignatures.add(sig);
+        sorted5 = candidate;
+        break;
+      }
+    }
+    if (!sorted5) continue;
+
+    for (const t of sorted5) {
+      usageCounts.set(t.id, (usageCounts.get(t.id) ?? 0) + 1);
+    }
+
+    const correctOrderIds = sorted5.map((t) => String(t.id));
+    const shuffleRng = createSeededRng(`${genreId}#order-shuffle-r${r + 1}`);
+    let shuffled5 = seededShuffleArray(sorted5, shuffleRng);
+    for (let attempt = 0; attempt < 6; attempt += 1) {
+      const sameAsAnswer = shuffled5.every((t, idx) => String(t.id) === correctOrderIds[idx]);
+      if (!sameAsAnswer) break;
+      shuffled5 = seededShuffleArray(sorted5, shuffleRng);
+    }
+
+    const orderItems: OrderMusicItem[] = shuffled5.map((t) => ({
+      id: String(t.id),
+      title: t.cleanTitle,
+      artist: t.cleanArtist,
+      coverUrl: t.coverMedium || t.coverSmall || t.coverBig || undefined,
+      previewUrl: t.previewUrl,
+      genreLabel,
+      rank: t.rank,
+    }));
+
+    const id = `deezer-order-${genreId}-r${r + 1}`;
+    const diff = ORDER_MUSIC_ROUND_DIFFICULTIES[r % ORDER_MUSIC_ROUND_DIFFICULTIES.length] ?? 'moyen';
+    const shortId = shortIdById?.get(id);
+
+    rounds.push({
+      id,
+      ...(shortId ? { shortId } : {}),
+      theme: 'Divertissement',
+      category: ORDER_MUSIC_CATEGORY,
+      difficulty: diff,
+      prompt: `${genreLabel} — Rangez ces 5 musiques de la plus écoutée à la moins écoutée all-time`,
+      answerMode: 'order',
+      mediaType: 'none',
+      orderItems,
+      correctOrderIds,
+      orderGenreLabel: genreLabel,
+      correctAnswerDisplay: `#1 ${sorted5[0].cleanTitle} → #5 ${sorted5[4].cleanTitle}`,
+      explanation: `Classement Deezer (${genreLabel}) : ${sorted5
+        .map((t, i) => `#${i + 1} ${t.cleanTitle}`)
+        .join(' · ')}`,
+      author: 'API Deezer',
+      isRavus: genreLegacyRavus || Boolean(ravusIds?.has(id)) || undefined,
+    });
+  }
+
+  return rounds;
 }
 
 export function isDeezerCatalogQuestionId(questionId: string): boolean {
@@ -485,26 +709,13 @@ export function getAdminDeezerCatalogQuestions(ravusIds: Set<string>): QuizQuest
     const genreLabel = meta ? meta.label : genreId;
     const genreEmoji = meta ? meta.emoji : '💿';
 
-    if (cached.tracks.length >= 5) {
-      const orderId = `deezer-order-${genreId}`;
-      const topPreview = cached.tracks
-        .slice(0, 3)
-        .map((t) => t.cleanTitle)
-        .join(' · ');
-      result.push({
-        id: orderId,
-        theme: 'Divertissement',
-        category: ORDER_MUSIC_CATEGORY,
-        difficulty: 'moyen',
-        prompt: `${genreEmoji} ${genreLabel} — Range dans l’ordre (${cached.tracks.length} titres Deezer)`,
-        answerMode: 'order',
-        mediaType: 'none',
-        orderGenreLabel: genreLabel,
-        correctAnswerDisplay: `${cached.tracks.length} titres (${topPreview}…)`,
-        explanation: `Classement all-time Deezer (${genreLabel}) : ${topPreview}`,
-        author: 'API Deezer',
-        isRavus: ravusIds.has(orderId) || undefined,
-      });
+    const orderRounds = buildDeterministicOrderRoundsForGenre(
+      genreId,
+      cached.tracks,
+      ravusIds,
+    );
+    for (const round of orderRounds) {
+      result.push(round);
     }
 
     for (const track of cached.tracks) {
@@ -543,8 +754,13 @@ export function getLoadedDeezerRavusCount(ravusIds: Set<string>): number {
   for (const genreId of ALL_BLINDTEST_V2_GENRE_IDS) {
     const cached = genrePoolCache.get(genreId);
     if (!cached || cached.tracks.length === 0) continue;
-    if (cached.tracks.length >= 5 && ravusIds.has(`deezer-order-${genreId}`)) {
-      count += 1;
+    const orderRounds = buildDeterministicOrderRoundsForGenre(
+      genreId,
+      cached.tracks,
+      ravusIds,
+    );
+    for (const round of orderRounds) {
+      if (round.isRavus) count += 1;
     }
     for (const t of cached.tracks) {
       if (ravusIds.has(`deezer-btv2-${genreId}-${t.id}`)) {
@@ -694,6 +910,7 @@ export interface BuildBlindtestV2Options {
   guessTarget?: BlindtestV2GuessTarget;
   difficulties?: QuestionDifficulty[];
   excludedRavusIds?: Set<string>;
+  shortIdById?: Map<string, string>;
 }
 
 export async function buildBlindtestV2QuestionsForGame(
@@ -817,7 +1034,8 @@ export async function buildBlindtestV2QuestionsForGame(
     }`;
 
     const coverUrl = track.coverBig || track.coverMedium || track.coverSmall || undefined;
-    const id = `btv2-${genreId}-${track.id}-${crypto.randomBytes(2).toString('hex')}`;
+    const id = `deezer-btv2-${genreId}-${track.id}`;
+    const shortId = opts.shortIdById?.get(id);
 
     if (resolvedMode === 'qcm') {
       const distractors = pickDistractors(
@@ -832,6 +1050,7 @@ export async function buildBlindtestV2QuestionsForGame(
         const correctIndex = shuffled.indexOf(correctDisplay);
         return {
           id,
+          ...(shortId ? { shortId } : {}),
           theme: 'Divertissement',
           category: 'Blindtest V2 (Bêta)',
           difficulty: track.difficulty,
@@ -857,6 +1076,7 @@ export async function buildBlindtestV2QuestionsForGame(
 
     return {
       id,
+      ...(shortId ? { shortId } : {}),
       theme: 'Divertissement',
       category: 'Blindtest V2 (Bêta)',
       difficulty: track.difficulty,
@@ -882,33 +1102,57 @@ export function getOrderMusicAvailableStats(
   matchingRounds: number;
   difficultyCounts: Record<QuestionDifficulty, number>;
 } {
-  let loadedGenres = 0;
+  const diffSet = new Set(difficulties);
+  const difficultyCounts: Record<QuestionDifficulty, number> = {
+    facile: 0,
+    moyen: 0,
+    difficile: 0,
+  };
+
+  if (genrePoolCache.size === 0) {
+    const totalRounds = ALL_BLINDTEST_V2_GENRE_IDS.length * ORDER_MUSIC_ROUNDS_PER_GENRE;
+    const perDiff = Math.floor(totalRounds / 3);
+    difficultyCounts.facile = perDiff;
+    difficultyCounts.moyen = perDiff;
+    difficultyCounts.difficile = totalRounds - perDiff * 2;
+    const matchingRounds = ALL_DIFFICULTIES.reduce(
+      (sum, d) => sum + (diffSet.has(d) ? difficultyCounts[d] : 0),
+      0,
+    );
+    return { totalRounds, matchingRounds, difficultyCounts };
+  }
+
+  let totalRounds = 0;
+  let matchingRounds = 0;
+
   for (const genreId of ALL_BLINDTEST_V2_GENRE_IDS) {
     if (excludedRavusIds?.has(`deezer-order-${genreId}`)) continue;
     const cached = genrePoolCache.get(genreId);
-    if (!cached) continue;
-    const eligibleCount =
-      excludedRavusIds && excludedRavusIds.size > 0
-        ? cached.tracks.filter((t) => !excludedRavusIds.has(`deezer-btv2-${genreId}-${t.id}`)).length
-        : cached.tracks.length;
-    if (eligibleCount >= 5) {
-      loadedGenres += 1;
+    if (!cached || cached.tracks.length < 5) continue;
+
+    const rounds = buildDeterministicOrderRoundsForGenre(
+      genreId,
+      cached.tracks,
+      excludedRavusIds,
+    );
+    for (const round of rounds) {
+      if (round.isRavus) continue;
+      if (
+        excludedRavusIds &&
+        excludedRavusIds.size > 0 &&
+        round.orderItems?.some((item) => excludedRavusIds.has(`deezer-btv2-${genreId}-${item.id}`))
+      ) {
+        continue;
+      }
+      totalRounds += 1;
+      const d = round.difficulty ?? 'moyen';
+      difficultyCounts[d] += 1;
+      if (diffSet.has(d)) {
+        matchingRounds += 1;
+      }
     }
   }
-  const hasWarmedCache = genrePoolCache.size > 0;
-  const genreFactor = hasWarmedCache ? loadedGenres : ALL_BLINDTEST_V2_GENRE_IDS.length;
-  const totalRounds = genreFactor * 6; // ~120 distinct rounds across all 20 genres
-  const perDiff = Math.floor(totalRounds / 3);
-  const difficultyCounts: Record<QuestionDifficulty, number> = {
-    facile: perDiff,
-    moyen: perDiff,
-    difficile: totalRounds - perDiff * 2,
-  };
-  const diffSet = new Set(difficulties);
-  const matchingRounds = ALL_DIFFICULTIES.reduce(
-    (sum, d) => sum + (diffSet.has(d) ? difficultyCounts[d] : 0),
-    0,
-  );
+
   return { totalRounds, matchingRounds, difficultyCounts };
 }
 
@@ -978,30 +1222,84 @@ export async function buildOrderMusicQuestionsForGame(opts: {
   count: number;
   difficulties?: QuestionDifficulty[];
   excludedRavusIds?: Set<string>;
+  shortIdById?: Map<string, string>;
 }): Promise<QuizQuestion[]> {
   const activeDiffs =
     opts.difficulties && opts.difficulties.length > 0 ? opts.difficulties : ALL_DIFFICULTIES;
+  const activeDiffSet = new Set(activeDiffs);
   if (opts.count <= 0 || activeDiffs.length === 0) return [];
 
   const genrePools = await Promise.all(
     ALL_BLINDTEST_V2_GENRE_IDS.map(async (genreId) => {
       if (opts.excludedRavusIds?.has(`deezer-order-${genreId}`)) {
-        return { genreId, tracks: [] as GenreTrackEntry[] };
+        return { genreId, tracks: [] as GenreTrackEntry[], filteredTracks: [] as GenreTrackEntry[] };
       }
       const tracks = await getBlindtestV2GenrePool(genreId);
       const filteredTracks =
         opts.excludedRavusIds && opts.excludedRavusIds.size > 0
           ? tracks.filter((t) => !opts.excludedRavusIds?.has(`deezer-btv2-${genreId}-${t.id}`))
           : tracks;
-      return { genreId, tracks: filteredTracks };
+      return { genreId, tracks, filteredTracks };
     }),
   );
 
-  const validPools = genrePools.filter((p) => p.tracks.length >= 5);
-  if (validPools.length === 0) return [];
+  // 1. Draw primarily from the deterministic catalog rounds so every ID matches the Admin dashboard
+  const deterministicByGenre: Array<{ genreId: string; rounds: QuizQuestion[] }> = [];
+  for (const { genreId, tracks } of genrePools) {
+    if (tracks.length < 5) continue;
+    const rounds = buildDeterministicOrderRoundsForGenre(
+      genreId,
+      tracks,
+      opts.excludedRavusIds,
+      opts.shortIdById,
+    ).filter((round) => {
+      if (round.isRavus) return false;
+      if (!activeDiffSet.has(round.difficulty ?? 'moyen')) return false;
+      if (
+        opts.excludedRavusIds &&
+        opts.excludedRavusIds.size > 0 &&
+        round.orderItems?.some((item) => opts.excludedRavusIds?.has(`deezer-btv2-${genreId}-${item.id}`))
+      ) {
+        return false;
+      }
+      return true;
+    });
+    if (rounds.length > 0) {
+      deterministicByGenre.push({ genreId, rounds: shuffleArray(rounds) });
+    }
+  }
 
   const questions: QuizQuestion[] = [];
   const sessionUsedTrackIds = new Set<number>();
+
+  let detQueue = shuffleArray(deterministicByGenre);
+  while (questions.length < opts.count && detQueue.length > 0) {
+    const nextQueue: Array<{ genreId: string; rounds: QuizQuestion[] }> = [];
+    for (const bucket of detQueue) {
+      if (questions.length >= opts.count) break;
+      const picked = bucket.rounds.pop();
+      if (picked) {
+        questions.push({ ...picked, author: 'Top Deezer' });
+        for (const item of picked.orderItems ?? []) {
+          const numId = Number(item.id);
+          if (Number.isFinite(numId)) sessionUsedTrackIds.add(numId);
+        }
+      }
+      if (bucket.rounds.length > 0) {
+        nextQueue.push(bucket);
+      }
+    }
+    detQueue = shuffleArray(nextQueue);
+  }
+
+  // 2. Fallback synthesis only if the host requested more rounds than exist in the deterministic pool
+  const validPools = genrePools
+    .filter((p) => p.filteredTracks.length >= 5)
+    .map((p) => ({ genreId: p.genreId, tracks: p.filteredTracks }));
+  if (questions.length >= opts.count || validPools.length === 0) {
+    return questions;
+  }
+
   let genreQueue = shuffleArray(validPools);
   let cursor = 0;
 

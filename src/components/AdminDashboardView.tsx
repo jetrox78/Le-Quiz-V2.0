@@ -7,11 +7,13 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  Check,
   Clock,
   Disc3,
   Eye,
   EyeOff,
   FolderKanban,
+  Hash,
   History,
   Layers,
   Lock,
@@ -302,13 +304,13 @@ export function AdminDashboardView() {
   const [questionsLoading, setQuestionsLoading] = useState(false);
   const [categoriesPanelOpen, setCategoriesPanelOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
+  const [idQuery, setIdQuery] = useState('');
+  const [copiedId, setCopiedId] = useState<string | null>(null);
   const [categoryFilter, setCategoryFilter] = useState('');
   const [difficultyFilter, setDifficultyFilter] = useState<'' | QuestionDifficulty>('');
   const [modeFilter, setModeFilter] = useState<'' | AnswerMode>('');
   const [ravusFilter, setRavusFilter] = useState<'' | 'only' | 'exclude'>('');
   const [togglingRavusIds, setTogglingRavusIds] = useState<Record<string, boolean>>({});
-  const [bulkRavusLoading, setBulkRavusLoading] = useState(false);
-  const [bulkRavusConfirm, setBulkRavusConfirm] = useState<boolean | null>(null);
   const [playingPreviewId, setPlayingPreviewId] = useState<string | null>(null);
   const previewAudioRef = useRef<HTMLAudioElement | null>(null);
   const [page, setPage] = useState(1);
@@ -401,6 +403,7 @@ export function AdminDashboardView() {
         limit: '25',
       });
       if (searchQuery.trim()) params.set('q', searchQuery.trim());
+      if (idQuery.trim()) params.set('id', idQuery.trim());
       if (categoryFilter) params.set('category', categoryFilter);
       if (difficultyFilter) params.set('difficulty', difficultyFilter);
       if (modeFilter) params.set('answerMode', modeFilter);
@@ -414,7 +417,7 @@ export function AdminDashboardView() {
     } finally {
       setQuestionsLoading(false);
     }
-  }, [adminToken, adminFetch, page, searchQuery, categoryFilter, difficultyFilter, modeFilter, ravusFilter]);
+  }, [adminToken, adminFetch, page, searchQuery, idQuery, categoryFilter, difficultyFilter, modeFilter, ravusFilter]);
 
   const loadHistory = useCallback(async () => {
     if (!adminToken) return;
@@ -447,10 +450,6 @@ export function AdminDashboardView() {
     if (!adminToken || activeTab !== 'history') return;
     void loadHistory();
   }, [adminToken, activeTab, loadHistory]);
-
-  useEffect(() => {
-    setBulkRavusConfirm(null);
-  }, [searchQuery, categoryFilter, difficultyFilter, modeFilter, ravusFilter]);
 
   useEffect(() => {
     if (activeTab !== 'questions' && previewAudioRef.current) {
@@ -855,51 +854,6 @@ export function AdminDashboardView() {
         delete copy[q.id];
         return copy;
       });
-    }
-  };
-
-  const handleBulkToggleRavus = async (isRavus: boolean) => {
-    setBulkRavusConfirm(null);
-    setBulkRavusLoading(true);
-    try {
-      const res = await adminFetch('/api/admin/questions/ravus-bulk', {
-        method: 'POST',
-        body: JSON.stringify({
-          q: searchQuery.trim(),
-          category: categoryFilter,
-          difficulty: difficultyFilter,
-          answerMode: modeFilter,
-          ravus: ravusFilter,
-          isRavus,
-        }),
-      });
-      const data = (await res.json()) as {
-        ok?: boolean;
-        updatedCount?: number;
-        error?: string;
-      };
-      if (!res.ok || !data.ok) {
-        setActionBanner({
-          type: 'err',
-          text: data.error || 'Mise à jour groupée impossible.',
-        });
-        return;
-      }
-      const n = data.updatedCount ?? 0;
-      setActionBanner({
-        type: 'ok',
-        text: isRavus
-          ? `${n} question${n > 1 ? 's' : ''} ajoutée${n > 1 ? 's' : ''} au Mode Ravus.`
-          : `${n} question${n > 1 ? 's' : ''} retirée${n > 1 ? 's' : ''} du Mode Ravus.`,
-      });
-      await Promise.all([loadQuestions(), loadOverview()]);
-    } catch {
-      setActionBanner({
-        type: 'err',
-        text: 'Erreur réseau lors de la mise à jour groupée du Mode Ravus.',
-      });
-    } finally {
-      setBulkRavusLoading(false);
     }
   };
 
@@ -1747,7 +1701,7 @@ export function AdminDashboardView() {
               {/* Filters Toolbar */}
               <div className="flex flex-col gap-3 rounded-2xl border border-white/10 bg-[#0E1320]/90 p-4">
                 <div className="grid grid-cols-1 gap-3 md:grid-cols-12">
-                  <div className="relative md:col-span-7">
+                  <div className="relative md:col-span-5">
                     <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
                     <input
                       type="text"
@@ -1756,7 +1710,7 @@ export function AdminDashboardView() {
                         setSearchQuery(e.target.value);
                         setPage(1);
                       }}
-                      placeholder="Rechercher un intitulé, réponse, ID..."
+                      placeholder="Rechercher un intitulé, réponse, auteur..."
                       className="min-h-[40px] w-full rounded-xl border border-white/12 bg-[#070A12] py-2 pl-9 pr-9 text-sm text-white placeholder:text-slate-500 focus:border-amber-400 focus:outline-none"
                     />
                     {searchQuery && (
@@ -1774,7 +1728,35 @@ export function AdminDashboardView() {
                     )}
                   </div>
 
-                  <div className="md:col-span-5">
+                  <div className="relative md:col-span-3">
+                    <Hash className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-amber-400/80" />
+                    <input
+                      type="text"
+                      value={idQuery}
+                      onChange={(e) => {
+                        setIdQuery(e.target.value);
+                        setPage(1);
+                      }}
+                      aria-label="Rechercher directement par ID"
+                      placeholder="ID direct (ex: 7K4P)"
+                      className="min-h-[40px] w-full rounded-xl border border-white/12 bg-[#070A12] py-2 pl-9 pr-9 font-mono text-sm text-white placeholder:font-sans placeholder:text-slate-500 focus:border-amber-400 focus:outline-none"
+                    />
+                    {idQuery && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIdQuery('');
+                          setPage(1);
+                        }}
+                        aria-label="Effacer la recherche par ID"
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-1 text-slate-400 hover:text-white cursor-pointer"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="md:col-span-4">
                     <select
                       value={categoryFilter}
                       onChange={(e) => {
@@ -1894,62 +1876,6 @@ export function AdminDashboardView() {
                       );
                     })}
                   </div>
-
-                  {questionsData && questionsData.total > 0 && (
-                    <div className="ml-auto flex flex-wrap items-center gap-1.5">
-                      {bulkRavusConfirm !== null ? (
-                        <div className="flex items-center gap-1.5 rounded-xl border border-[#9146FF]/45 bg-[#19132B] px-2.5 py-1">
-                          <span className="text-xs font-medium text-[#E5D4FF]">
-                            {bulkRavusConfirm
-                              ? `Ajouter les ${questionsData.total} au Mode Ravus ?`
-                              : `Retirer les ${questionsData.total} du Mode Ravus ?`}
-                          </span>
-                          <button
-                            type="button"
-                            disabled={bulkRavusLoading}
-                            onClick={() => void handleBulkToggleRavus(bulkRavusConfirm)}
-                            className="rounded-lg bg-[#9146FF] px-2.5 py-1 text-xs font-bold text-white hover:bg-[#A970FF] cursor-pointer disabled:opacity-50"
-                          >
-                            Confirmer
-                          </button>
-                          <button
-                            type="button"
-                            disabled={bulkRavusLoading}
-                            onClick={() => setBulkRavusConfirm(null)}
-                            className="rounded-lg border border-white/15 px-2 py-1 text-xs text-slate-300 hover:text-white cursor-pointer"
-                          >
-                            Annuler
-                          </button>
-                        </div>
-                      ) : (
-                        <>
-                          {ravusFilter !== 'only' && (
-                            <button
-                              type="button"
-                              disabled={bulkRavusLoading}
-                              onClick={() => setBulkRavusConfirm(true)}
-                              title="Ajouter toutes les questions affichées par les filtres actuels au Mode Ravus"
-                              className="inline-flex min-h-[34px] items-center gap-1.5 rounded-xl border border-[#9146FF]/40 bg-[#9146FF]/15 px-2.5 py-1 text-xs font-semibold text-[#D4B8FF] hover:bg-[#9146FF]/28 transition-colors whitespace-nowrap cursor-pointer disabled:opacity-50"
-                            >
-                              <Zap className="h-3.5 w-3.5" />
-                              <span>Tout ajouter au Ravus ({questionsData.total})</span>
-                            </button>
-                          )}
-                          {ravusFilter !== 'exclude' && (
-                            <button
-                              type="button"
-                              disabled={bulkRavusLoading}
-                              onClick={() => setBulkRavusConfirm(false)}
-                              title="Retirer toutes les questions affichées par les filtres actuels du Mode Ravus"
-                              className="inline-flex min-h-[34px] items-center gap-1.5 rounded-xl border border-white/12 bg-[#070A12] px-2.5 py-1 text-xs font-semibold text-slate-300 hover:border-white/25 hover:text-white transition-colors whitespace-nowrap cursor-pointer disabled:opacity-50"
-                            >
-                              <span>Tout retirer du Ravus</span>
-                            </button>
-                          )}
-                        </>
-                      )}
-                    </div>
-                  )}
                 </div>
               </div>
 
@@ -1974,7 +1900,28 @@ export function AdminDashboardView() {
                       ) : !questionsData || questionsData.items.length === 0 ? (
                         <tr>
                           <td colSpan={3} className="px-4 py-10 text-center text-sm text-slate-400">
-                            Aucune question ne correspond à ces filtres.
+                            <p>Aucune question ne correspond à ces filtres.</p>
+                            {idQuery.trim() &&
+                              (searchQuery.trim() ||
+                                categoryFilter ||
+                                difficultyFilter ||
+                                modeFilter ||
+                                ravusFilter) && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setSearchQuery('');
+                                    setCategoryFilter('');
+                                    setDifficultyFilter('');
+                                    setModeFilter('');
+                                    setRavusFilter('');
+                                    setPage(1);
+                                  }}
+                                  className="mt-3 inline-flex items-center gap-1.5 rounded-lg border border-amber-400/40 bg-amber-400/10 px-3 py-1.5 text-xs font-semibold text-amber-200 hover:bg-amber-400/20 cursor-pointer"
+                                >
+                                  Réinitialiser les autres filtres (garder l’ID)
+                                </button>
+                              )}
                           </td>
                         </tr>
                       ) : (
@@ -2063,9 +2010,28 @@ export function AdminDashboardView() {
                                     </>
                                   )}
                                   <span aria-hidden="true" className="mx-1.5 text-slate-600">·</span>
-                                  <span className="select-none font-mono text-[11px] tracking-wider tabular-nums text-slate-400">
-                                    ID {q.shortId ?? q.id}
-                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const val = q.shortId ?? q.id;
+                                      void navigator.clipboard?.writeText(val);
+                                      setCopiedId(q.id);
+                                      setTimeout(() => {
+                                        setCopiedId((prev) => (prev === q.id ? null : prev));
+                                      }, 1400);
+                                    }}
+                                    title={`ID complet : ${q.id} (cliquer pour copier)`}
+                                    className="inline-flex items-center gap-1 rounded px-1 py-0.5 font-mono text-[11px] tracking-wider tabular-nums text-slate-300 hover:bg-white/10 hover:text-amber-300 transition-colors cursor-pointer"
+                                  >
+                                    {copiedId === q.id ? (
+                                      <>
+                                        <Check className="h-3 w-3 text-emerald-400" />
+                                        <span className="text-emerald-300">Copié</span>
+                                      </>
+                                    ) : (
+                                      <span>ID {q.shortId ?? q.id}</span>
+                                    )}
+                                  </button>
                                 </div>
                               </td>
 

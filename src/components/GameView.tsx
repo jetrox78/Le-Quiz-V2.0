@@ -1,7 +1,12 @@
 import { Eye, EyeOff, Lock, Radio, Send, SkipForward } from 'lucide-react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import React, { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
-import { CATEGORY_EMOJIS, isBetaCategory, ORDER_MUSIC_CATEGORY } from '../shared/types.ts';
+import {
+  CATEGORY_EMOJIS,
+  GUESS_LANGUAGE_CATEGORY,
+  isBetaCategory,
+  ORDER_MUSIC_CATEGORY,
+} from '../shared/types.ts';
 import type { PlayerInfo, PlayerRoundResult, RoomStatePayload } from '../shared/types.ts';
 import { soundFx } from '../utils/soundFx.ts';
 import { LeaderboardPanel } from './LeaderboardPanel.tsx';
@@ -624,6 +629,9 @@ export function GameView({
                   mediaType={question.mediaType}
                   mediaUrl={question.mediaUrl}
                   streamerMode={isStreamerMode}
+                  presentation={
+                    question.category === GUESS_LANGUAGE_CATEGORY ? 'speech-bubble' : 'default'
+                  }
                   paused={
                     room.phase === 'REVEAL' &&
                     Boolean(
