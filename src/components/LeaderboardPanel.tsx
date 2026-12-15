@@ -1,5 +1,5 @@
-import { Check, Flame, Trophy, X } from 'lucide-react';
-import { motion } from 'motion/react';
+import { Check, Crown, Flame, Trophy, X } from 'lucide-react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import type { PlayerInfo, RoomPhase } from '../shared/types.ts';
 
 interface LeaderboardPanelProps {
@@ -11,6 +11,22 @@ interface LeaderboardPanelProps {
   streamerMode?: boolean;
 }
 
+const EASE_OUT_EXPO: [number, number, number, number] = [0.16, 1, 0.3, 1];
+
+function getFallbackAvatarSrc(seed: string): string {
+  return `/api/media/avatar/${encodeURIComponent(seed.trim().toLowerCase() || 'viewer')}.svg`;
+}
+
+function getInitials(name: string): string {
+  return (
+    name
+      .trim()
+      .replace(/[^a-zA-Z0-9À-ÿ]/g, '')
+      .slice(0, 2)
+      .toUpperCase() || '?'
+  );
+}
+
 export function LeaderboardPanel({
   players,
   totalPlayersCount,
@@ -19,6 +35,8 @@ export function LeaderboardPanel({
   phase,
   streamerMode = false,
 }: LeaderboardPanelProps) {
+  const prefersReducedMotion = Boolean(useReducedMotion());
+
   const sorted = [...players].sort((a, b) => {
     const rankA = a.rank ?? 999999;
     const rankB = b.rank ?? 999999;
@@ -28,49 +46,135 @@ export function LeaderboardPanel({
   });
 
   const top10 = sorted.slice(0, 10);
+  const leaderScore = Math.max(1, top10[0]?.score ?? 1);
   const myPlayer = myPlayerProp ?? sorted.find((p) => p.id === currentPlayerId) ?? null;
   const myRank = myPlayer?.rank ?? (sorted.findIndex((p) => p.id === currentPlayerId) + 1 || null);
   const isMeInTop10 = top10.some((p) => p.id === currentPlayerId);
-  const useMotionLayout = top10.length <= 10;
+  const useMotionLayout = !prefersReducedMotion && top10.length <= 10;
 
   const renderPlayerRow = (player: PlayerInfo, rank: number, animateLayout: boolean) => {
     const isMe = player.id === currentPlayerId;
-    const rowClass = `flex items-center justify-between gap-2.5 rounded-xl border px-3 py-2 sm:gap-3 sm:px-3.5 sm:py-2.5 ${
-      isMe
+    const scoreRatio = player.score > 0 ? Math.max(0.05, Math.min(1, player.score / leaderScore)) : 0;
+    const avatarSrc =
+      player.avatarUrl ||
+      (player.isTwitchViewer || player.twitchLogin
+        ? getFallbackAvatarSrc(player.twitchLogin || player.nickname)
+        : null);
+
+    const rowBg = isMe
+      ? streamerMode
+        ? 'bg-[#9146FF]/[0.14]'
+        : 'bg-amber-400/[0.09]'
+      : rank === 1
         ? streamerMode
-          ? 'border-[#9146FF]/55 bg-[#1B1630]'
-          : 'border-sky-400/50 bg-sky-400/12'
-        : streamerMode
-          ? 'border-[#9146FF]/22 bg-[#0F0D18]'
-          : 'border-white/10 bg-[#070A10]/75'
-    } ${player.connected ? '' : 'opacity-45'}`;
+          ? 'bg-[#9146FF]/[0.05]'
+          : 'bg-amber-400/[0.035]'
+        : 'hover:bg-white/[0.025]';
+
+    const rankPlateClass =
+      rank === 1
+        ? 'border-[#ECCE82]/45 bg-[#ECCE82]/15 text-[#F6DE9D]'
+        : rank === 2
+          ? 'border-slate-300/30 bg-slate-200/12 text-slate-200'
+          : rank === 3
+            ? 'border-amber-600/40 bg-amber-600/15 text-amber-400'
+            : 'border-transparent bg-transparent text-slate-500';
 
     const content = (
       <>
-        <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
-          <span
-            className={`w-6 text-center font-mono text-xs font-extrabold tabular-nums sm:w-7 sm:text-sm ${
-              rank === 1
-                ? 'text-amber-400'
-                : rank === 2
-                  ? 'text-slate-200'
-                  : rank === 3
-                    ? 'text-amber-600'
-                    : 'text-slate-500'
+        {/* Subtle relative-to-leader progress hairline */}
+        {player.score > 0 && (
+          <div
+            aria-hidden="true"
+            style={{ transform: `scaleX(${scoreRatio})`, transformOrigin: 'left' }}
+            className={`pointer-events-none absolute inset-x-0 bottom-0 h-[1.5px] transition-transform duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] ${
+              isMe
+                ? streamerMode
+                  ? 'bg-[#A970FF]/70'
+                  : 'bg-amber-400/75'
+                : rank === 1
+                  ? streamerMode
+                    ? 'bg-[#9146FF]/55'
+                    : 'bg-[#ECCE82]/60'
+                  : 'bg-white/[0.12]'
             }`}
+          />
+        )}
+
+        <div className="relative z-10 flex min-w-0 items-center gap-2.5">
+          {/* Studio Medal Rank Square */}
+          <span
+            className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-md border font-mono text-[11px] font-extrabold tabular-nums ${rankPlateClass}`}
           >
-            #{rank}
+            {rank === 1 ? <Crown className="h-3.5 w-3.5" /> : rank}
           </span>
 
-          <div className="min-w-0">
+          {/* Player Avatar / Clean Studio Monogram */}
+          {avatarSrc ? (
+            <img
+              src={avatarSrc}
+              alt=""
+              referrerPolicy="no-referrer"
+              onError={(e) => {
+                if (e.currentTarget.dataset.fallback) {
+                  e.currentTarget.style.display = 'none';
+                  return;
+                }
+                e.currentTarget.dataset.fallback = '1';
+                e.currentTarget.src = getFallbackAvatarSrc(player.twitchLogin || player.nickname);
+              }}
+              className={`h-7 w-7 shrink-0 rounded-lg border object-cover ${
+                rank === 1
+                  ? 'border-[#ECCE82]/40'
+                  : isMe
+                    ? streamerMode
+                      ? 'border-[#A970FF]/45'
+                      : 'border-amber-400/40'
+                    : 'border-white/10'
+              }`}
+            />
+          ) : (
+            <span
+              aria-hidden="true"
+              className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border font-display text-[11px] font-extrabold ${
+                rank === 1
+                  ? 'border-[#ECCE82]/35 bg-[#ECCE82]/10 text-[#F6DE9D]'
+                  : isMe
+                    ? streamerMode
+                      ? 'border-[#A970FF]/40 bg-[#9146FF]/18 text-[#E2CEFF]'
+                      : 'border-amber-400/35 bg-amber-400/12 text-amber-200'
+                    : 'border-white/10 bg-white/[0.04] text-slate-300'
+              }`}
+            >
+              {getInitials(player.nickname)}
+            </span>
+          )}
+
+          {/* Player Name & Inline Unboxed Status */}
+          <div className="min-w-0 flex-1">
             <div className="flex items-center gap-1.5">
-              <span className="truncate text-sm font-semibold text-white">
+              <span
+                className={`truncate text-sm font-semibold ${
+                  isMe ? 'text-white' : rank === 1 ? 'text-[#FAF3DD]' : 'text-slate-100'
+                }`}
+              >
                 {player.nickname}
               </span>
+
+              {isMe && (
+                <span
+                  className={`shrink-0 text-[11px] font-semibold ${
+                    streamerMode ? 'text-[#C49BFF]' : 'text-amber-300'
+                  }`}
+                >
+                  · Vous
+                </span>
+              )}
+
               {player.streak >= 2 && (
                 <span
                   title={`Série de ${player.streak} bonnes réponses`}
-                  className="inline-flex items-center gap-0.5 font-mono text-[11px] font-bold text-amber-400"
+                  className="inline-flex shrink-0 items-center gap-0.5 font-mono text-[11px] font-bold tabular-nums text-amber-400"
                 >
                   <Flame className="h-3 w-3" />
                   {player.streak}
@@ -78,53 +182,93 @@ export function LeaderboardPanel({
               )}
             </div>
 
-            <div className="mt-0.5 flex items-center gap-2 text-[11px] text-slate-400">
+            <div className="mt-0.5 flex items-center gap-1.5 text-[11px]">
               {phase === 'QUESTION' && (
-                <span>
+                <AnimatePresence mode="wait" initial={false}>
                   {player.hasAnsweredCurrent ? (
-                    <span className="inline-flex items-center gap-1 text-emerald-400">
-                      <Check className="h-3 w-3" /> A répondu
-                    </span>
+                    <motion.span
+                      key="answered"
+                      initial={prefersReducedMotion ? false : { opacity: 0, x: -4 }}
+                      animate={{ opacity: 1, x: 0 }}
+                      exit={{ opacity: 0 }}
+                      transition={{ duration: 0.16, ease: EASE_OUT_EXPO }}
+                      className="inline-flex items-center gap-1 font-medium text-emerald-400"
+                    >
+                      <Check className="h-3 w-3" />
+                      <span>Verrouillé</span>
+                    </motion.span>
                   ) : (
-                    'Réfléchit...'
+                    <motion.span
+                      key="waiting"
+                      initial={{ opacity: 0 }}
+                      animate={{ opacity: 1 }}
+                      exit={{ opacity: 0 }}
+                      transition={{ duration: 0.14 }}
+                      className="text-slate-500"
+                    >
+                      En réflexion...
+                    </motion.span>
                   )}
-                </span>
+                </AnimatePresence>
               )}
 
               {phase === 'REVEAL' && player.lastAnswerCorrect !== null && (
-                <span
-                  className={`inline-flex items-center gap-1 ${
-                    player.lastAnswerCorrect ? 'text-emerald-400' : 'text-rose-400'
+                <motion.span
+                  key={`delta-${player.lastAnswerCorrect}-${player.lastDelta}`}
+                  initial={prefersReducedMotion ? false : { opacity: 0, y: 4 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.2, ease: EASE_OUT_EXPO }}
+                  className={`inline-flex items-center gap-1 font-mono font-semibold tabular-nums ${
+                    player.lastAnswerCorrect ? 'text-emerald-400' : 'text-rose-400/90'
                   }`}
                 >
                   {player.lastAnswerCorrect ? (
                     <>
-                      <Check className="h-3 w-3" /> +{player.lastDelta} pts
+                      <Check className="h-3 w-3" />
+                      <span>+{player.lastDelta} pts</span>
                     </>
                   ) : (
                     <>
-                      <X className="h-3 w-3" /> 0 pt
+                      <X className="h-3 w-3" />
+                      <span>0 pt</span>
                     </>
                   )}
-                </span>
+                </motion.span>
               )}
             </div>
           </div>
         </div>
 
-        <span className="font-mono text-sm font-extrabold tabular-nums text-white shrink-0">
-          {player.score.toLocaleString('fr-FR')}
-        </span>
+        {/* Tabular Score */}
+        <div className="relative z-10 shrink-0 text-right">
+          <span
+            className={`font-mono text-sm font-extrabold tabular-nums ${
+              rank === 1
+                ? 'text-[#F6DE9D]'
+                : isMe
+                  ? streamerMode
+                    ? 'text-[#E2CEFF]'
+                    : 'text-amber-300'
+                  : 'text-white'
+            }`}
+          >
+            {player.score.toLocaleString('fr-FR')}
+          </span>
+        </div>
       </>
     );
+
+    const baseRowClass = `relative flex items-center justify-between gap-2.5 overflow-hidden px-4 py-2.5 transition-colors sm:px-5 ${rowBg} ${
+      player.connected ? '' : 'opacity-45'
+    }`;
 
     if (animateLayout) {
       return (
         <motion.li
           key={player.id}
           layout
-          transition={{ duration: 0.25, ease: [0.16, 1, 0.3, 1] }}
-          className={rowClass}
+          transition={{ type: 'spring', stiffness: 380, damping: 32 }}
+          className={baseRowClass}
         >
           {content}
         </motion.li>
@@ -132,26 +276,51 @@ export function LeaderboardPanel({
     }
 
     return (
-      <li key={player.id} className={rowClass}>
+      <li key={player.id} className={baseRowClass}>
         {content}
       </li>
     );
   };
 
   return (
-    <aside className={`${streamerMode ? 'streamer-surface' : 'arcade-surface'} rounded-2xl p-4 sm:p-5`}>
+    <aside
+      className={`${
+        streamerMode ? 'streamer-surface' : 'arcade-surface'
+      } relative overflow-hidden rounded-2xl`}
+    >
+      {/* Subtle Top Stage Hairline */}
       <div
-        className={`flex items-center justify-between gap-2 border-b pb-3 sm:pb-3.5 ${
+        aria-hidden="true"
+        className="pointer-events-none h-[2px] w-full"
+        style={{
+          background: streamerMode
+            ? 'linear-gradient(90deg, rgba(145,70,255,0.2) 0%, rgba(169,112,255,0.75) 50%, rgba(145,70,255,0.2) 100%)'
+            : 'linear-gradient(90deg, rgba(245,158,11,0.15) 0%, rgba(236,206,130,0.65) 50%, rgba(245,158,11,0.15) 100%)',
+        }}
+      />
+
+      {/* Header */}
+      <div
+        className={`flex items-center justify-between gap-2 border-b px-4 py-3.5 sm:px-5 ${
           streamerMode ? 'border-[#9146FF]/20' : 'border-white/[0.08]'
         }`}
       >
-        <div className="flex min-w-0 items-center gap-2">
-          <Trophy className={`h-4 w-4 shrink-0 ${streamerMode ? 'text-[#A970FF]' : 'text-amber-400'}`} />
-          <h2 className="truncate font-display text-sm font-bold text-[#EFEFF1] sm:text-base">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <span
+            className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border ${
+              streamerMode
+                ? 'border-[#9146FF]/35 bg-[#9146FF]/15 text-[#C49BFF]'
+                : 'border-amber-400/30 bg-amber-400/12 text-amber-300'
+            }`}
+          >
+            <Trophy className="h-3.5 w-3.5" />
+          </span>
+          <h2 className="truncate font-display text-sm font-bold tracking-tight text-white sm:text-base">
             {streamerMode ? 'Top 10 du Chat Twitch' : 'Top 10 en direct'}
           </h2>
         </div>
-        <span className="shrink-0 font-mono text-xs tabular-nums text-[#ADADB8]">
+
+        <span className="shrink-0 font-mono text-xs tabular-nums text-slate-400">
           {totalPlayersCount}{' '}
           {streamerMode
             ? `participant${totalPlayersCount > 1 ? 's' : ''}`
@@ -159,20 +328,28 @@ export function LeaderboardPanel({
         </span>
       </div>
 
-      <ol className="mt-3 space-y-1.5 sm:mt-3.5 sm:space-y-2">
+      {/* Unified Studio Standings Ledger (No nested cards) */}
+      <ol className="divide-y divide-white/[0.06]">
         {top10.map((player, idx) =>
           renderPlayerRow(player, player.rank ?? idx + 1, useMotionLayout),
         )}
       </ol>
 
       {myPlayer && !isMeInTop10 && myRank && (
-        <div className="mt-3 border-t border-dashed border-white/15 pt-3">
-          <p className={`mb-1.5 text-[11px] font-semibold uppercase tracking-wider ${streamerMode ? 'text-[#A970FF]' : 'text-sky-400'}`}>
-            Votre position
-          </p>
-          <ul className="list-none">
-            {renderPlayerRow(myPlayer, myRank, false)}
-          </ul>
+        <div className="border-t border-dashed border-white/15 bg-[#070A12]/60">
+          <div className="flex items-center justify-between px-4 pt-2.5 pb-1 sm:px-5">
+            <span
+              className={`text-[11px] font-semibold ${
+                streamerMode ? 'text-[#C49BFF]' : 'text-amber-300'
+              }`}
+            >
+              Votre position actuelle
+            </span>
+            <span className="font-mono text-[11px] font-bold tabular-nums text-slate-400">
+              #{myRank} / {totalPlayersCount}
+            </span>
+          </div>
+          <ul className="list-none">{renderPlayerRow(myPlayer, myRank, false)}</ul>
         </div>
       )}
     </aside>

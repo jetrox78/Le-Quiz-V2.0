@@ -319,6 +319,7 @@ export function AdminDashboardView() {
   const [editorOpen, setEditorOpen] = useState(false);
   const [deezerModalOpen, setDeezerModalOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [editingShortId, setEditingShortId] = useState<string | null>(null);
   const [formState, setFormState] = useState<QuestionFormState>(() => createEmptyForm());
   const [selectedCountryCode, setSelectedCountryCode] = useState<string>('FR');
   const [formSaving, setFormSaving] = useState(false);
@@ -617,6 +618,7 @@ export function AdminDashboardView() {
 
   const openCreateModal = () => {
     setEditingId(null);
+    setEditingShortId(null);
     setFormState(createEmptyForm(categoryFilter || ALL_CATEGORIES[0] || 'Culture générale'));
     setSelectedCountryCode('FR');
     setFormError(null);
@@ -625,6 +627,7 @@ export function AdminDashboardView() {
 
   const openEditModal = (q: QuizQuestion) => {
     setEditingId(q.id);
+    setEditingShortId(q.shortId ?? q.id);
     setFormState(formFromQuestion(q));
     setFormError(null);
     setEditorOpen(true);
@@ -2005,7 +2008,7 @@ export function AdminDashboardView() {
                             <tr key={q.id} className="hover:bg-white/[0.025] transition-colors">
                               <td className="px-4 py-3.5 align-top">
                                 <p className="font-medium text-white line-clamp-2">{q.prompt}</p>
-                                <p className="mt-1 text-xs text-slate-400">
+                                <div className="mt-1 text-xs text-slate-400">
                                   {q.category}
                                   <span aria-hidden="true" className="mx-1.5 text-slate-600">·</span>
                                   {DIFFICULTY_LABELS[q.difficulty ?? 'moyen']}
@@ -2059,7 +2062,11 @@ export function AdminDashboardView() {
                                       <span>Par {q.author}</span>
                                     </>
                                   )}
-                                </p>
+                                  <span aria-hidden="true" className="mx-1.5 text-slate-600">·</span>
+                                  <span className="select-none font-mono text-[11px] tracking-wider tabular-nums text-slate-400">
+                                    ID {q.shortId ?? q.id}
+                                  </span>
+                                </div>
                               </td>
 
                               <td className="max-w-[290px] px-4 py-3.5 align-top text-slate-300">
@@ -2541,9 +2548,16 @@ export function AdminDashboardView() {
               className="max-h-[92vh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-white/12 bg-[#0E1320] p-5 shadow-2xl sm:p-6"
             >
               <div className="flex items-center justify-between gap-3 border-b border-white/10 pb-4">
-                <h2 id="question-editor-title" className="font-display text-lg font-bold text-white">
-                  {editingId ? 'Modifier la question' : 'Nouvelle question'}
-                </h2>
+                <div>
+                  <h2 id="question-editor-title" className="font-display text-lg font-bold text-white">
+                    {editingId ? 'Modifier la question' : 'Nouvelle question'}
+                  </h2>
+                  {editingId && (
+                    <p className="mt-1 select-none font-mono text-xs tracking-wider tabular-nums text-slate-400">
+                      ID {editingShortId ?? editingId}
+                    </p>
+                  )}
+                </div>
                 <button
                   type="button"
                   onClick={() => setEditorOpen(false)}

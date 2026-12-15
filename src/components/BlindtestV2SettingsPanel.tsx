@@ -334,28 +334,31 @@ export function BlindtestV2SettingsPanel({
   return (
     <motion.div
       key="blindtest-v2-studio"
-      initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 8 }}
-      animate={{ opacity: 1, y: 0 }}
-      exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -6 }}
-      transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+      initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, x: 20 }}
+      animate={{ opacity: 1, x: 0 }}
+      exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, x: 18 }}
+      transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
       className="space-y-6"
     >
       {/* Top Bar */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <button
+        <motion.button
           type="button"
+          whileHover={!prefersReducedMotion ? { x: -2 } : undefined}
+          whileTap={!prefersReducedMotion ? { scale: 0.96 } : undefined}
           onClick={onBack}
           className="inline-flex min-h-[38px] items-center gap-2 rounded-lg border border-white/15 bg-white/[0.04] px-3 py-1.5 text-xs font-semibold text-slate-200 transition-colors hover:border-white/30 hover:text-white whitespace-nowrap shrink-0 cursor-pointer"
         >
           <ArrowLeft className="h-3.5 w-3.5" />
           <span>Retour aux catégories</span>
-        </button>
+        </motion.button>
 
-        <button
+        <motion.button
           type="button"
           role="switch"
           aria-checked={blindtestV2Active}
           disabled={!isHost}
+          whileTap={isHost && !prefersReducedMotion ? { scale: 0.96 } : undefined}
           onClick={onToggleCategory}
           className={`inline-flex min-h-[38px] items-center gap-2 rounded-xl border px-3.5 py-1.5 text-xs font-bold transition-colors whitespace-nowrap shrink-0 ${
             blindtestV2Active
@@ -365,9 +368,21 @@ export function BlindtestV2SettingsPanel({
               : 'border-white/12 bg-white/[0.03] text-slate-400'
           } ${isHost ? 'cursor-pointer hover:border-white/30' : 'cursor-default opacity-75'}`}
         >
-          <Disc3 className="h-4 w-4" />
+          <motion.span
+            animate={
+              prefersReducedMotion
+                ? undefined
+                : blindtestV2Active
+                  ? { rotate: 180 }
+                  : { rotate: 0 }
+            }
+            transition={{ type: 'spring', stiffness: 260, damping: 20 }}
+            className="inline-flex"
+          >
+            <Disc3 className="h-4 w-4" />
+          </motion.span>
           <span>{blindtestV2Active ? 'Blindtest V2 activé' : 'Blindtest V2 coupé'}</span>
-        </button>
+        </motion.button>
       </div>
 
       {/* Turntable & Analog VU Meter Console */}
@@ -559,8 +574,9 @@ export function BlindtestV2SettingsPanel({
 
         {isHost && (
           <div className="flex items-center gap-2">
-            <button
+            <motion.button
               type="button"
+              whileTap={!prefersReducedMotion ? { scale: 0.95 } : undefined}
               onClick={onActivateAll}
               className={`min-h-[36px] rounded-lg px-3.5 py-1.5 text-xs font-bold transition-colors whitespace-nowrap cursor-pointer ${
                 isStreamerMode
@@ -569,21 +585,22 @@ export function BlindtestV2SettingsPanel({
               }`}
             >
               Tout sélectionner
-            </button>
-            <button
+            </motion.button>
+            <motion.button
               type="button"
+              whileTap={!prefersReducedMotion ? { scale: 0.95 } : undefined}
               onClick={onDeactivateAll}
               className="min-h-[36px] rounded-lg border border-white/15 bg-white/[0.04] px-3.5 py-1.5 text-xs font-semibold text-slate-200 transition-colors hover:bg-white/10 whitespace-nowrap cursor-pointer"
             >
               Tout retirer
-            </button>
+            </motion.button>
           </div>
         )}
       </div>
 
       {/* Calm Monochrome Vinyl Sleeves by Universe */}
       <div className="space-y-6">
-        {BLINDTEST_V2_GENRE_GROUPS.map((btGroup) => {
+        {BLINDTEST_V2_GENRE_GROUPS.map((btGroup, groupIdx) => {
           const groupIds = btGroup.genres.map((g) => g.id);
           const activeInGroup = groupIds.filter((id) => selectedGenres.has(id)).length;
           const allInGroup = activeInGroup === groupIds.length;
@@ -595,7 +612,17 @@ export function BlindtestV2SettingsPanel({
           );
 
           return (
-            <div key={btGroup.id} className="space-y-3">
+            <motion.div
+              key={btGroup.id}
+              initial={prefersReducedMotion ? false : { opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{
+                duration: 0.2,
+                delay: prefersReducedMotion ? 0 : groupIdx * 0.05,
+                ease: [0.16, 1, 0.3, 1],
+              }}
+              className="space-y-3"
+            >
               {/* Shelf Header */}
               <div className="flex flex-wrap items-center justify-between gap-2 px-0.5">
                 <div className="flex items-center gap-2.5 min-w-0">
@@ -625,9 +652,10 @@ export function BlindtestV2SettingsPanel({
 
                 {isHost && (
                   <div className="flex items-center gap-2">
-                    <button
+                    <motion.button
                       type="button"
                       disabled={isExclusive}
+                      whileTap={!isExclusive && !prefersReducedMotion ? { scale: 0.95 } : undefined}
                       onClick={() => onFocusGroup(btGroup)}
                       className={`min-h-[32px] rounded-lg border px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap ${
                         isExclusive
@@ -638,19 +666,20 @@ export function BlindtestV2SettingsPanel({
                       }`}
                     >
                       {isExclusive ? 'Solo actif' : 'Solo'}
-                    </button>
-                    <button
+                    </motion.button>
+                    <motion.button
                       type="button"
+                      whileTap={!prefersReducedMotion ? { scale: 0.95 } : undefined}
                       onClick={() => onToggleGroup(btGroup)}
                       className="min-h-[32px] rounded-lg border border-white/12 bg-white/[0.03] px-2.5 py-1 text-xs font-semibold text-slate-300 transition-colors hover:border-white/25 hover:text-white whitespace-nowrap cursor-pointer"
                     >
                       {allInGroup ? 'Tout retirer' : 'Tout cocher'}
-                    </button>
+                    </motion.button>
                   </div>
                 )}
               </div>
 
-              {/* Clean Vinyl Sleeve Cards */}
+              {/* Clean Vinyl Sleeve Cards (Pure GPU CSS transitions for instant bulk select) */}
               <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
                 {btGroup.genres.map((genre) => {
                   const active = selectedGenres.has(genre.id);
@@ -658,41 +687,33 @@ export function BlindtestV2SettingsPanel({
                   const catalogCode = CATALOG_CODES[genre.id] ?? 'LP';
 
                   return (
-                    <motion.button
+                    <button
                       key={genre.id}
                       type="button"
                       disabled={!isHost}
                       onClick={() => onToggleGenre(genre.id)}
                       aria-pressed={active}
-                      whileTap={isHost && !prefersReducedMotion ? { scale: 0.98 } : undefined}
-                      className={`group relative flex min-h-[60px] items-center justify-between gap-3 overflow-hidden rounded-xl border px-3.5 py-2.5 text-left transition-colors ${
+                      className={`group relative flex min-h-[60px] items-center justify-between gap-3 overflow-hidden rounded-xl border px-3.5 py-2.5 text-left transition-[transform,background-color,border-color] duration-150 ease-[cubic-bezier(0.16,1,0.3,1)] ${
                         active
                           ? isStreamerMode
                             ? 'border-[#A78BFA]/45 bg-[#171326] hover:border-[#C4B5FD]/65'
                             : 'border-[#E5B85C]/45 bg-[#141824] hover:border-[#F5D68E]/65'
                           : 'border-white/[0.08] bg-[#090B12] hover:border-white/20 hover:bg-[#0D101A]'
-                      } ${isHost ? 'cursor-pointer' : 'cursor-default'}`}
+                      } ${isHost ? 'cursor-pointer hover:-translate-y-0.5 active:scale-[0.98]' : 'cursor-default'}`}
                     >
-                      {/* Emerging Matte Vinyl Disc (Unified Accent Center Label, Zero Rainbow) */}
+                      {/* Emerging Matte Vinyl Disc (Pure GPU CSS transition) */}
                       <div
                         aria-hidden="true"
                         className="pointer-events-none absolute -right-4 top-1/2 h-13 w-13 -translate-y-1/2"
                       >
-                        <motion.div
-                          initial={false}
-                          animate={
-                            prefersReducedMotion
-                              ? { opacity: active ? 1 : 0, x: active ? 0 : 22 }
-                              : {
-                                  opacity: active ? 1 : 0,
-                                  x: active ? 0 : 26,
-                                  rotate: active ? 0 : -45,
-                                }
-                          }
-                          transition={{ type: 'spring', stiffness: 360, damping: 28 }}
-                          className="h-full w-full"
+                        <div
+                          className={`h-full w-full transition-[transform,opacity] duration-200 ease-[cubic-bezier(0.34,1.56,0.64,1)] ${
+                            active
+                              ? 'translate-x-0 rotate-0 opacity-100 group-hover:-translate-x-0.5 group-hover:rotate-12'
+                              : 'translate-x-6 -rotate-45 opacity-0'
+                          }`}
                         >
-                          <div className="relative h-full w-full rounded-full border border-white/15 bg-[#07090E] shadow-[0_3px_10px_rgba(0,0,0,0.85)] transition-transform duration-200 group-hover:-translate-x-0.5 group-hover:rotate-12">
+                          <div className="relative h-full w-full rounded-full border border-white/15 bg-[#07090E] shadow-[0_3px_10px_rgba(0,0,0,0.85)]">
                             <div className="absolute inset-1.5 rounded-full border border-white/8" />
                             <div className="absolute inset-3 rounded-full border border-white/6" />
                             <div
@@ -703,7 +724,7 @@ export function BlindtestV2SettingsPanel({
                               <span className="absolute left-1/2 top-1/2 h-1.5 w-1.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-[#07090E]" />
                             </div>
                           </div>
-                        </motion.div>
+                        </div>
                       </div>
 
                       {/* Left Sleeve Spine Code + Title */}
@@ -737,21 +758,21 @@ export function BlindtestV2SettingsPanel({
                       {/* Quiet Check Indicator */}
                       <span
                         aria-hidden="true"
-                        className={`relative z-10 mr-3 flex h-5 w-5 shrink-0 items-center justify-center rounded-md border transition-colors ${
+                        className={`relative z-10 mr-3 flex h-5 w-5 shrink-0 items-center justify-center rounded-md border transition-[transform,background-color,border-color] duration-150 ${
                           active
                             ? isStreamerMode
-                              ? 'border-[#8B5CF6] bg-[#8B5CF6] text-white'
-                              : 'border-[#E5B85C] bg-[#E5B85C] text-[#120E05]'
-                            : 'border-white/15 bg-black/30 text-transparent'
+                              ? 'scale-100 border-[#8B5CF6] bg-[#8B5CF6] text-white'
+                              : 'scale-100 border-[#E5B85C] bg-[#E5B85C] text-[#120E05]'
+                            : 'scale-90 border-white/15 bg-black/30 text-transparent'
                         }`}
                       >
                         <Check className="h-3.5 w-3.5 stroke-[2.75]" />
                       </span>
-                    </motion.button>
+                    </button>
                   );
                 })}
               </div>
-            </div>
+            </motion.div>
           );
         })}
       </div>

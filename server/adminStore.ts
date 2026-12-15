@@ -2,6 +2,11 @@ import crypto from 'node:crypto';
 import { Pool } from 'pg';
 import { ORDER_COUNTRY_QUESTIONS } from '../src/shared/orderCountries.ts';
 import {
+  allocateUniqueShortId,
+  deriveShortIdFromSeed,
+  normalizeShortId,
+} from '../src/shared/shortId.ts';
+import {
   ALL_DIFFICULTIES,
   ORDER_GENERAL_CATEGORY,
   ORDER_MUSIC_CATEGORY,
@@ -636,15 +641,21 @@ function buildRawQuizContentItem(
   id: string,
   data: AdminQuestionInput,
   existingRaw?: Record<string, unknown>,
+  shortId?: string,
 ): Record<string, unknown> {
   const mediaPrefix = data.mediaType && data.mediaType !== 'none' ? `${data.mediaType}_` : '';
   const modeSlug = data.answerMode === 'qcm' ? 'qcm' : data.answerMode === 'order' ? 'order' : 'free';
   const type = `${mediaPrefix}${modeSlug}`;
   const storedCategory = resolveCategorySlugForStorage(data.category, existingRaw?.['category']);
+  const resolvedShortId =
+    normalizeShortId(shortId) ??
+    normalizeShortId(existingRaw?.['shortId']) ??
+    deriveShortIdFromSeed(id);
 
   const next: Record<string, unknown> = {
     ...(existingRaw ?? {}),
     id,
+    shortId: resolvedShortId,
     text: data.prompt,
     type,
     category: storedCategory,
@@ -747,9 +758,14 @@ function resolveThemeFromCategory(category: string): string {
   return 'Autres';
 }
 
-export function buildQuizQuestionFromInput(id: string, data: AdminQuestionInput): QuizQuestion {
+export function buildQuizQuestionFromInput(
+  id: string,
+  data: AdminQuestionInput,
+  shortId?: string,
+): QuizQuestion {
   return {
     id,
+    shortId: normalizeShortId(shortId) ?? deriveShortIdFromSeed(id),
     theme: KNOWN_CATEGORY_SET.has(data.category)
       ? resolveThemeFromCategory(data.category)
       : 'Autres',
@@ -802,7 +818,7 @@ function sqlCastExprForType(colType: string | undefined): string {
 export async function seedDefaultOrderCountryQuestionsIfNeeded(): Promise<boolean> {
   const pool = getPool();
   if (!pool) return false;
-  const SEED_KEY = 'seeded_order_countries_v1';
+  const SEED_KEY = 'seeded_order_countries_v2';
   try {
     await initAdminSchema();
     const flagRes = await pool.query<{ value: string }>(
@@ -835,22 +851,36 @@ export async function seedDefaultOrderCountryQuestionsIfNeeded(): Promise<boolea
         }
       }
 
+      const seenShortIds = new Set<string>();
+      for (const entry of existingArr) {
+        if (entry && typeof entry === 'object') {
+          const sid = normalizeShortId((entry as Record<string, unknown>)['shortId']);
+          if (sid) seenShortIds.add(sid);
+        }
+      }
+
       const toInsert: Record<string, unknown>[] = [];
       for (const q of ORDER_COUNTRY_QUESTIONS) {
         if (existingIds.has(q.id)) continue;
+        const shortId = allocateUniqueShortId(q.id, seenShortIds);
         toInsert.push(
-          buildRawQuizContentItem(q.id, {
-            prompt: q.prompt,
-            category: q.category,
-            difficulty: q.difficulty ?? 'moyen',
-            answerMode: 'order',
-            mediaType: 'none',
-            orderItems: q.orderItems,
-            correctOrderIds: q.correctOrderIds,
-            orderGenreLabel: q.orderGenreLabel,
-            correctAnswerDisplay: q.correctAnswerDisplay,
-            explanation: q.explanation,
-          }),
+          buildRawQuizContentItem(
+            q.id,
+            {
+              prompt: q.prompt,
+              category: q.category,
+              difficulty: q.difficulty ?? 'moyen',
+              answerMode: 'order',
+              mediaType: 'none',
+              orderItems: q.orderItems,
+              correctOrderIds: q.correctOrderIds,
+              orderGenreLabel: q.orderGenreLabel,
+              correctAnswerDisplay: q.correctAnswerDisplay,
+              explanation: q.explanation,
+            },
+            undefined,
+            shortId,
+          ),
         );
       }
 
@@ -887,6 +917,90 @@ export async function seedDefaultOrderCountryQuestionsIfNeeded(): Promise<boolea
   }
 }
 
+export async function ensurePostgresQuestionIds(): Promise<number> {
+  const pool = getPool();
+  if (!pool) return 0;
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const res = await client.query<{ id: number; content: unknown; col_type: string }>(
+      `SELECT id, content, pg_typeof(content)::text AS col_type FROM public.quiz_content ORDER BY id ASC LIMIT 1 FOR UPDATE`,
+    );
+    const row = res.rows[0];
+    const parsedContent = parseJsonObjectColumn(row?.content);
+    if (!row || !parsedContent || !Array.isArray(parsedContent['questions'])) {
+      await client.query('ROLLBACK');
+      return 0;
+    }
+
+    const questionsArr = [...parsedContent['questions']];
+    const seenIds = new Set<string>();
+    const seenShortIds = new Set<string>();
+    const validShortAtIndex = new Set<number>();
+    let updatedCount = 0;
+
+    // Pass 1: ensure permanent unique id and collect existing valid unique shortIds
+    for (let i = 0; i < questionsArr.length; i++) {
+      const item = questionsArr[i];
+      if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+      const obj = item as Record<string, unknown>;
+      const rawId = typeof obj['id'] === 'string' ? obj['id'].trim() : '';
+      let resolvedId = rawId;
+      if (!resolvedId || seenIds.has(resolvedId)) {
+        let candidate = `pg-qc-${i + 1}`;
+        while (seenIds.has(candidate)) {
+          candidate = `pg-qc-${i + 1}-${crypto.randomBytes(2).toString('hex')}`;
+        }
+        resolvedId = candidate;
+        questionsArr[i] = { ...obj, id: resolvedId };
+        updatedCount += 1;
+      }
+      seenIds.add(resolvedId);
+
+      const existingShort = normalizeShortId(obj['shortId']);
+      if (existingShort && !seenShortIds.has(existingShort)) {
+        seenShortIds.add(existingShort);
+        validShortAtIndex.add(i);
+        if (obj['shortId'] !== existingShort) {
+          questionsArr[i] = { ...(questionsArr[i] as Record<string, unknown>), shortId: existingShort };
+          updatedCount += 1;
+        }
+      }
+    }
+
+    // Pass 2: assign compact unique shortIds to any item missing or colliding
+    for (let i = 0; i < questionsArr.length; i++) {
+      const item = questionsArr[i];
+      if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+      if (validShortAtIndex.has(i)) continue;
+      const obj = item as Record<string, unknown>;
+      const itemId = String(obj['id']);
+      const shortId = allocateUniqueShortId(itemId, seenShortIds);
+      questionsArr[i] = { ...obj, shortId };
+      updatedCount += 1;
+    }
+
+    if (updatedCount > 0) {
+      const nextContent = { ...parsedContent, questions: questionsArr };
+      const valueExpr = sqlCastExprForType(row.col_type);
+      await client.query(
+        `UPDATE public.quiz_content SET content = ${valueExpr} WHERE id = $2`,
+        [JSON.stringify(nextContent), row.id],
+      );
+    }
+
+    await client.query('COMMIT');
+    return updatedCount;
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => undefined);
+    console.error('[admin] Failed to backfill question IDs:', err);
+    return 0;
+  } finally {
+    client.release();
+  }
+}
+
 export async function adminCreateQuestionInPostgres(
   data: AdminQuestionInput,
 ): Promise<{ ok: true; id: string } | { ok: false; error: string }> {
@@ -910,7 +1024,15 @@ export async function adminCreateQuestionInPostgres(
     const questionsArr = Array.isArray(parsedContent['questions'])
       ? [...parsedContent['questions']]
       : [];
-    const rawItem = buildRawQuizContentItem(newId, data);
+    const seenShortIds = new Set<string>();
+    for (const entry of questionsArr) {
+      if (entry && typeof entry === 'object') {
+        const sid = normalizeShortId((entry as Record<string, unknown>)['shortId']);
+        if (sid) seenShortIds.add(sid);
+      }
+    }
+    const shortId = allocateUniqueShortId(newId, seenShortIds);
+    const rawItem = buildRawQuizContentItem(newId, data, undefined, shortId);
     questionsArr.unshift(rawItem);
     const nextContent = { ...parsedContent, questions: questionsArr };
     const valueExpr = sqlCastExprForType(row.col_type);

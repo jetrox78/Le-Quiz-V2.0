@@ -22,6 +22,7 @@ interface QuestionMediaProps {
   streamerMode?: boolean;
   paused?: boolean;
   variant?: 'question' | 'reveal';
+  compact?: boolean;
 }
 
 const VOLUME_STORAGE_KEY = 'lequiz-audio-volume';
@@ -80,6 +81,7 @@ export function QuestionMedia({
   streamerMode = false,
   paused = false,
   variant = 'question',
+  compact = false,
 }: QuestionMediaProps) {
   const prefersReducedMotion = Boolean(useReducedMotion());
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -530,9 +532,9 @@ export function QuestionMedia({
 
   if (mediaType === 'image') {
     return (
-      <div className="overflow-hidden rounded-xl border border-slate-800 bg-[#0B0E14]">
+      <div className="overflow-hidden rounded-xl border border-white/[0.08] bg-[#070A12]">
         {imgError ? (
-          <div className="flex h-52 flex-col items-center justify-center gap-2 text-slate-500">
+          <div className={`flex flex-col items-center justify-center gap-2 text-slate-500 ${compact ? 'h-36' : 'h-52'}`}>
             <ImageOff className="h-7 w-7" />
             <span className="text-xs">Image indisponible</span>
           </div>
@@ -542,7 +544,7 @@ export function QuestionMedia({
             alt={variant === 'reveal' ? 'Média explicatif de la réponse' : 'Illustration de la question'}
             referrerPolicy="no-referrer"
             onError={() => setImgError(true)}
-            className="mx-auto max-h-[300px] w-full object-contain"
+            className={`mx-auto w-full object-contain ${compact ? 'max-h-[210px]' : 'max-h-[300px]'}`}
           />
         )}
       </div>
@@ -555,7 +557,7 @@ export function QuestionMedia({
       duration > 0 ? Math.min(100, Math.max(0, (activeTime / duration) * 100)) : 0;
     const effectiveVolume = muted ? 0 : volume;
     const volumePct = Math.round(effectiveVolume * 100);
-    const isCompact = variant === 'reveal';
+    const isCompact = compact || variant === 'reveal';
 
     const togglePlay = () => {
       const el = audioRef.current;
@@ -1093,7 +1095,7 @@ export function QuestionMedia({
   const ytEmbed = getYouTubeEmbedUrl(mediaUrl);
   if (ytEmbed) {
     return (
-      <div className="aspect-video w-full overflow-hidden rounded-xl border border-slate-800 bg-black">
+      <div className={`aspect-video w-full overflow-hidden rounded-xl border border-white/[0.08] bg-black ${compact ? 'max-h-[220px]' : ''}`}>
         <iframe
           src={ytEmbed}
           title={variant === 'reveal' ? 'Vidéo explicative de la réponse' : 'Vidéo de la question'}
@@ -1106,9 +1108,9 @@ export function QuestionMedia({
   }
 
   return (
-    <div className="overflow-hidden rounded-xl border border-slate-800 bg-black">
+    <div className="overflow-hidden rounded-xl border border-white/[0.08] bg-black">
       {videoError ? (
-        <div className="flex h-52 flex-col items-center justify-center gap-2 text-slate-500">
+        <div className={`flex flex-col items-center justify-center gap-2 text-slate-500 ${compact ? 'h-36' : 'h-52'}`}>
           <Film className="h-7 w-7" />
           <span className="text-xs">Vidéo indisponible</span>
         </div>
@@ -1122,7 +1124,7 @@ export function QuestionMedia({
           playsInline
           muted={false}
           onError={() => setVideoError(true)}
-          className="mx-auto max-h-[310px] w-full object-contain"
+          className={`mx-auto w-full object-contain ${compact ? 'max-h-[210px]' : 'max-h-[310px]'}`}
         />
       )}
     </div>

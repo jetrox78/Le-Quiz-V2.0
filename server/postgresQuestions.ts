@@ -1,4 +1,5 @@
 import { Pool } from 'pg';
+import { deriveShortIdFromSeed, normalizeShortId } from '../src/shared/shortId.ts';
 import { ORDER_GENERAL_CATEGORY, ORDER_MUSIC_CATEGORY, THEME_GROUPS } from '../src/shared/types.ts';
 import type {
   AnswerMode,
@@ -210,6 +211,7 @@ function mapQuizContentItem(
     typeof raw['id'] === 'string' && raw['id'].trim()
       ? raw['id'].trim()
       : fallbackId;
+  const shortId = normalizeShortId(raw['shortId']) ?? deriveShortIdFromSeed(id);
   const rawType = typeof raw['type'] === 'string' ? raw['type'].trim() : 'qcm';
   const { category, theme } = resolveCategoryAndTheme(raw['category'], categoryLabelsById);
   if (
@@ -389,6 +391,7 @@ function mapQuizContentItem(
 
     return {
       id,
+      shortId,
       theme,
       category,
       difficulty,
@@ -416,6 +419,7 @@ function mapQuizContentItem(
     const correctIndex = Math.max(0, Math.min(rawChoices.length - 1, Math.trunc(rawIdx)));
     return {
       id,
+      shortId,
       theme,
       category,
       difficulty,
@@ -464,6 +468,7 @@ function mapQuizContentItem(
 
   return {
     id,
+    shortId,
     theme,
     category,
     difficulty,

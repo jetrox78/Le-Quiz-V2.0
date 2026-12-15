@@ -1,17 +1,24 @@
 import {
   ArrowLeft,
+  Clock,
+  EyeOff,
+  Film,
+  Gauge,
+  Hash,
   LayoutGrid,
   Minus,
   Play,
   Plus,
   Search,
   ShieldBan,
+  SkipForward,
   SlidersHorizontal,
+  SpellCheck,
   X,
   Zap,
 } from 'lucide-react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ALL_BLINDTEST_V2_GENRE_IDS,
   ALL_CATEGORIES,
@@ -137,43 +144,75 @@ const QUICK_PRESETS: QuickPreset[] = [
 function CategoryCheck({
   checked,
   isStreamerMode,
-  prefersReducedMotion,
 }: {
   checked: boolean;
   isStreamerMode: boolean;
-  prefersReducedMotion: boolean;
 }) {
   return (
     <span
       aria-hidden="true"
-      className={`flex h-4.5 w-4.5 shrink-0 items-center justify-center rounded-full border transition-colors duration-150 ${
+      className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md border transition-[transform,background-color,border-color] duration-150 ease-[cubic-bezier(0.34,1.56,0.64,1)] ${
         checked
           ? isStreamerMode
-            ? 'border-[#9146FF] bg-[#9146FF] text-white'
-            : 'border-amber-400 bg-amber-400 text-slate-950'
-          : 'border-white/20 bg-transparent text-transparent group-hover:border-white/40'
+            ? 'scale-100 border-[#9146FF] bg-[#9146FF] text-white'
+            : 'scale-100 border-amber-400 bg-amber-400 text-slate-950'
+          : 'scale-90 border-white/15 bg-[#070A12] text-transparent group-hover:border-white/35'
       }`}
     >
-      <svg viewBox="0 0 12 12" className="h-2.5 w-2.5">
-        <motion.path
+      <svg
+        viewBox="0 0 12 12"
+        className={`h-3 w-3 transition-[transform,opacity] duration-150 ease-[cubic-bezier(0.16,1,0.3,1)] ${
+          checked ? 'scale-100 opacity-100' : 'scale-50 opacity-0'
+        }`}
+      >
+        <path
           d="M 2.3 6.2 L 4.8 8.7 L 9.7 3.4"
           fill="none"
           stroke="currentColor"
-          strokeWidth="2.1"
+          strokeWidth="2.2"
           strokeLinecap="round"
           strokeLinejoin="round"
-          initial={false}
-          animate={{
-            pathLength: checked ? 1 : 0,
-            opacity: checked ? 1 : 0,
-          }}
-          transition={
-            prefersReducedMotion
-              ? { duration: 0 }
-              : { duration: 0.16, ease: [0.16, 1, 0.3, 1] }
-          }
         />
       </svg>
+    </span>
+  );
+}
+
+function OdometerNumber({
+  value,
+  prefersReducedMotion,
+  className = '',
+}: {
+  value: number;
+  prefersReducedMotion: boolean;
+  className?: string;
+}) {
+  const prevRef = useRef(value);
+  const direction = value >= prevRef.current ? 1 : -1;
+
+  useEffect(() => {
+    prevRef.current = value;
+  }, [value]);
+
+  if (prefersReducedMotion) {
+    return <span className={className}>{value}</span>;
+  }
+
+  return (
+    <span className={`relative inline-flex items-center justify-center overflow-hidden ${className}`}>
+      <AnimatePresence mode="popLayout" initial={false} custom={direction}>
+        <motion.span
+          key={value}
+          custom={direction}
+          initial={{ y: direction > 0 ? 12 : -12, opacity: 0 }}
+          animate={{ y: 0, opacity: 1 }}
+          exit={{ y: direction > 0 ? -12 : 12, opacity: 0 }}
+          transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
+          className="inline-block tabular-nums"
+        >
+          {value}
+        </motion.span>
+      </AnimatePresence>
     </span>
   );
 }
@@ -186,6 +225,7 @@ function StepperControl({
   step,
   disabled,
   accent = 'amber',
+  prefersReducedMotion = false,
   onChange,
 }: {
   value: number;
@@ -195,6 +235,7 @@ function StepperControl({
   step: number;
   disabled: boolean;
   accent?: 'amber' | 'purple';
+  prefersReducedMotion?: boolean;
   onChange: (next: number) => void;
 }) {
   const plusClass =
@@ -204,24 +245,29 @@ function StepperControl({
 
   return (
     <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
-      <button
+      <motion.button
         type="button"
         disabled={disabled || value <= min}
+        whileTap={
+          !disabled && value > min && !prefersReducedMotion ? { scale: 0.9 } : undefined
+        }
         onClick={() => onChange(Math.max(min, value - step))}
         aria-label="Diminuer"
         className="flex h-9 w-9 items-center justify-center rounded-lg border border-white/15 bg-white/[0.04] text-slate-300 transition-colors hover:border-white/30 hover:text-white disabled:cursor-not-allowed disabled:opacity-35 cursor-pointer sm:h-8 sm:w-8"
       >
         <Minus className="h-3.5 w-3.5" />
-      </button>
+      </motion.button>
 
       <div
         className={`flex items-center overflow-hidden rounded-lg border ${
           accent === 'purple' ? 'border-[#9146FF]/30 bg-[#0F0D18]' : 'border-white/12 bg-[#070A12]'
         }`}
       >
-        <span className="min-w-[38px] px-2 py-1.5 text-center font-mono text-sm font-extrabold tabular-nums text-white sm:min-w-[42px] sm:px-2.5">
-          {value}
-        </span>
+        <OdometerNumber
+          value={value}
+          prefersReducedMotion={prefersReducedMotion}
+          className="min-w-[38px] px-2 py-1.5 text-center font-mono text-sm font-extrabold tabular-nums text-white sm:min-w-[42px] sm:px-2.5"
+        />
         {unit && (
           <span className="border-l border-white/10 bg-white/[0.03] px-1.5 py-1.5 text-xs font-medium text-slate-400 sm:px-2">
             {unit}
@@ -229,15 +275,18 @@ function StepperControl({
         )}
       </div>
 
-      <button
+      <motion.button
         type="button"
         disabled={disabled || value >= max}
+        whileTap={
+          !disabled && value < max && !prefersReducedMotion ? { scale: 0.9 } : undefined
+        }
         onClick={() => onChange(Math.min(max, value + step))}
         aria-label="Augmenter"
         className={`flex h-9 w-9 items-center justify-center rounded-lg transition-colors disabled:cursor-not-allowed disabled:opacity-35 cursor-pointer sm:h-8 sm:w-8 ${plusClass}`}
       >
         <Plus className="h-3.5 w-3.5 stroke-[2.75]" />
-      </button>
+      </motion.button>
     </div>
   );
 }
@@ -262,7 +311,7 @@ function ToggleSwitch({
       aria-checked={checked}
       disabled={disabled}
       onClick={onToggle}
-      className={`relative inline-flex shrink-0 items-center rounded-full transition-colors ${
+      className={`relative inline-flex shrink-0 items-center rounded-full transition-colors duration-150 active:scale-95 ${
         compact ? 'h-5 w-9' : 'h-6 w-11'
       } ${
         checked
@@ -275,12 +324,12 @@ function ToggleSwitch({
       } ${disabled ? 'cursor-default opacity-70' : 'cursor-pointer'}`}
     >
       <span
-        className={`inline-block rounded-full shadow-sm transition-transform ${
+        className={`inline-block rounded-full shadow-sm transition-transform duration-150 ease-[cubic-bezier(0.34,1.56,0.64,1)] ${
           accent === 'purple' && checked ? 'bg-white' : 'bg-slate-950'
         } ${
           compact
             ? `h-3.5 w-3.5 ${checked ? 'translate-x-4.5' : 'translate-x-1'}`
-            : `h-4.5 w-4.5 ${checked ? 'translate-x-5.5' : 'translate-x-1'}`
+            : `h-4 w-4 ${checked ? 'translate-x-6' : 'translate-x-1'}`
         }`}
       />
     </button>
@@ -304,9 +353,20 @@ export function LobbySettingsView({
   const prefersReducedMotion = Boolean(useReducedMotion());
 
   const [activeTab, setActiveTab] = useState<SettingsTab>('categories');
+  const [tabDirection, setTabDirection] = useState<1 | -1>(1);
   const [editingBlindtestV2, setEditingBlindtestV2] = useState(false);
   const [categorySearch, setCategorySearch] = useState('');
   const [onlyActiveFilter, setOnlyActiveFilter] = useState(false);
+
+  const switchTab = (next: SettingsTab) => {
+    if (next === activeTab) {
+      if (next === 'categories') setEditingBlindtestV2(false);
+      return;
+    }
+    setTabDirection(next === 'rules' ? 1 : -1);
+    setActiveTab(next);
+    if (next === 'rules') setEditingBlindtestV2(false);
+  };
 
   const selectedSet = new Set(localSettings.selectedCategories);
   const selectedDiffs = new Set<QuestionDifficulty>(
@@ -558,62 +618,85 @@ export function LobbySettingsView({
   const btTargetLabel =
     btGuessTarget === 'title' ? 'Titre' : btGuessTarget === 'artist' ? 'Artiste' : 'Mix';
 
-  const renderThemeSection = (group: ThemeGroup & { visibleCategories: string[] }) => {
+  const renderThemeSection = (
+    group: ThemeGroup & { visibleCategories: string[] },
+  ) => {
     const eligible = group.categories.filter((c) => !isCatDisabledInMode(c));
     const selectedInGroup = eligible.filter((c) => selectedSet.has(c)).length;
     const allInGroup = eligible.length > 0 && selectedInGroup === eligible.length;
     const isSoloGroup = allInGroup && selectedSet.size === eligible.length;
 
+    const groupRatio = eligible.length > 0 ? selectedInGroup / eligible.length : 0;
+
     return (
-      <div key={group.id} className="space-y-2">
-        {/* Clean Editorial Theme Header */}
-        <div className="flex items-center justify-between gap-2 border-b border-white/[0.08] pb-2">
-          <div className="flex items-baseline gap-2 min-w-0">
-            <h2 className="truncate font-display text-sm font-bold tracking-tight text-white">
-              {group.label}
-            </h2>
-            <span className="font-mono text-[11px] tabular-nums text-slate-500">
-              {selectedInGroup}/{eligible.length}
-            </span>
+      <div key={group.id} className="space-y-2.5">
+        {/* Clean Editorial Theme Header + GPU Live Group Progress Hairline */}
+        <div className="relative border-b border-white/[0.08] pb-2">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-baseline gap-2 min-w-0">
+              <h2 className="truncate font-display text-sm font-bold tracking-tight text-white">
+                {group.label}
+              </h2>
+              <span
+                className={`font-mono text-[11px] font-semibold tabular-nums transition-colors duration-150 ${
+                  allInGroup
+                    ? isStreamerMode
+                      ? 'text-[#C49BFF]'
+                      : 'text-amber-300'
+                    : 'text-slate-500'
+                }`}
+              >
+                {selectedInGroup}
+                <span className="opacity-65">/{eligible.length}</span>
+              </span>
+            </div>
+
+            {isHost && eligible.length > 0 && (
+              <div className="flex items-center gap-2.5 shrink-0">
+                <button
+                  type="button"
+                  disabled={isSoloGroup}
+                  onClick={() => focusThemeGroup(group.categories)}
+                  title={`Jouer uniquement ${group.label}`}
+                  className={`text-[11px] font-medium transition-colors duration-150 whitespace-nowrap active:scale-95 ${
+                    isSoloGroup
+                      ? isStreamerMode
+                        ? 'text-[#C49BFF] cursor-default'
+                        : 'text-amber-300 cursor-default'
+                      : 'text-slate-500 hover:text-slate-200 cursor-pointer'
+                  }`}
+                >
+                  {isSoloGroup ? 'Solo actif' : 'Uniquement'}
+                </button>
+                <span aria-hidden="true" className="text-white/15">·</span>
+                <button
+                  type="button"
+                  onClick={() => toggleThemeGroup(group.categories)}
+                  className={`text-[11px] font-semibold transition-colors duration-150 whitespace-nowrap cursor-pointer active:scale-95 ${
+                    allInGroup
+                      ? 'text-slate-400 hover:text-white'
+                      : isStreamerMode
+                        ? 'text-[#C49BFF] hover:text-white'
+                        : 'text-amber-300 hover:text-amber-200'
+                  }`}
+                >
+                  {allInGroup ? 'Rien' : 'Tout'}
+                </button>
+              </div>
+            )}
           </div>
 
-          {isHost && eligible.length > 0 && (
-            <div className="flex items-center gap-2.5 shrink-0">
-              <button
-                type="button"
-                disabled={isSoloGroup}
-                onClick={() => focusThemeGroup(group.categories)}
-                title={`Jouer uniquement ${group.label}`}
-                className={`text-[11px] font-medium transition-colors whitespace-nowrap ${
-                  isSoloGroup
-                    ? isStreamerMode
-                      ? 'text-[#C49BFF] cursor-default'
-                      : 'text-amber-300 cursor-default'
-                    : 'text-slate-500 hover:text-slate-200 cursor-pointer'
-                }`}
-              >
-                {isSoloGroup ? 'Solo' : 'Uniquement'}
-              </button>
-              <span aria-hidden="true" className="text-white/15">·</span>
-              <button
-                type="button"
-                onClick={() => toggleThemeGroup(group.categories)}
-                className={`text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-                  allInGroup
-                    ? 'text-slate-400 hover:text-white'
-                    : isStreamerMode
-                      ? 'text-[#C49BFF] hover:text-white'
-                      : 'text-amber-300 hover:text-amber-200'
-                }`}
-              >
-                {allInGroup ? 'Rien' : 'Tout'}
-              </button>
-            </div>
-          )}
+          <span
+            aria-hidden="true"
+            style={{ transform: `scaleX(${groupRatio})` }}
+            className={`pointer-events-none absolute -bottom-px left-0 h-[2px] w-full origin-left transition-transform duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] ${
+              isStreamerMode ? 'bg-[#9146FF]/85' : 'bg-amber-400/85'
+            }`}
+          />
         </div>
 
-        {/* Breathable Unboxed Category Rows */}
-        <div className="space-y-1">
+        {/* Pure GPU-Composited Studio Switch-Plates */}
+        <div className="space-y-1.5">
           {group.visibleCategories.map((cat) => {
             const isDisabledForMode = isCatDisabledInMode(cat);
             const enabled = !isDisabledForMode && selectedSet.has(cat);
@@ -626,11 +709,17 @@ export function LobbySettingsView({
             const displayLabel = isBlindtestV2
               ? 'Blindtest V2'
               : isOrderMusic
-                ? "Range dans l'ordre (Musique)"
+                ? "Range dans l'ordre"
                 : cat;
 
+            const subtitleLabel = isBlindtestV2 && !isDisabledForMode
+              ? `${selectedGenres.size}/${BLINDTEST_V2_GENRES.length} styles · ${btAnswerLabel}/${btTargetLabel}${isBeta ? ' · Bêta' : ''}`
+              : isOrderMusic
+                ? `Musique${isBeta ? ' · Bêta' : ''}`
+                : null;
+
             return (
-              <motion.div
+              <div
                 key={cat}
                 role="button"
                 tabIndex={isHost && !isDisabledForMode ? 0 : -1}
@@ -646,85 +735,96 @@ export function LobbySettingsView({
                     toggleCategory(cat);
                   }
                 }}
-                whileTap={
-                  isHost && !isDisabledForMode && !prefersReducedMotion
-                    ? { scale: 0.985 }
-                    : undefined
-                }
-                className={`group flex min-h-[42px] items-center justify-between gap-2.5 rounded-lg px-2.5 py-1.5 transition-colors ${
+                className={`group relative flex min-h-[46px] items-center justify-between gap-2 overflow-hidden rounded-xl border px-2.5 py-1.5 transition-[transform,background-color,border-color] duration-150 ease-[cubic-bezier(0.16,1,0.3,1)] ${
                   isDisabledForMode
-                    ? 'opacity-40 cursor-not-allowed'
+                    ? 'border-white/[0.04] bg-[#080B13]/40 opacity-40 cursor-not-allowed'
                     : enabled
                       ? isStreamerMode
-                        ? 'bg-[#9146FF]/[0.12] hover:bg-[#9146FF]/[0.18]'
-                        : 'bg-white/[0.065] hover:bg-white/[0.095]'
-                      : 'hover:bg-white/[0.035]'
-                } ${isHost && !isDisabledForMode ? 'cursor-pointer' : ''}`}
+                        ? 'border-[#9146FF]/35 bg-[#19132B] hover:border-[#9146FF]/60 hover:bg-[#1E1734]'
+                        : 'border-white/[0.11] bg-[#121827] hover:border-amber-400/35 hover:bg-[#151D2F]'
+                      : 'border-white/[0.05] bg-[#080B13]/65 hover:border-white/15 hover:bg-[#0D121E]'
+                } ${isHost && !isDisabledForMode ? 'cursor-pointer hover:translate-x-0.5 active:scale-[0.985]' : ''}`}
               >
-                <div className="flex min-w-0 flex-1 items-center gap-2.5">
-                  <motion.span
+                {/* Inner vertical activation accent bar */}
+                <span
+                  aria-hidden="true"
+                  className={`pointer-events-none absolute inset-y-2 left-0 w-[2.5px] origin-center rounded-r-full transition-[transform,opacity] duration-150 ease-[cubic-bezier(0.16,1,0.3,1)] ${
+                    enabled ? 'scale-y-100 opacity-100' : 'scale-y-0 opacity-0'
+                  } ${isStreamerMode ? 'bg-[#9146FF]' : 'bg-amber-400'}`}
+                />
+
+                {/* Lightweight CSS-only diagonal activation sheen */}
+                {enabled && (
+                  <span
                     aria-hidden="true"
-                    initial={false}
-                    animate={
-                      prefersReducedMotion
-                        ? undefined
-                        : enabled
-                          ? { scale: 1.08 }
-                          : { scale: 1 }
-                    }
-                    transition={{ type: 'spring', stiffness: 420, damping: 24 }}
-                    className={`shrink-0 text-base leading-none transition-opacity ${
+                    className="lequiz-cat-sheen pointer-events-none absolute inset-y-0 left-0 w-14 bg-white"
+                  />
+                )}
+
+                <div className="relative z-10 flex min-w-0 flex-1 items-center gap-2.5">
+                  {/* Recessed Emoji Socket */}
+                  <span
+                    aria-hidden="true"
+                    className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border text-[15px] leading-none transition-[transform,opacity,background-color,border-color] duration-150 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:scale-105 group-hover:-rotate-3 ${
                       enabled
-                        ? 'opacity-100'
-                        : 'opacity-50 grayscale-[35%] group-hover:opacity-85'
+                        ? isStreamerMode
+                          ? 'lequiz-emoji-pop border-[#9146FF]/40 bg-[#9146FF]/15'
+                          : 'lequiz-emoji-pop border-amber-400/30 bg-amber-400/10'
+                        : 'border-white/[0.06] bg-[#070A11] opacity-55 grayscale-[35%] group-hover:opacity-90'
                     }`}
                   >
                     {emoji}
-                  </motion.span>
+                  </span>
 
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-1.5">
                       <span
-                        className={`truncate text-[13px] font-medium leading-tight ${
-                          enabled ? 'text-white font-semibold' : 'text-slate-400 group-hover:text-slate-200'
+                        className={`truncate text-[13px] leading-tight transition-colors duration-150 ${
+                          enabled
+                            ? 'font-semibold text-white'
+                            : 'font-medium text-slate-400 group-hover:text-slate-200'
                         }`}
                       >
                         {displayLabel}
                       </span>
-                      {isBeta && (
+                      {isBeta && !subtitleLabel && (
                         <span className="shrink-0 font-mono text-[10px] text-slate-500">
                           Bêta
                         </span>
                       )}
                     </div>
-                    {isBlindtestV2 && !isDisabledForMode && (
+                    {subtitleLabel && (
                       <p className="mt-0.5 truncate font-mono text-[10px] tabular-nums text-slate-400">
-                        {selectedGenres.size}/{BLINDTEST_V2_GENRES.length} styles · {btAnswerLabel}/{btTargetLabel}
+                        {subtitleLabel}
                       </p>
                     )}
                   </div>
                 </div>
 
                 <div
-                  className="flex shrink-0 items-center gap-2.5"
+                  className="relative z-10 flex shrink-0 items-center gap-2"
                   onClick={(e) => e.stopPropagation()}
                 >
                   {isBlindtestV2 && !room.useCustomBankOnly && (
                     <button
                       type="button"
                       onClick={() => setEditingBlindtestV2(true)}
-                      className={`inline-flex h-7 items-center gap-1 rounded-md border px-2 text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                      className={`inline-flex h-7 items-center gap-1 rounded-md border px-2 text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer active:scale-95 ${
                         isStreamerMode
                           ? 'border-[#9146FF]/40 bg-[#9146FF]/15 text-[#DDD6FE] hover:bg-[#9146FF]/28'
                           : 'border-white/15 bg-white/[0.06] text-slate-100 hover:border-amber-400/50 hover:text-white'
                       }`}
                     >
                       <SlidersHorizontal className="h-3 w-3 shrink-0" />
-                      <span>Paramètres</span>
+                      <span>Régler</span>
                     </button>
                   )}
 
-                  <span className="font-mono text-[11px] tabular-nums text-slate-500">
+                  <span
+                    className={`min-w-[2.4ch] text-right font-mono text-[11px] tabular-nums transition-colors duration-150 ${
+                      enabled ? 'text-slate-300' : 'text-slate-600 group-hover:text-slate-400'
+                    }`}
+                  >
                     {count}
                   </span>
 
@@ -738,11 +838,10 @@ export function LobbySettingsView({
                     <CategoryCheck
                       checked={enabled}
                       isStreamerMode={isStreamerMode}
-                      prefersReducedMotion={prefersReducedMotion}
                     />
                   </button>
                 </div>
-              </motion.div>
+              </div>
             );
           })}
         </div>
@@ -753,24 +852,27 @@ export function LobbySettingsView({
   return (
     <motion.div
       key="lobby-settings"
-      initial={{ opacity: 0, y: 12 }}
-      animate={{ opacity: 1, y: 0 }}
-      exit={{ opacity: 0, y: -10 }}
-      transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+      initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, x: 18 }}
+      animate={{ opacity: 1, x: 0 }}
+      exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, x: 14 }}
+      transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
       className="mx-auto w-full min-w-0 max-w-6xl space-y-4"
     >
       {/* Top Bar */}
       <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-4">
         <div className="flex items-center gap-3 min-w-0">
-          <button
+          <motion.button
             type="button"
+            whileHover={!prefersReducedMotion ? { x: -2 } : undefined}
+            whileTap={!prefersReducedMotion ? { scale: 0.94 } : undefined}
+            transition={{ duration: 0.14, ease: [0.16, 1, 0.3, 1] }}
             onClick={onBackToSalon}
             className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-white/15 bg-white/5 text-slate-200 hover:border-white/30 hover:text-white transition-colors cursor-pointer"
             aria-label="Retour au salon"
             title="Retour au salon"
           >
             <ArrowLeft className="h-4 w-4" />
-          </button>
+          </motion.button>
 
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
@@ -819,9 +921,10 @@ export function LobbySettingsView({
               isStreamerMode ? 'border-[#9146FF]/30 bg-[#131020]' : 'border-white/12 bg-[#0B0F1A]'
             }`}
           >
-            <button
+            <motion.button
               type="button"
-              onClick={() => setActiveTab('categories')}
+              whileTap={!prefersReducedMotion ? { scale: 0.97 } : undefined}
+              onClick={() => switchTab('categories')}
               className={`relative z-10 inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 activeTab === 'categories'
                   ? isStreamerMode
@@ -836,7 +939,7 @@ export function LobbySettingsView({
                   transition={
                     prefersReducedMotion
                       ? { duration: 0 }
-                      : { type: 'spring', stiffness: 450, damping: 32 }
+                      : { type: 'spring', stiffness: 480, damping: 34 }
                   }
                   className={`absolute inset-0 -z-10 rounded-lg ${
                     isStreamerMode ? 'bg-[#9146FF]' : 'bg-amber-400'
@@ -845,13 +948,11 @@ export function LobbySettingsView({
               )}
               <LayoutGrid className="h-3.5 w-3.5 shrink-0" />
               <span>Catégories ({selectedSet.size}/{totalKnownCategories})</span>
-            </button>
-            <button
+            </motion.button>
+            <motion.button
               type="button"
-              onClick={() => {
-                setActiveTab('rules');
-                setEditingBlindtestV2(false);
-              }}
+              whileTap={!prefersReducedMotion ? { scale: 0.97 } : undefined}
+              onClick={() => switchTab('rules')}
               className={`relative z-10 inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 activeTab === 'rules'
                   ? isStreamerMode
@@ -866,7 +967,7 @@ export function LobbySettingsView({
                   transition={
                     prefersReducedMotion
                       ? { duration: 0 }
-                      : { type: 'spring', stiffness: 450, damping: 32 }
+                      : { type: 'spring', stiffness: 480, damping: 34 }
                   }
                   className={`absolute inset-0 -z-10 rounded-lg ${
                     isStreamerMode ? 'bg-[#9146FF]' : 'bg-amber-400'
@@ -875,21 +976,46 @@ export function LobbySettingsView({
               )}
               <SlidersHorizontal className="h-3.5 w-3.5 shrink-0" />
               <span>Paramètres de la partie</span>
-            </button>
+            </motion.button>
           </div>
 
           {isHost && (
-            <button
+            <motion.button
               type="button"
               disabled={starting || loadedQuestionCount === 0}
+              whileHover={
+                !starting && loadedQuestionCount > 0 && !prefersReducedMotion
+                  ? { y: -1 }
+                  : undefined
+              }
+              whileTap={
+                !starting && loadedQuestionCount > 0 && !prefersReducedMotion
+                  ? { scale: 0.97 }
+                  : undefined
+              }
               onClick={onStartGame}
               className={`${
-                isStreamerMode ? 'arcade-btn-twitch' : 'arcade-btn-amber'
-              } inline-flex min-h-[40px] w-full items-center justify-center gap-2 rounded-xl px-5 py-2 text-xs font-extrabold disabled:cursor-not-allowed disabled:opacity-45 whitespace-nowrap shrink-0 cursor-pointer sm:w-auto`}
+                isStreamerMode
+                  ? 'launch-btn-twitch focus-visible:outline-[#C49BFF]'
+                  : 'launch-btn-amber focus-visible:outline-amber-300'
+              } group inline-flex min-h-[42px] w-full items-center justify-center gap-2 rounded-lg px-4 py-2 text-xs font-bold tracking-tight focus-visible:outline-2 focus-visible:outline-offset-2 disabled:cursor-not-allowed disabled:opacity-45 whitespace-nowrap shrink-0 cursor-pointer sm:w-auto`}
             >
-              <Play className="h-3.5 w-3.5 fill-current" />
-              <span>Lancer ({loadedQuestionCount})</span>
-            </button>
+              <Play className="h-3.5 w-3.5 shrink-0 fill-current transition-transform duration-150 group-hover:translate-x-0.5" />
+              <span>{starting ? 'Lancement...' : 'Lancer'}</span>
+              {!starting && (
+                <>
+                  <span
+                    aria-hidden="true"
+                    className={`h-3.5 w-px ${
+                      isStreamerMode ? 'bg-white/25' : 'bg-slate-950/20'
+                    }`}
+                  />
+                  <span className="font-mono text-[11px] font-extrabold tabular-nums">
+                    {loadedQuestionCount}
+                  </span>
+                </>
+              )}
+            </motion.button>
           )}
         </div>
       </div>
@@ -904,10 +1030,9 @@ export function LobbySettingsView({
       <section
         className={`${
           isStreamerMode ? 'streamer-surface' : 'arcade-surface'
-        } rounded-2xl p-4 sm:p-6`}
+        } overflow-hidden rounded-2xl p-4 sm:p-6`}
       >
-        <AnimatePresence mode="wait">
-          {activeTab === 'categories' ? (
+        {activeTab === 'categories' ? (
             editingBlindtestV2 ? (
               <BlindtestV2SettingsPanel
                 isHost={isHost}
@@ -931,10 +1056,13 @@ export function LobbySettingsView({
             ) : (
               <motion.div
                 key="categories-panoramic"
-                initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 6 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -6 }}
-                transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
+                initial={
+                  prefersReducedMotion
+                    ? { opacity: 0 }
+                    : { opacity: 0, x: tabDirection < 0 ? -12 : 12 }
+                }
+                animate={{ opacity: 1, x: 0 }}
+                transition={{ duration: 0.14, ease: [0.16, 1, 0.3, 1] }}
                 className="space-y-5"
               >
                 {/* Ergonomic Bar 1: Quick Presets + Deck Meter + Difficulties */}
@@ -948,10 +1076,11 @@ export function LobbySettingsView({
                       {QUICK_PRESETS.map((preset) => {
                         const isActive = activePresetId === preset.id;
                         return (
-                          <button
+                          <motion.button
                             key={preset.id}
                             type="button"
                             disabled={!isHost}
+                            whileTap={isHost && !prefersReducedMotion ? { scale: 0.95 } : undefined}
                             onClick={() => applyPreset(preset)}
                             className={`relative h-8 rounded-lg px-3 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
                               isActive
@@ -967,7 +1096,7 @@ export function LobbySettingsView({
                                 transition={
                                   prefersReducedMotion
                                     ? { duration: 0 }
-                                    : { type: 'spring', stiffness: 450, damping: 32 }
+                                    : { type: 'spring', stiffness: 460, damping: 32 }
                                 }
                                 className={`absolute inset-0 rounded-lg ${
                                   isStreamerMode ? 'bg-[#9146FF]' : 'bg-amber-400'
@@ -975,18 +1104,19 @@ export function LobbySettingsView({
                               />
                             )}
                             <span className="relative z-10">{preset.label}</span>
-                          </button>
+                          </motion.button>
                         );
                       })}
 
                       {isHost && selectedSet.size > 0 && (
-                        <button
+                        <motion.button
                           type="button"
+                          whileTap={!prefersReducedMotion ? { scale: 0.95 } : undefined}
                           onClick={deactivateAllCategories}
                           className="h-8 rounded-lg px-2.5 text-xs font-medium text-slate-400 transition-colors hover:bg-white/[0.04] hover:text-white whitespace-nowrap shrink-0 cursor-pointer"
                         >
                           Vider
-                        </button>
+                        </motion.button>
                       )}
                     </div>
 
@@ -1001,10 +1131,11 @@ export function LobbySettingsView({
                         const count = room.difficultyCounts?.[diff] ?? 0;
 
                         return (
-                          <button
+                          <motion.button
                             key={diff}
                             type="button"
                             disabled={!isHost}
+                            whileTap={isHost && !prefersReducedMotion ? { scale: 0.95 } : undefined}
                             onClick={() => toggleDifficulty(diff)}
                             aria-pressed={active}
                             className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
@@ -1013,16 +1144,20 @@ export function LobbySettingsView({
                                 : 'border-white/[0.07] bg-transparent text-slate-500 hover:border-white/15 hover:text-slate-300'
                             } ${isHost ? 'cursor-pointer' : 'cursor-default'}`}
                           >
-                            <span
-                              className={`h-1.5 w-1.5 rounded-full transition-opacity ${
-                                meta.dotClass
-                              } ${active ? 'opacity-100' : 'opacity-25'}`}
+                            <motion.span
+                              initial={false}
+                              animate={{
+                                scale: active ? 1.15 : 0.75,
+                                opacity: active ? 1 : 0.3,
+                              }}
+                              transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
+                              className={`h-1.5 w-1.5 rounded-full ${meta.dotClass}`}
                             />
                             <span>{meta.label}</span>
                             <span className="font-mono text-[11px] tabular-nums opacity-65">
                               {count}
                             </span>
-                          </button>
+                          </motion.button>
                         );
                       })}
                     </div>
@@ -1057,8 +1192,9 @@ export function LobbySettingsView({
                         )}
                       </div>
 
-                      <button
+                      <motion.button
                         type="button"
+                        whileTap={!prefersReducedMotion ? { scale: 0.96 } : undefined}
                         onClick={() => setOnlyActiveFilter((prev) => !prev)}
                         aria-pressed={onlyActiveFilter}
                         className={`h-9 rounded-lg border px-3 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
@@ -1070,7 +1206,7 @@ export function LobbySettingsView({
                         }`}
                       >
                         Actives uniquement ({selectedSet.size})
-                      </button>
+                      </motion.button>
                     </div>
 
                     {/* Slim Live Readiness Meter + Direct Shortcut to Game Parameters */}
@@ -1100,28 +1236,32 @@ export function LobbySettingsView({
                         </span>
                       </div>
 
-                      <button
+                      <motion.button
                         type="button"
-                        onClick={() => {
-                          setActiveTab('rules');
-                          setEditingBlindtestV2(false);
-                        }}
-                        className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                        whileHover={!prefersReducedMotion ? { y: -1 } : undefined}
+                        whileTap={!prefersReducedMotion ? { scale: 0.96 } : undefined}
+                        onClick={() => switchTab('rules')}
+                        className={`group inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                           isStreamerMode
                             ? 'border-[#9146FF]/35 bg-[#9146FF]/10 text-[#DDD6FE] hover:bg-[#9146FF]/22'
                             : 'border-white/12 bg-white/[0.04] text-slate-200 hover:border-amber-400/50 hover:text-white'
                         }`}
                       >
-                        <SlidersHorizontal className="h-3 w-3 shrink-0" />
+                        <SlidersHorizontal className="h-3 w-3 shrink-0 transition-transform duration-150 group-hover:rotate-12" />
                         <span>Chrono & questions · {localSettings.timePerQuestion}s</span>
-                      </button>
+                      </motion.button>
                     </div>
                   </div>
                 </div>
 
                 {/* Panoramic 3-Column Separated Theme Board (All 21 Categories at a Glance!) */}
                 {balancedColumns.length === 0 ? (
-                  <div className="py-10 text-center">
+                  <motion.div
+                    initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.98 }}
+                    animate={{ opacity: 1, scale: 1 }}
+                    transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
+                    className="py-10 text-center"
+                  >
                     <p className="text-sm font-semibold text-white">
                       {onlyActiveFilter && selectedSet.size === 0
                         ? 'Aucune catégorie active pour le moment'
@@ -1141,7 +1281,7 @@ export function LobbySettingsView({
                     >
                       Afficher toutes les catégories
                     </button>
-                  </div>
+                  </motion.div>
                 ) : (
                   <div
                     className={`grid grid-cols-1 gap-x-8 gap-y-6 ${
@@ -1154,7 +1294,7 @@ export function LobbySettingsView({
                   >
                     {balancedColumns.map((colGroups, colIdx) => (
                       <div key={colIdx} className="min-w-0 space-y-6">
-                        {colGroups.map(renderThemeSection)}
+                        {colGroups.map((group) => renderThemeSection(group))}
                       </div>
                     ))}
                   </div>
@@ -1164,10 +1304,13 @@ export function LobbySettingsView({
           ) : (
             <motion.div
               key="rules-tab"
-              initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 6 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -6 }}
-              transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
+              initial={
+                prefersReducedMotion
+                  ? { opacity: 0 }
+                  : { opacity: 0, x: tabDirection > 0 ? 12 : -12 }
+              }
+              animate={{ opacity: 1, x: 0 }}
+              transition={{ duration: 0.14, ease: [0.16, 1, 0.3, 1] }}
             >
               <div
                 className={`divide-y rounded-xl border ${
@@ -1177,12 +1320,33 @@ export function LobbySettingsView({
                 }`}
               >
                 {/* Nombre de questions */}
-                <div className="flex items-center justify-between gap-2.5 px-3.5 py-3.5 sm:px-5">
-                  <div className="min-w-0 flex-1">
-                    <p className="text-sm font-bold text-white">Nombre de questions</p>
-                    <p className="text-xs tabular-nums text-slate-400">
-                      {liveAvailableCount} disponibles avec les filtres actuels
-                    </p>
+                <div className="flex items-center justify-between gap-2.5 px-3.5 py-3.5 transition-colors hover:bg-white/[0.015] sm:px-5">
+                  <div className="flex min-w-0 flex-1 items-center gap-3">
+                    <span
+                      className={`hidden h-8 w-8 shrink-0 items-center justify-center rounded-lg border sm:flex ${
+                        isStreamerMode
+                          ? 'border-[#9146FF]/25 bg-[#9146FF]/10 text-[#C49BFF]'
+                          : 'border-white/10 bg-white/[0.04] text-amber-300'
+                      }`}
+                    >
+                      <Hash className="h-4 w-4" />
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <p className="text-sm font-bold text-white">Nombre de questions</p>
+                      <div className="mt-0.5 flex items-center gap-2.5">
+                        <p className="text-xs tabular-nums text-slate-400">
+                          {liveAvailableCount} disponibles avec les filtres actuels
+                        </p>
+                        <div className="hidden h-1 w-16 overflow-hidden rounded-full bg-white/[0.07] md:block">
+                          <div
+                            style={{ transform: `scaleX(${Math.min(1, localSettings.questionCount / 100)})` }}
+                            className={`h-full w-full origin-left rounded-full transition-transform duration-150 ease-[cubic-bezier(0.16,1,0.3,1)] ${
+                              isStreamerMode ? 'bg-[#9146FF]' : 'bg-amber-400'
+                            }`}
+                          />
+                        </div>
+                      </div>
+                    </div>
                   </div>
                   <StepperControl
                     value={localSettings.questionCount}
@@ -1190,14 +1354,36 @@ export function LobbySettingsView({
                     max={100}
                     step={1}
                     accent={isStreamerMode ? 'purple' : 'amber'}
+                    prefersReducedMotion={prefersReducedMotion}
                     disabled={!isHost}
                     onChange={(v) => onQueueUpdate({ questionCount: v })}
                   />
                 </div>
 
                 {/* Temps par question */}
-                <div className="flex items-center justify-between gap-2.5 px-3.5 py-3.5 sm:px-5">
-                  <p className="min-w-0 flex-1 text-sm font-bold text-white">Temps par question</p>
+                <div className="flex items-center justify-between gap-2.5 px-3.5 py-3.5 transition-colors hover:bg-white/[0.015] sm:px-5">
+                  <div className="flex min-w-0 flex-1 items-center gap-3">
+                    <span
+                      className={`hidden h-8 w-8 shrink-0 items-center justify-center rounded-lg border sm:flex ${
+                        isStreamerMode
+                          ? 'border-[#9146FF]/25 bg-[#9146FF]/10 text-[#C49BFF]'
+                          : 'border-white/10 bg-white/[0.04] text-amber-300'
+                      }`}
+                    >
+                      <Clock className="h-4 w-4" />
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <p className="text-sm font-bold text-white">Temps par question</p>
+                      <div className="mt-0.5 hidden h-1 w-24 overflow-hidden rounded-full bg-white/[0.07] sm:block">
+                        <div
+                          style={{ transform: `scaleX(${Math.min(1, localSettings.timePerQuestion / 120)})` }}
+                          className={`h-full w-full origin-left rounded-full transition-transform duration-150 ease-[cubic-bezier(0.16,1,0.3,1)] ${
+                            isStreamerMode ? 'bg-[#9146FF]' : 'bg-amber-400'
+                          }`}
+                        />
+                      </div>
+                    </div>
+                  </div>
                   <StepperControl
                     value={localSettings.timePerQuestion}
                     unit="sec"
@@ -1205,16 +1391,38 @@ export function LobbySettingsView({
                     max={120}
                     step={5}
                     accent={isStreamerMode ? 'purple' : 'amber'}
+                    prefersReducedMotion={prefersReducedMotion}
                     disabled={!isHost}
                     onChange={(v) => onQueueUpdate({ timePerQuestion: v })}
                   />
                 </div>
 
                 {/* Temps question audio / vidéo */}
-                <div className="flex flex-col gap-2.5 px-3.5 py-3.5 sm:flex-row sm:items-center sm:justify-between sm:gap-3 sm:px-5">
-                  <div className="min-w-0 flex-1">
-                    <p className="text-sm font-bold text-white">Temps question audio / vidéo</p>
-                    <p className="text-xs text-slate-400">Temps pour regarder ou écouter</p>
+                <div className="flex flex-col gap-2.5 px-3.5 py-3.5 transition-colors hover:bg-white/[0.015] sm:flex-row sm:items-center sm:justify-between sm:gap-3 sm:px-5">
+                  <div className="flex min-w-0 flex-1 items-center gap-3">
+                    <span
+                      className={`hidden h-8 w-8 shrink-0 items-center justify-center rounded-lg border sm:flex ${
+                        isStreamerMode
+                          ? 'border-[#9146FF]/25 bg-[#9146FF]/10 text-[#C49BFF]'
+                          : 'border-white/10 bg-white/[0.04] text-amber-300'
+                      }`}
+                    >
+                      <Film className="h-4 w-4" />
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <p className="text-sm font-bold text-white">Temps question audio / vidéo</p>
+                      <div className="mt-0.5 flex items-center gap-2.5">
+                        <p className="text-xs text-slate-400">Temps pour regarder ou écouter</p>
+                        <div className="hidden h-1 w-16 overflow-hidden rounded-full bg-white/[0.07] md:block">
+                          <div
+                            style={{ transform: `scaleX(${Math.min(1, localSettings.mediaTimeSec / 120)})` }}
+                            className={`h-full w-full origin-left rounded-full transition-transform duration-150 ease-[cubic-bezier(0.16,1,0.3,1)] ${
+                              isStreamerMode ? 'bg-[#9146FF]' : 'bg-amber-400'
+                            }`}
+                          />
+                        </div>
+                      </div>
+                    </div>
                   </div>
                   <div className="self-end sm:self-auto">
                     <StepperControl
@@ -1224,6 +1432,7 @@ export function LobbySettingsView({
                       max={120}
                       step={5}
                       accent={isStreamerMode ? 'purple' : 'amber'}
+                      prefersReducedMotion={prefersReducedMotion}
                       disabled={!isHost}
                       onChange={(v) => onQueueUpdate({ mediaTimeSec: v })}
                     />
@@ -1231,12 +1440,25 @@ export function LobbySettingsView({
                 </div>
 
                 {/* Option vitesse */}
-                <div className="flex items-center justify-between gap-3 px-3.5 py-3.5 sm:px-5">
-                  <div className="min-w-0 flex-1">
-                    <p className="text-sm font-bold text-white">Option vitesse</p>
-                    <p className="text-xs text-slate-400">
-                      7 à 10 pts selon la difficulté + jusqu’à +3 pts de rapidité (et bonus de série)
-                    </p>
+                <div className="flex items-center justify-between gap-3 px-3.5 py-3.5 transition-colors hover:bg-white/[0.015] sm:px-5">
+                  <div className="flex min-w-0 flex-1 items-center gap-3">
+                    <span
+                      className={`hidden h-8 w-8 shrink-0 items-center justify-center rounded-lg border transition-[transform,colors] duration-150 sm:flex ${
+                        localSettings.speedBonus
+                          ? isStreamerMode
+                            ? 'scale-100 border-[#9146FF]/40 bg-[#9146FF]/15 text-[#C49BFF]'
+                            : 'scale-100 border-amber-400/35 bg-amber-400/12 text-amber-300'
+                          : 'scale-95 border-white/10 bg-white/[0.03] text-slate-500'
+                      }`}
+                    >
+                      <Gauge className="h-4 w-4" />
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <p className="text-sm font-bold text-white">Option vitesse</p>
+                      <p className="text-xs text-slate-400">
+                        7 à 10 pts selon la difficulté + jusqu’à +3 pts de rapidité (et bonus de série)
+                      </p>
+                    </div>
                   </div>
                   <ToggleSwitch
                     checked={localSettings.speedBonus}
@@ -1247,59 +1469,89 @@ export function LobbySettingsView({
                 </div>
 
                 {/* Passage à la question suivante */}
-                <div className="flex flex-col gap-2.5 px-3.5 py-3.5 sm:flex-row sm:items-center sm:justify-between sm:gap-3 sm:px-5">
-                  <div>
-                    <p className="text-sm font-bold text-white">Passage à la question suivante</p>
-                    <p className="text-xs text-slate-400">Auto : 5 sec après la révélation</p>
+                <div className="flex flex-col gap-2.5 px-3.5 py-3.5 transition-colors hover:bg-white/[0.015] sm:flex-row sm:items-center sm:justify-between sm:gap-3 sm:px-5">
+                  <div className="flex min-w-0 items-center gap-3">
+                    <span
+                      className={`hidden h-8 w-8 shrink-0 items-center justify-center rounded-lg border sm:flex ${
+                        isStreamerMode
+                          ? 'border-[#9146FF]/25 bg-[#9146FF]/10 text-[#C49BFF]'
+                          : 'border-white/10 bg-white/[0.04] text-amber-300'
+                      }`}
+                    >
+                      <SkipForward className="h-4 w-4" />
+                    </span>
+                    <div>
+                      <p className="text-sm font-bold text-white">Passage à la question suivante</p>
+                      <p className="text-xs text-slate-400">
+                        {localSettings.advanceMode === 'auto'
+                          ? 'Auto : 5 sec après la révélation'
+                          : 'Manuel : l’hôte passe à la suivante quand il veut'}
+                      </p>
+                    </div>
                   </div>
                   <div
-                    className={`grid w-full grid-cols-2 gap-1 rounded-xl border p-1 sm:w-auto sm:min-w-[220px] ${
+                    className={`relative grid w-full grid-cols-2 gap-1 rounded-xl border p-1 sm:w-auto sm:min-w-[220px] ${
                       isStreamerMode
                         ? 'border-[#9146FF]/25 bg-[#171326]'
                         : 'border-white/10 bg-[#070A12]'
                     }`}
                   >
-                    <button
-                      type="button"
-                      disabled={!isHost}
-                      onClick={() => onQueueUpdate({ advanceMode: 'auto' })}
-                      className={`min-h-[38px] rounded-lg px-3 py-1.5 text-xs font-bold transition-colors whitespace-nowrap sm:min-h-0 ${
-                        localSettings.advanceMode === 'auto'
-                          ? isStreamerMode
-                            ? 'bg-[#9146FF] text-white'
-                            : 'bg-amber-400 text-slate-950'
-                          : 'text-slate-300'
-                      } ${isHost ? 'cursor-pointer hover:text-white' : 'cursor-default'}`}
-                    >
-                      Automatique
-                    </button>
-                    <button
-                      type="button"
-                      disabled={!isHost}
-                      onClick={() => onQueueUpdate({ advanceMode: 'manual' })}
-                      className={`min-h-[38px] rounded-lg px-3 py-1.5 text-xs font-bold transition-colors whitespace-nowrap sm:min-h-0 ${
-                        localSettings.advanceMode === 'manual'
-                          ? isStreamerMode
-                            ? 'bg-[#9146FF] text-white'
-                            : 'bg-amber-400 text-slate-950'
-                          : 'text-slate-300'
-                      } ${isHost ? 'cursor-pointer hover:text-white' : 'cursor-default'}`}
-                    >
-                      Manuel
-                    </button>
+                    {(
+                      [
+                        { id: 'auto', label: 'Automatique' },
+                        { id: 'manual', label: 'Manuel' },
+                      ] as const
+                    ).map((opt) => {
+                      const active = localSettings.advanceMode === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          disabled={!isHost}
+                          onClick={() => onQueueUpdate({ advanceMode: opt.id })}
+                          className={`relative z-10 min-h-[38px] rounded-lg px-3 py-1.5 text-xs font-bold transition-colors whitespace-nowrap active:scale-95 sm:min-h-0 ${
+                            active
+                              ? isStreamerMode
+                                ? 'text-white'
+                                : 'text-slate-950'
+                              : 'text-slate-300 hover:text-white'
+                          } ${isHost ? 'cursor-pointer' : 'cursor-default'}`}
+                        >
+                          {active && (
+                            <motion.span
+                              layoutId="rules-advance-bg"
+                              transition={
+                                prefersReducedMotion
+                                  ? { duration: 0 }
+                                  : { type: 'spring', stiffness: 480, damping: 34 }
+                              }
+                              className={`absolute inset-0 -z-10 rounded-lg ${
+                                isStreamerMode ? 'bg-[#9146FF]' : 'bg-amber-400'
+                              }`}
+                            />
+                          )}
+                          {opt.label}
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
 
                 {/* Option streamer : masquer choix */}
                 {isStreamerMode && (
-                  <div className="flex items-center justify-between gap-3 px-3.5 py-3.5 sm:px-5">
-                    <div className="min-w-0 flex-1">
-                      <p className="text-sm font-bold text-[#EFEFF1]">
-                        Masquer mon choix pendant le chrono
-                      </p>
-                      <p className="text-xs text-[#ADADB8]">
-                        Empêche le chat de voir votre réponse à l’écran avant la révélation
-                      </p>
+                  <div className="flex items-center justify-between gap-3 px-3.5 py-3.5 transition-colors hover:bg-white/[0.015] sm:px-5">
+                    <div className="flex min-w-0 flex-1 items-center gap-3">
+                      <span className="hidden h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[#9146FF]/25 bg-[#9146FF]/10 text-[#C49BFF] sm:flex">
+                        <EyeOff className="h-4 w-4" />
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <p className="text-sm font-bold text-[#EFEFF1]">
+                          Masquer mon choix pendant le chrono
+                        </p>
+                        <p className="text-xs text-[#ADADB8]">
+                          Empêche le chat de voir votre réponse à l’écran avant la révélation
+                        </p>
+                      </div>
                     </div>
                     <ToggleSwitch
                       checked={localSettings.hideStreamerChoice !== false}
@@ -1315,15 +1567,26 @@ export function LobbySettingsView({
                 )}
 
                 {/* Sévérité de correction */}
-                <div className="flex flex-col gap-2.5 px-3.5 py-3.5 sm:flex-row sm:items-center sm:justify-between sm:gap-3 sm:px-5">
-                  <div>
-                    <p className="text-sm font-bold text-white">Correction des réponses libres</p>
-                    <p className="text-xs text-slate-400">
-                      {TOLERANCE_INFO[localSettings.freeTextTolerance].description}
-                    </p>
+                <div className="flex flex-col gap-2.5 px-3.5 py-3.5 transition-colors hover:bg-white/[0.015] sm:flex-row sm:items-center sm:justify-between sm:gap-3 sm:px-5">
+                  <div className="flex min-w-0 flex-1 items-center gap-3">
+                    <span
+                      className={`hidden h-8 w-8 shrink-0 items-center justify-center rounded-lg border sm:flex ${
+                        isStreamerMode
+                          ? 'border-[#9146FF]/25 bg-[#9146FF]/10 text-[#C49BFF]'
+                          : 'border-white/10 bg-white/[0.04] text-amber-300'
+                      }`}
+                    >
+                      <SpellCheck className="h-4 w-4" />
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <p className="text-sm font-bold text-white">Correction des réponses libres</p>
+                      <p className="text-xs text-slate-400">
+                        {TOLERANCE_INFO[localSettings.freeTextTolerance].description}
+                      </p>
+                    </div>
                   </div>
                   <div
-                    className={`grid w-full grid-cols-3 gap-1 rounded-xl border p-1 sm:w-auto sm:min-w-[260px] ${
+                    className={`relative grid w-full grid-cols-3 gap-1 rounded-xl border p-1 sm:w-auto sm:min-w-[260px] ${
                       isStreamerMode
                         ? 'border-[#9146FF]/25 bg-[#171326]'
                         : 'border-white/10 bg-[#070A12]'
@@ -1337,14 +1600,27 @@ export function LobbySettingsView({
                           type="button"
                           disabled={!isHost}
                           onClick={() => onQueueUpdate({ freeTextTolerance: mode })}
-                          className={`min-h-[38px] rounded-lg px-2.5 py-1.5 text-xs font-bold transition-colors whitespace-nowrap sm:min-h-0 ${
+                          className={`relative z-10 min-h-[38px] rounded-lg px-2.5 py-1.5 text-xs font-bold transition-colors whitespace-nowrap active:scale-95 sm:min-h-0 ${
                             active
                               ? isStreamerMode
-                                ? 'bg-[#9146FF] text-white'
-                                : 'bg-amber-400 text-slate-950'
-                              : 'text-slate-300'
-                          } ${isHost ? 'cursor-pointer hover:text-white' : 'cursor-default'}`}
+                                ? 'text-white'
+                                : 'text-slate-950'
+                              : 'text-slate-300 hover:text-white'
+                          } ${isHost ? 'cursor-pointer' : 'cursor-default'}`}
                         >
+                          {active && (
+                            <motion.span
+                              layoutId="rules-tolerance-bg"
+                              transition={
+                                prefersReducedMotion
+                                  ? { duration: 0 }
+                                  : { type: 'spring', stiffness: 480, damping: 34 }
+                              }
+                              className={`absolute inset-0 -z-10 rounded-lg ${
+                                isStreamerMode ? 'bg-[#9146FF]' : 'bg-amber-400'
+                              }`}
+                            />
+                          )}
                           {TOLERANCE_INFO[mode].label}
                         </button>
                       );
@@ -1354,7 +1630,6 @@ export function LobbySettingsView({
               </div>
             </motion.div>
           )}
-        </AnimatePresence>
       </section>
 
       {/* Mode Ravus (Kinetic Animated Switch) */}
@@ -1544,15 +1819,26 @@ export function LobbySettingsView({
             disabled={starting || loadedQuestionCount === 0}
             onClick={onStartGame}
             className={`${
-              isStreamerMode ? 'arcade-btn-twitch' : 'arcade-btn-amber'
-            } inline-flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl px-6 py-2 text-sm font-extrabold disabled:cursor-not-allowed disabled:opacity-45 whitespace-nowrap cursor-pointer sm:w-auto`}
+              isStreamerMode
+                ? 'launch-btn-twitch focus-visible:outline-[#C49BFF]'
+                : 'launch-btn-amber focus-visible:outline-amber-300'
+            } inline-flex min-h-[44px] w-full items-center justify-center gap-2.5 rounded-lg px-5 py-2.5 text-sm font-bold tracking-tight focus-visible:outline-2 focus-visible:outline-offset-2 disabled:cursor-not-allowed disabled:opacity-45 whitespace-nowrap shrink-0 cursor-pointer sm:w-auto`}
           >
-            <Play className="h-4 w-4 fill-current" />
-            <span>
-              {starting
-                ? 'Lancement...'
-                : `Lancer la partie (${loadedQuestionCount} questions)`}
-            </span>
+            <Play className="h-4 w-4 shrink-0 fill-current" />
+            <span>{starting ? 'Lancement...' : 'Lancer la partie'}</span>
+            {!starting && (
+              <>
+                <span
+                  aria-hidden="true"
+                  className={`h-4 w-px ${
+                    isStreamerMode ? 'bg-white/25' : 'bg-slate-950/20'
+                  }`}
+                />
+                <span className="font-mono text-xs font-extrabold tabular-nums">
+                  {loadedQuestionCount} {loadedQuestionCount > 1 ? 'questions' : 'question'}
+                </span>
+              </>
+            )}
           </button>
         )}
       </div>

@@ -18,7 +18,7 @@ import {
   UserMinus,
   Users,
 } from 'lucide-react';
-import { AnimatePresence, motion } from 'motion/react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import {
   ALL_CATEGORIES,
@@ -162,6 +162,7 @@ export function LobbyView({
   onStartGame,
   startError,
 }: LobbyViewProps) {
+  const prefersReducedMotion = Boolean(useReducedMotion());
   const [viewMode, setViewMode] = useState<'salon' | 'settings'>('salon');
   const [mobileTab, setMobileTab] = useState<'players' | 'chat'>('players');
   const [copiedCode, setCopiedCode] = useState(false);
@@ -188,7 +189,11 @@ export function LobbyView({
   }, [room.settings, isHost]);
 
   useEffect(() => {
+    const preloadTimer = setTimeout(() => {
+      void import('./LobbySettingsView.tsx');
+    }, 250);
     return () => {
+      clearTimeout(preloadTimer);
       if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
       if (savedBadgeTimerRef.current) clearTimeout(savedBadgeTimerRef.current);
     };
@@ -334,16 +339,14 @@ export function LobbyView({
 
   return (
     <main className="relative z-10 mx-auto w-full min-w-0 max-w-6xl flex-1 px-3.5 py-4 sm:px-6 sm:py-6 lg:py-8">
-      <AnimatePresence mode="wait">
-        {viewMode === 'salon' ? (
-          <motion.div
-            key="lobby-salon"
-            initial={{ opacity: 0, y: 10 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -8 }}
-            transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
-            className="w-full min-w-0 space-y-4 sm:space-y-5"
-          >
+      {viewMode === 'salon' ? (
+        <motion.div
+          key="lobby-salon"
+          initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, x: -12 }}
+          animate={{ opacity: 1, x: 0 }}
+          transition={{ duration: 0.14, ease: [0.16, 1, 0.3, 1] }}
+          className="w-full min-w-0 space-y-4 sm:space-y-5"
+        >
             {/* FULL-WIDTH BANNER: STREAMER STUDIO OR NORMAL TICKET */}
             {isStreamerMode ? (
               <div className="space-y-4 sm:space-y-5">
@@ -448,27 +451,35 @@ export function LobbyView({
                         </button>
                       )}
 
-                      <button
+                      <motion.button
                         type="button"
+                        whileHover={!prefersReducedMotion ? { y: -1 } : undefined}
+                        whileTap={!prefersReducedMotion ? { scale: 0.97 } : undefined}
+                        onMouseEnter={() => void import('./LobbySettingsView.tsx')}
+                        onFocus={() => void import('./LobbySettingsView.tsx')}
                         onClick={() => setViewMode('settings')}
-                        className="streamer-btn-secondary inline-flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer sm:w-auto sm:text-sm"
+                        className="group streamer-btn-secondary inline-flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer sm:w-auto sm:text-sm"
                       >
-                        <SlidersHorizontal className="h-4 w-4 shrink-0 text-[#ADADB8]" />
+                        <SlidersHorizontal className="h-4 w-4 shrink-0 text-[#ADADB8] transition-transform duration-200 group-hover:rotate-12 group-hover:text-white" />
                         <span>Catégories & réglages</span>
-                      </button>
+                      </motion.button>
 
                       <button
                         type="button"
                         disabled={starting || loadedQuestionCount === 0}
                         onClick={handleStart}
-                        className="arcade-btn-twitch inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl px-5 py-2.5 text-sm font-bold disabled:cursor-not-allowed disabled:opacity-45 whitespace-nowrap shrink-0 cursor-pointer sm:w-auto"
+                        className="launch-btn-twitch inline-flex min-h-[44px] w-full items-center justify-center gap-2.5 rounded-lg px-5 py-2.5 text-sm font-bold tracking-tight focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#C49BFF] disabled:cursor-not-allowed disabled:opacity-45 whitespace-nowrap shrink-0 cursor-pointer sm:w-auto"
                       >
                         <Play className="h-4 w-4 shrink-0 fill-current" />
-                        <span>
-                          {starting
-                            ? 'Lancement...'
-                            : `Lancer le Quiz (${loadedQuestionCount})`}
-                        </span>
+                        <span>{starting ? 'Lancement...' : 'Lancer le Quiz'}</span>
+                        {!starting && (
+                          <>
+                            <span aria-hidden="true" className="h-4 w-px bg-white/25" />
+                            <span className="font-mono text-xs font-extrabold tabular-nums">
+                              {loadedQuestionCount}
+                            </span>
+                          </>
+                        )}
                       </button>
                     </div>
                   </div>
@@ -484,9 +495,14 @@ export function LobbyView({
                         </span>
                       </div>
                       <div className="flex shrink-0 items-center gap-1.5">
-                        <button
+                        <motion.button
                           type="button"
                           disabled={localSettings.questionCount <= 1}
+                          whileTap={
+                            localSettings.questionCount > 1 && !prefersReducedMotion
+                              ? { scale: 0.9 }
+                              : undefined
+                          }
                           onClick={() =>
                             queueSettingsUpdate({
                               questionCount: Math.max(1, localSettings.questionCount - 1),
@@ -496,13 +512,29 @@ export function LobbyView({
                           className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/10 bg-white/[0.04] text-[#EFEFF1] transition-colors hover:border-[#9146FF]/60 hover:bg-[#9146FF]/20 disabled:opacity-35 cursor-pointer"
                         >
                           <Minus className="h-3.5 w-3.5" />
-                        </button>
-                        <span className="min-w-[2.25rem] text-center font-mono text-sm font-bold tabular-nums text-white">
-                          {localSettings.questionCount}
+                        </motion.button>
+                        <span className="min-w-[2.25rem] overflow-hidden text-center font-mono text-sm font-bold tabular-nums text-white">
+                          <AnimatePresence mode="popLayout" initial={false}>
+                            <motion.span
+                              key={localSettings.questionCount}
+                              initial={prefersReducedMotion ? false : { y: 8, opacity: 0 }}
+                              animate={{ y: 0, opacity: 1 }}
+                              exit={prefersReducedMotion ? undefined : { y: -8, opacity: 0 }}
+                              transition={{ duration: 0.14, ease: [0.16, 1, 0.3, 1] }}
+                              className="inline-block"
+                            >
+                              {localSettings.questionCount}
+                            </motion.span>
+                          </AnimatePresence>
                         </span>
-                        <button
+                        <motion.button
                           type="button"
                           disabled={localSettings.questionCount >= 100}
+                          whileTap={
+                            localSettings.questionCount < 100 && !prefersReducedMotion
+                              ? { scale: 0.9 }
+                              : undefined
+                          }
                           onClick={() =>
                             queueSettingsUpdate({
                               questionCount: Math.min(100, localSettings.questionCount + 1),
@@ -512,7 +544,7 @@ export function LobbyView({
                           className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#9146FF] text-white transition-colors hover:bg-[#772CE8] disabled:opacity-35 cursor-pointer"
                         >
                           <Plus className="h-3.5 w-3.5" />
-                        </button>
+                        </motion.button>
                       </div>
                     </div>
 
@@ -525,9 +557,14 @@ export function LobbyView({
                         </span>
                       </div>
                       <div className="flex shrink-0 items-center gap-1.5">
-                        <button
+                        <motion.button
                           type="button"
                           disabled={localSettings.timePerQuestion <= 5}
+                          whileTap={
+                            localSettings.timePerQuestion > 5 && !prefersReducedMotion
+                              ? { scale: 0.9 }
+                              : undefined
+                          }
                           onClick={() =>
                             queueSettingsUpdate({
                               timePerQuestion: Math.max(5, localSettings.timePerQuestion - 5),
@@ -537,13 +574,29 @@ export function LobbyView({
                           className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/10 bg-white/[0.04] text-[#EFEFF1] transition-colors hover:border-[#9146FF]/60 hover:bg-[#9146FF]/20 disabled:opacity-35 cursor-pointer"
                         >
                           <Minus className="h-3.5 w-3.5" />
-                        </button>
-                        <span className="min-w-[2.5rem] text-center font-mono text-sm font-bold tabular-nums text-white">
-                          {localSettings.timePerQuestion}s
+                        </motion.button>
+                        <span className="min-w-[2.5rem] overflow-hidden text-center font-mono text-sm font-bold tabular-nums text-white">
+                          <AnimatePresence mode="popLayout" initial={false}>
+                            <motion.span
+                              key={localSettings.timePerQuestion}
+                              initial={prefersReducedMotion ? false : { y: 8, opacity: 0 }}
+                              animate={{ y: 0, opacity: 1 }}
+                              exit={prefersReducedMotion ? undefined : { y: -8, opacity: 0 }}
+                              transition={{ duration: 0.14, ease: [0.16, 1, 0.3, 1] }}
+                              className="inline-block"
+                            >
+                              {localSettings.timePerQuestion}s
+                            </motion.span>
+                          </AnimatePresence>
                         </span>
-                        <button
+                        <motion.button
                           type="button"
                           disabled={localSettings.timePerQuestion >= 120}
+                          whileTap={
+                            localSettings.timePerQuestion < 120 && !prefersReducedMotion
+                              ? { scale: 0.9 }
+                              : undefined
+                          }
                           onClick={() =>
                             queueSettingsUpdate({
                               timePerQuestion: Math.min(120, localSettings.timePerQuestion + 5),
@@ -553,7 +606,7 @@ export function LobbyView({
                           className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#9146FF] text-white transition-colors hover:bg-[#772CE8] disabled:opacity-35 cursor-pointer"
                         >
                           <Plus className="h-3.5 w-3.5" />
-                        </button>
+                        </motion.button>
                       </div>
                     </div>
 
@@ -562,35 +615,46 @@ export function LobbyView({
                       <span className="text-xs font-semibold text-[#EFEFF1] whitespace-nowrap">
                         Enchaînement
                       </span>
-                      <div className="grid grid-cols-2 gap-1 rounded-lg border border-white/10 bg-[#171326] p-0.5">
-                        <button
-                          type="button"
-                          onClick={() => queueSettingsUpdate({ advanceMode: 'auto' })}
-                          className={`rounded-md px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-                            localSettings.advanceMode === 'auto'
-                              ? 'bg-[#9146FF] text-white'
-                              : 'text-[#ADADB8] hover:text-white'
-                          }`}
-                        >
-                          Auto
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => queueSettingsUpdate({ advanceMode: 'manual' })}
-                          className={`rounded-md px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-                            localSettings.advanceMode === 'manual'
-                              ? 'bg-[#9146FF] text-white'
-                              : 'text-[#ADADB8] hover:text-white'
-                          }`}
-                        >
-                          Manuel
-                        </button>
+                      <div className="relative grid grid-cols-2 gap-1 rounded-lg border border-white/10 bg-[#171326] p-0.5">
+                        {(
+                          [
+                            { id: 'auto', label: 'Auto' },
+                            { id: 'manual', label: 'Manuel' },
+                          ] as const
+                        ).map((opt) => {
+                          const active = localSettings.advanceMode === opt.id;
+                          return (
+                            <motion.button
+                              key={opt.id}
+                              type="button"
+                              whileTap={!prefersReducedMotion ? { scale: 0.95 } : undefined}
+                              onClick={() => queueSettingsUpdate({ advanceMode: opt.id })}
+                              className={`relative z-10 rounded-md px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                                active ? 'text-white' : 'text-[#ADADB8] hover:text-white'
+                              }`}
+                            >
+                              {active && (
+                                <motion.span
+                                  layoutId="streamer-quick-advance-pill"
+                                  transition={
+                                    prefersReducedMotion
+                                      ? { duration: 0 }
+                                      : { type: 'spring', stiffness: 460, damping: 32 }
+                                  }
+                                  className="absolute inset-0 -z-10 rounded-md bg-[#9146FF]"
+                                />
+                              )}
+                              {opt.label}
+                            </motion.button>
+                          );
+                        })}
                       </div>
                     </div>
 
                     {/* Hide streamer choice toggle */}
-                    <button
+                    <motion.button
                       type="button"
+                      whileTap={!prefersReducedMotion ? { scale: 0.985 } : undefined}
                       onClick={() =>
                         queueSettingsUpdate({
                           hideStreamerChoice: !hideChoiceLive,
@@ -607,7 +671,11 @@ export function LobbyView({
                           {hideChoiceLive ? 'Anti-spoil OBS activé' : 'Visible sur le stream'}
                         </span>
                       </div>
-                      <span
+                      <motion.span
+                        key={hideChoiceLive ? 'hidden' : 'shown'}
+                        initial={prefersReducedMotion ? false : { scale: 0.85, rotate: -10 }}
+                        animate={{ scale: 1, rotate: 0 }}
+                        transition={{ type: 'spring', stiffness: 420, damping: 22 }}
                         className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border transition-colors ${
                           hideChoiceLive
                             ? 'border-[#9146FF]/45 bg-[#9146FF]/18 text-[#C49BFF]'
@@ -619,8 +687,8 @@ export function LobbyView({
                         ) : (
                           <Eye className="h-4 w-4" />
                         )}
-                      </span>
-                    </button>
+                      </motion.span>
+                    </motion.button>
                   </div>
                 </section>
 
@@ -811,28 +879,36 @@ export function LobbyView({
 
                     {/* Main Salon Actions */}
                     <div className="flex flex-col gap-2.5 border-t border-white/10 pt-3.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-3 sm:pt-4">
-                      <button
+                      <motion.button
                         type="button"
+                        whileHover={!prefersReducedMotion ? { y: -1 } : undefined}
+                        whileTap={!prefersReducedMotion ? { scale: 0.97 } : undefined}
+                        onMouseEnter={() => void import('./LobbySettingsView.tsx')}
+                        onFocus={() => void import('./LobbySettingsView.tsx')}
                         onClick={() => setViewMode('settings')}
-                        className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/6 px-4 py-2.5 text-sm font-semibold text-white hover:border-amber-400/50 hover:bg-white/10 transition-colors cursor-pointer sm:w-auto"
+                        className="group inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/6 px-4 py-2.5 text-sm font-semibold text-white hover:border-amber-400/50 hover:bg-white/10 transition-colors cursor-pointer sm:w-auto"
                       >
-                        <SlidersHorizontal className="h-4 w-4 shrink-0 text-sky-400" />
+                        <SlidersHorizontal className="h-4 w-4 shrink-0 text-amber-400 transition-transform duration-200 group-hover:rotate-12" />
                         <span>{isHost ? 'Réglages de la partie' : 'Voir les réglages'}</span>
-                      </button>
+                      </motion.button>
 
                       {isHost ? (
                         <button
                           type="button"
                           disabled={starting || loadedQuestionCount === 0}
                           onClick={handleStart}
-                          className="arcade-btn-amber inline-flex min-h-[46px] w-full items-center justify-center gap-2.5 rounded-xl px-6 py-3 text-sm font-extrabold disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer sm:w-auto"
+                          className="launch-btn-amber inline-flex min-h-[44px] w-full items-center justify-center gap-2.5 rounded-lg px-5 py-2.5 text-sm font-bold tracking-tight focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-300 disabled:cursor-not-allowed disabled:opacity-45 whitespace-nowrap shrink-0 cursor-pointer sm:w-auto"
                         >
                           <Play className="h-4 w-4 shrink-0 fill-current" />
-                          <span>
-                            {starting
-                              ? 'Lancement...'
-                              : `Lancer la partie (${loadedQuestionCount})`}
-                          </span>
+                          <span>{starting ? 'Lancement...' : 'Lancer la partie'}</span>
+                          {!starting && (
+                            <>
+                              <span aria-hidden="true" className="h-4 w-px bg-slate-950/20" />
+                              <span className="font-mono text-xs font-extrabold tabular-nums">
+                                {loadedQuestionCount}
+                              </span>
+                            </>
+                          )}
                         </button>
                       ) : (
                         <p className="text-center text-xs text-slate-300 sm:text-left">
@@ -1196,7 +1272,15 @@ export function LobbyView({
             </div>
           </motion.div>
         ) : (
-          <Suspense fallback={<div className="mx-auto min-h-[50vh] max-w-4xl" />}>
+          <Suspense
+            key="lobby-settings-suspense"
+            fallback={
+              <div className="mx-auto max-w-6xl space-y-4">
+                <div className="h-14 rounded-xl bg-white/[0.04]" />
+                <div className="h-[52vh] rounded-2xl border border-white/[0.08] bg-white/[0.02]" />
+              </div>
+            }
+          >
             <LobbySettingsView
               room={room}
               localSettings={localSettings}
@@ -1212,7 +1296,6 @@ export function LobbyView({
             />
           </Suspense>
         )}
-      </AnimatePresence>
     </main>
   );
 }

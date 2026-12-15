@@ -322,6 +322,7 @@ export interface OrderRevealResult {
 
 export interface QuizQuestion {
   id: string;
+  shortId?: string;
   theme: string;
   category: string;
   difficulty?: QuestionDifficulty;
@@ -390,6 +391,7 @@ export interface ChatMessage {
 
 export interface SanitizedQuestion {
   id: string;
+  shortId?: string;
   theme: string;
   category: string;
   difficulty?: QuestionDifficulty;

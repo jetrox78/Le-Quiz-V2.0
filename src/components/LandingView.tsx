@@ -1,5 +1,15 @@
-import { ArrowLeft, ArrowRight, CheckCircle2, Hash, LogOut, Play, Radio, Users } from 'lucide-react';
-import { AnimatePresence, motion } from 'motion/react';
+import {
+  ArrowLeft,
+  ArrowRight,
+  CheckCircle2,
+  Crown,
+  DoorOpen,
+  LogOut,
+  Play,
+  Radio,
+  Users,
+} from 'lucide-react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import React, { useEffect, useRef, useState } from 'react';
 import { isTrustedOAuthOrigin } from '../lib/oauthOrigin.ts';
 import type { TwitchAuthStatus } from '../shared/types.ts';
@@ -49,6 +59,7 @@ export function LandingView({
   error,
   loading,
 }: LandingViewProps) {
+  const prefersReducedMotion = Boolean(useReducedMotion());
   const [step, setStep] = useState<LandingStep>(() => {
     try {
       const params = new URLSearchParams(window.location.search);
@@ -358,82 +369,140 @@ export function LandingView({
 
   // Direct Invite Link (?code=XXXX)
   if (initialInviteCode) {
+    const inviteInitials = joinNick.trim().slice(0, 2).toUpperCase() || '?';
+    const inviteReady = !loading && joinNick.trim().length >= 2;
+
     return (
       <main className="relative z-10 mx-auto flex w-full max-w-md flex-1 flex-col justify-center px-3.5 py-6 sm:px-4 sm:py-10">
         <motion.div
-          initial={{ opacity: 0, scale: 0.96, y: 12 }}
+          initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.96, y: 14 }}
           animate={{ opacity: 1, scale: 1, y: 0 }}
-          transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
-          className="arcade-surface rounded-2xl p-5 sm:rounded-3xl sm:p-8"
+          transition={{ duration: 0.26, ease: [0.16, 1, 0.3, 1] }}
+          className="arcade-surface relative overflow-hidden rounded-2xl"
         >
-          <div className="text-center">
-            <p className="text-xs font-semibold uppercase tracking-widest text-sky-400">
-              Invitation directe
-            </p>
-            <div className="mt-3 flex justify-center gap-2 sm:gap-2.5">
-              {initialInviteCode.split('').map((ch, idx) => (
-                <span
-                  key={idx}
-                  className="flex h-12 w-11 items-center justify-center rounded-xl border border-amber-400/50 bg-[#070A10]/90 font-mono text-2xl font-extrabold text-amber-400 sm:h-13 sm:w-12"
-                >
-                  {ch}
-                </span>
-              ))}
-            </div>
+          {/* Animated top brushed-gold hairline */}
+          <motion.div
+            aria-hidden="true"
+            initial={prefersReducedMotion ? { scaleX: 1 } : { scaleX: 0 }}
+            animate={{ scaleX: 1 }}
+            transition={{ duration: 0.42, ease: [0.16, 1, 0.3, 1] }}
+            style={{ transformOrigin: 'left' }}
+            className="h-[3px] w-full bg-amber-400"
+          />
 
-            {preview?.ok && (
-              <p className="mt-4 inline-flex items-center gap-2 text-sm text-slate-300">
-                <Users className="h-4 w-4 text-sky-400" />
-                <span>
-                  Salon de <strong className="text-white">{preview.hostName}</strong> ·{' '}
-                  <span className="tabular-nums">{preview.playerCount}</span> connecté
-                  {(preview.playerCount ?? 0) > 1 ? 's' : ''}
-                </span>
+          <div className="p-5 sm:p-7">
+            <div className="text-center">
+              <p className="font-mono text-[11px] font-semibold uppercase tracking-widest text-amber-300">
+                Invitation au salon
               </p>
+
+              <div className="mt-3.5 flex justify-center gap-2.5 sm:gap-3">
+                {initialInviteCode.split('').map((ch, idx) => (
+                  <motion.span
+                    key={idx}
+                    initial={prefersReducedMotion ? false : { opacity: 0, y: 8, scale: 0.85 }}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    transition={{
+                      type: 'spring',
+                      stiffness: 420,
+                      damping: 22,
+                      delay: prefersReducedMotion ? 0 : idx * 0.055,
+                    }}
+                    className="relative flex h-13 w-12 items-center justify-center overflow-hidden rounded-xl border border-amber-400/45 bg-[#070A12] font-mono text-2xl font-extrabold text-[#F6DE9D] sm:h-14 sm:w-13"
+                  >
+                    <span>{ch}</span>
+                    <span
+                      aria-hidden="true"
+                      className="absolute inset-x-0 bottom-0 h-[2px] bg-amber-400/75"
+                    />
+                  </motion.span>
+                ))}
+              </div>
+
+              <AnimatePresence mode="wait">
+                {preview?.ok && (
+                  <motion.p
+                    key="invite-preview-ok"
+                    initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 4 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0 }}
+                    className="mt-4 inline-flex items-center gap-2 text-sm text-slate-300"
+                  >
+                    <Users className="h-4 w-4 text-emerald-400" />
+                    <span>
+                      Salon de <strong className="text-white">{preview.hostName}</strong> ·{' '}
+                      <span className="font-mono tabular-nums text-emerald-300">
+                        {preview.playerCount}
+                      </span>{' '}
+                      connecté{(preview.playerCount ?? 0) > 1 ? 's' : ''}
+                    </span>
+                  </motion.p>
+                )}
+              </AnimatePresence>
+            </div>
+
+            {preview && !preview.ok && (
+              <div className="mt-5 rounded-xl border border-rose-500/35 bg-rose-500/10 px-4 py-3 text-center text-sm text-rose-300">
+                {preview.error || 'Salon introuvable.'}
+              </div>
             )}
-          </div>
 
-          {preview && !preview.ok && (
-            <div className="mt-5 rounded-xl border border-rose-500/35 bg-rose-500/10 px-4 py-3 text-center text-sm text-rose-300">
-              {preview.error || 'Salon introuvable.'}
-            </div>
-          )}
+            {error && (
+              <div className="mt-5 rounded-xl border border-rose-500/35 bg-rose-500/10 px-4 py-3 text-center text-sm text-rose-300">
+                {error}
+              </div>
+            )}
 
-          {error && (
-            <div className="mt-5 rounded-xl border border-rose-500/35 bg-rose-500/10 px-4 py-3 text-center text-sm text-rose-300">
-              {error}
-            </div>
-          )}
+            <form onSubmit={handleJoinSubmit} className="mt-6 space-y-4">
+              <div className="relative flex items-center">
+                <motion.span
+                  key={inviteInitials}
+                  initial={prefersReducedMotion ? false : { scale: 0.85, opacity: 0.7 }}
+                  animate={{ scale: 1, opacity: 1 }}
+                  transition={{ type: 'spring', stiffness: 420, damping: 22 }}
+                  aria-hidden="true"
+                  className={`pointer-events-none absolute left-2.5 flex h-8 w-8 items-center justify-center rounded-lg border font-display text-xs font-extrabold ${
+                    joinNick.trim().length >= 2
+                      ? 'border-amber-400/45 bg-amber-400/15 text-amber-300'
+                      : 'border-white/10 bg-white/[0.04] text-slate-400'
+                  }`}
+                >
+                  {inviteInitials}
+                </motion.span>
+                <input
+                  type="text"
+                  autoFocus
+                  maxLength={20}
+                  value={joinNick}
+                  onChange={(e) => setJoinNick(e.target.value)}
+                  placeholder="Entrez votre pseudo..."
+                  className="w-full rounded-xl border border-white/15 bg-[#070A12] py-3.5 pl-13 pr-4 text-base font-medium text-white placeholder:text-slate-500 transition-colors focus:border-amber-400 focus:outline-none"
+                  required
+                />
+              </div>
 
-          <form onSubmit={handleJoinSubmit} className="mt-6 space-y-4">
-            <input
-              type="text"
-              autoFocus
-              maxLength={20}
-              value={joinNick}
-              onChange={(e) => setJoinNick(e.target.value)}
-              placeholder="Entrez votre pseudo..."
-              className="w-full rounded-xl border border-white/15 bg-[#070A10]/85 px-4 py-3.5 text-center text-base font-medium text-white placeholder:text-slate-500 focus:border-sky-400 focus:outline-none"
-              required
-            />
+              <motion.button
+                type="submit"
+                disabled={!inviteReady}
+                whileHover={inviteReady && !prefersReducedMotion ? { y: -1.5 } : undefined}
+                whileTap={inviteReady && !prefersReducedMotion ? { y: 1, scale: 0.985 } : undefined}
+                className="launch-btn-amber group relative flex min-h-[50px] w-full items-center justify-center gap-2.5 overflow-hidden rounded-xl px-6 py-3.5 text-base font-extrabold disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer"
+              >
+                <DoorOpen className="h-4 w-4" />
+                <span>{loading ? 'Connexion...' : 'Entrer dans le salon'}</span>
+                <ArrowRight className="h-4 w-4 transition-transform duration-150 group-hover:translate-x-1" />
+              </motion.button>
+            </form>
 
             <button
-              type="submit"
-              disabled={loading || joinNick.trim().length < 2}
-              className="arcade-btn-sky flex w-full items-center justify-center gap-2 rounded-xl px-6 py-3.5 text-base font-extrabold disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer"
+              type="button"
+              onClick={onClearInvite}
+              className="mt-5 flex w-full items-center justify-center gap-1.5 text-xs font-medium text-slate-400 hover:text-white transition-colors cursor-pointer"
             >
-              <span>{loading ? 'Connexion...' : 'Entrer dans le salon'}</span>
-              <ArrowRight className="h-4 w-4" />
+              <ArrowLeft className="h-3.5 w-3.5" />
+              <span>Retour à l’accueil</span>
             </button>
-          </form>
-
-          <button
-            type="button"
-            onClick={onClearInvite}
-            className="mt-5 block w-full text-center text-xs text-slate-400 hover:text-white transition-colors cursor-pointer"
-          >
-            Retour à l’accueil
-          </button>
+          </div>
         </motion.div>
       </main>
     );
@@ -450,7 +519,13 @@ export function LandingView({
       >
         {/* 4-color arcade quiz geometric mark in Christmas mode */}
         <div className="relative mx-auto mb-4 flex w-fit items-center justify-center gap-2 pt-5 sm:mb-5 sm:pt-6" aria-hidden="true">
-          <span className="relative flex h-8 w-8 items-center justify-center rounded-xl bg-amber-400 font-display text-base font-extrabold text-slate-950 shadow-[0_3px_0_#B45309] sm:h-9 sm:w-9 sm:text-lg">
+          <motion.span
+            initial={prefersReducedMotion ? false : { opacity: 0, y: -14, rotate: -14, scale: 0.72 }}
+            animate={{ opacity: 1, y: 0, rotate: 0, scale: 1 }}
+            whileHover={prefersReducedMotion ? undefined : { y: -5, rotate: -7, scale: 1.08 }}
+            transition={{ type: 'spring', stiffness: 420, damping: 18, delay: prefersReducedMotion ? 0 : 0.02 }}
+            className="relative flex h-8 w-8 items-center justify-center rounded-xl bg-amber-400 font-display text-base font-extrabold text-slate-950 shadow-[0_3px_0_#B45309] sm:h-9 sm:w-9 sm:text-lg"
+          >
             <svg
               viewBox="0 0 38 30"
               fill="none"
@@ -477,16 +552,34 @@ export function LandingView({
               <circle cx="6.5" cy="13.8" r="3.8" fill="#FFFFFF" />
             </svg>
             ?
-          </span>
-          <span className="relative flex h-8 w-8 items-center justify-center rounded-xl bg-sky-400 font-mono text-xs font-extrabold text-slate-950 shadow-[0_3px_0_#0369A1] sm:h-9 sm:w-9 sm:text-sm">
+          </motion.span>
+          <motion.span
+            initial={prefersReducedMotion ? false : { opacity: 0, y: -14, rotate: 12, scale: 0.72 }}
+            animate={{ opacity: 1, y: 0, rotate: 0, scale: 1 }}
+            whileHover={prefersReducedMotion ? undefined : { y: -5, rotate: 7, scale: 1.08 }}
+            transition={{ type: 'spring', stiffness: 420, damping: 18, delay: prefersReducedMotion ? 0 : 0.08 }}
+            className="relative flex h-8 w-8 items-center justify-center rounded-xl bg-sky-400 font-mono text-xs font-extrabold text-slate-950 shadow-[0_3px_0_#0369A1] sm:h-9 sm:w-9 sm:text-sm"
+          >
             <span className="pointer-events-none absolute inset-x-1 -top-0.5 h-1.5 rounded-full bg-white/90" />
             A
-          </span>
-          <span className="relative flex h-8 w-8 items-center justify-center rounded-xl bg-emerald-400 font-mono text-xs font-extrabold text-slate-950 shadow-[0_3px_0_#047857] sm:h-9 sm:w-9 sm:text-sm">
+          </motion.span>
+          <motion.span
+            initial={prefersReducedMotion ? false : { opacity: 0, y: -14, rotate: -10, scale: 0.72 }}
+            animate={{ opacity: 1, y: 0, rotate: 0, scale: 1 }}
+            whileHover={prefersReducedMotion ? undefined : { y: -5, rotate: -7, scale: 1.08 }}
+            transition={{ type: 'spring', stiffness: 420, damping: 18, delay: prefersReducedMotion ? 0 : 0.14 }}
+            className="relative flex h-8 w-8 items-center justify-center rounded-xl bg-emerald-400 font-mono text-xs font-extrabold text-slate-950 shadow-[0_3px_0_#047857] sm:h-9 sm:w-9 sm:text-sm"
+          >
             <span className="pointer-events-none absolute inset-x-1.5 -top-0.5 h-1 rounded-full bg-white/85" />
             B
-          </span>
-          <span className="relative flex h-8 w-8 items-center justify-center rounded-xl bg-rose-400 font-mono text-xs font-extrabold text-slate-950 shadow-[0_3px_0_#BE123C] sm:h-9 sm:w-9 sm:text-sm">
+          </motion.span>
+          <motion.span
+            initial={prefersReducedMotion ? false : { opacity: 0, y: -14, rotate: 14, scale: 0.72 }}
+            animate={{ opacity: 1, y: 0, rotate: 0, scale: 1 }}
+            whileHover={prefersReducedMotion ? undefined : { y: -5, rotate: 7, scale: 1.08 }}
+            transition={{ type: 'spring', stiffness: 420, damping: 18, delay: prefersReducedMotion ? 0 : 0.2 }}
+            className="relative flex h-8 w-8 items-center justify-center rounded-xl bg-rose-400 font-mono text-xs font-extrabold text-slate-950 shadow-[0_3px_0_#BE123C] sm:h-9 sm:w-9 sm:text-sm"
+          >
             {/* Small festive holly berry accent on top-right corner */}
             <svg
               viewBox="0 0 20 20"
@@ -500,7 +593,7 @@ export function LandingView({
               <circle cx="12.2" cy="11.6" r="1.8" fill="#DC2626" />
             </svg>
             C
-          </span>
+          </motion.span>
         </div>
 
         <h1 className="font-display text-4xl font-extrabold tracking-tight text-white sm:text-6xl [text-wrap:balance]">
@@ -527,40 +620,248 @@ export function LandingView({
           {step === 'choose' && (
             <motion.div
               key="step-choose"
-              initial={{ opacity: 0, y: 10 }}
+              initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 12 }}
               animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -8 }}
-              transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
-              className="flex flex-col items-center gap-6"
+              exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -8 }}
+              transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+              className="flex flex-col items-center gap-5"
             >
               <div className="flex w-full flex-col items-center justify-center gap-3.5 sm:flex-row sm:gap-4">
-                <button
+                {/* 1. Primary Action: Créer une partie */}
+                <motion.button
                   type="button"
                   onClick={() => handleSelectStep('create')}
-                  className="arcade-btn-amber inline-flex min-h-[50px] w-full sm:w-auto items-center justify-center gap-2.5 rounded-xl px-7 py-3.5 text-base font-extrabold whitespace-nowrap cursor-pointer"
+                  initial="rest"
+                  animate="enter"
+                  whileHover={prefersReducedMotion ? undefined : 'hover'}
+                  whileTap={prefersReducedMotion ? undefined : 'tap'}
+                  variants={{
+                    rest: { opacity: prefersReducedMotion ? 1 : 0, y: prefersReducedMotion ? 0 : 12 },
+                    enter: {
+                      opacity: 1,
+                      y: 0,
+                      transition: { duration: 0.28, delay: 0.04, ease: [0.16, 1, 0.3, 1] },
+                    },
+                    hover: {
+                      y: -2,
+                      transition: { type: 'spring', stiffness: 420, damping: 22 },
+                    },
+                    tap: {
+                      y: 1,
+                      scale: 0.975,
+                      transition: { duration: 0.08 },
+                    },
+                  }}
+                  className="launch-btn-amber group relative inline-flex min-h-[54px] w-full items-center justify-center gap-3 overflow-hidden rounded-xl px-7 py-3.5 text-base font-extrabold whitespace-nowrap cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-300 sm:w-auto"
                 >
-                  <Play className="h-4 w-4 fill-current" />
-                  <span>Créer une partie</span>
-                </button>
+                  {!prefersReducedMotion && (
+                    <motion.span
+                      aria-hidden="true"
+                      variants={{
+                        rest: { x: '-140%', opacity: 0 },
+                        enter: { x: '-140%', opacity: 0 },
+                        hover: {
+                          x: '210%',
+                          opacity: [0, 0.38, 0],
+                          transition: { duration: 0.65, ease: [0.16, 1, 0.3, 1] },
+                        },
+                      }}
+                      className="pointer-events-none absolute inset-y-0 left-0 w-1/2 -skew-x-12 bg-gradient-to-r from-transparent via-white/70 to-transparent"
+                    />
+                  )}
+                  <motion.span
+                    variants={{
+                      rest: { scale: 1, rotate: 0, x: 0 },
+                      enter: { scale: 1, rotate: 0, x: 0 },
+                      hover: {
+                        scale: 1.16,
+                        rotate: -8,
+                        x: 1,
+                        transition: { type: 'spring', stiffness: 460, damping: 16 },
+                      },
+                    }}
+                    className="relative z-10 inline-flex shrink-0 items-center justify-center"
+                  >
+                    <Play className="h-4 w-4 fill-current" />
+                  </motion.span>
+                  <span className="relative z-10">Créer une partie</span>
+                </motion.button>
 
-                <button
+                {/* 2. Redesigned Action: Rejoindre un salon (Sans #) */}
+                <motion.button
                   type="button"
                   onClick={() => handleSelectStep('join')}
-                  className="arcade-btn-secondary inline-flex min-h-[50px] w-full sm:w-auto items-center justify-center gap-2.5 rounded-xl px-7 py-3.5 text-base font-bold whitespace-nowrap cursor-pointer"
+                  initial="rest"
+                  animate="enter"
+                  whileHover={prefersReducedMotion ? undefined : 'hover'}
+                  whileTap={prefersReducedMotion ? undefined : 'tap'}
+                  variants={{
+                    rest: { opacity: prefersReducedMotion ? 1 : 0, y: prefersReducedMotion ? 0 : 12 },
+                    enter: {
+                      opacity: 1,
+                      y: 0,
+                      transition: { duration: 0.28, delay: 0.1, ease: [0.16, 1, 0.3, 1] },
+                    },
+                    hover: {
+                      y: -2,
+                      transition: { type: 'spring', stiffness: 420, damping: 22 },
+                    },
+                    tap: {
+                      y: 1,
+                      scale: 0.975,
+                      transition: { duration: 0.08 },
+                    },
+                  }}
+                  className="group relative inline-flex min-h-[54px] w-full items-center justify-center gap-3 overflow-hidden rounded-xl border border-white/15 bg-[#131928] px-5 py-3 text-base font-bold text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.1),0_2px_6px_rgba(0,0,0,0.45)] transition-colors duration-150 hover:border-amber-300/45 hover:bg-[#192134] whitespace-nowrap cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-300 sm:w-auto sm:px-6"
                 >
-                  <Hash className="h-4 w-4 text-sky-400" />
-                  <span>Rejoindre un salon</span>
-                </button>
+                  {!prefersReducedMotion && (
+                    <motion.span
+                      aria-hidden="true"
+                      variants={{
+                        rest: { x: '-140%', opacity: 0 },
+                        enter: { x: '-140%', opacity: 0 },
+                        hover: {
+                          x: '210%',
+                          opacity: [0, 0.22, 0],
+                          transition: { duration: 0.68, ease: [0.16, 1, 0.3, 1] },
+                        },
+                      }}
+                      className="pointer-events-none absolute inset-y-0 left-0 w-1/2 -skew-x-12 bg-gradient-to-r from-transparent via-amber-200/60 to-transparent"
+                    />
+                  )}
+                  <motion.span
+                    variants={{
+                      rest: { rotate: 0, scale: 1 },
+                      enter: { rotate: 0, scale: 1 },
+                      hover: {
+                        rotate: -6,
+                        scale: 1.08,
+                        transition: { type: 'spring', stiffness: 440, damping: 17 },
+                      },
+                    }}
+                    className="relative z-10 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-white/10 bg-[#0B101B] text-amber-300 transition-colors duration-150 group-hover:border-amber-400/40 group-hover:bg-amber-400/12 group-hover:text-amber-200"
+                  >
+                    <DoorOpen className="h-4 w-4" />
+                  </motion.span>
+                  <span className="relative z-10">Rejoindre un salon</span>
+                  <motion.span
+                    variants={{
+                      rest: { x: 0, opacity: 0.6 },
+                      enter: { x: 0, opacity: 0.6 },
+                      hover: {
+                        x: 4,
+                        opacity: 1,
+                        transition: { type: 'spring', stiffness: 460, damping: 20 },
+                      },
+                    }}
+                    className="relative z-10 inline-flex shrink-0 items-center text-amber-300"
+                  >
+                    <ArrowRight className="h-4 w-4" />
+                  </motion.span>
+                </motion.button>
               </div>
 
-              <button
+              {/* 3. Streamer Mode: Mode Streamer · Chat Twitch */}
+              <motion.button
                 type="button"
                 onClick={() => handleSelectStep('streamer')}
-                className="arcade-btn-twitch inline-flex min-h-[48px] w-full max-w-md items-center justify-center gap-2.5 rounded-xl px-6 py-3 text-sm font-extrabold cursor-pointer sm:w-auto"
+                initial="rest"
+                animate="enter"
+                whileHover={prefersReducedMotion ? undefined : 'hover'}
+                whileTap={prefersReducedMotion ? undefined : 'tap'}
+                variants={{
+                  rest: { opacity: prefersReducedMotion ? 1 : 0, y: prefersReducedMotion ? 0 : 12 },
+                  enter: {
+                    opacity: 1,
+                    y: 0,
+                    transition: { duration: 0.28, delay: 0.16, ease: [0.16, 1, 0.3, 1] },
+                  },
+                  hover: {
+                    y: -2,
+                    transition: { type: 'spring', stiffness: 420, damping: 22 },
+                  },
+                  tap: {
+                    y: 1,
+                    scale: 0.98,
+                    transition: { duration: 0.08 },
+                  },
+                }}
+                className="launch-btn-twitch group relative inline-flex min-h-[50px] w-full max-w-md items-center justify-center gap-3 overflow-hidden rounded-xl px-6 py-3 text-sm font-extrabold whitespace-nowrap cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#C49BFF] sm:w-auto"
               >
-                <TwitchGlyph className="h-4 w-4 shrink-0" />
-                <span>Mode Streamer · Chat Twitch</span>
-              </button>
+                {!prefersReducedMotion && (
+                  <motion.span
+                    aria-hidden="true"
+                    variants={{
+                      rest: { x: '-140%', opacity: 0 },
+                      enter: { x: '-140%', opacity: 0 },
+                      hover: {
+                        x: '210%',
+                        opacity: [0, 0.26, 0],
+                        transition: { duration: 0.68, ease: [0.16, 1, 0.3, 1] },
+                      },
+                    }}
+                    className="pointer-events-none absolute inset-y-0 left-0 w-1/2 -skew-x-12 bg-gradient-to-r from-transparent via-white/60 to-transparent"
+                  />
+                )}
+                <motion.span
+                  variants={{
+                    rest: { scale: 1, rotate: 0 },
+                    enter: { scale: 1, rotate: 0 },
+                    hover: {
+                      scale: 1.15,
+                      rotate: -7,
+                      transition: { type: 'spring', stiffness: 460, damping: 16 },
+                    },
+                  }}
+                  className="relative z-10 inline-flex shrink-0 items-center"
+                >
+                  <TwitchGlyph className="h-4 w-4" />
+                </motion.span>
+                <span className="relative z-10">Mode Streamer · Chat Twitch</span>
+                {!prefersReducedMotion && (
+                  <span
+                    aria-hidden="true"
+                    className="relative z-10 flex h-3.5 items-end gap-[2px] opacity-75 transition-opacity group-hover:opacity-100"
+                  >
+                    <motion.span
+                      variants={{
+                        rest: { scaleY: 0.45 },
+                        enter: { scaleY: 0.45 },
+                        hover: {
+                          scaleY: [0.45, 1, 0.5],
+                          transition: { duration: 0.55, repeat: Infinity, ease: 'easeInOut' },
+                        },
+                      }}
+                      style={{ transformOrigin: 'bottom' }}
+                      className="h-full w-[2px] rounded-xs bg-white/90"
+                    />
+                    <motion.span
+                      variants={{
+                        rest: { scaleY: 0.85 },
+                        enter: { scaleY: 0.85 },
+                        hover: {
+                          scaleY: [0.85, 0.4, 1],
+                          transition: { duration: 0.48, repeat: Infinity, ease: 'easeInOut' },
+                        },
+                      }}
+                      style={{ transformOrigin: 'bottom' }}
+                      className="h-full w-[2px] rounded-xs bg-white/90"
+                    />
+                    <motion.span
+                      variants={{
+                        rest: { scaleY: 0.6 },
+                        enter: { scaleY: 0.6 },
+                        hover: {
+                          scaleY: [0.6, 0.95, 0.35],
+                          transition: { duration: 0.62, repeat: Infinity, ease: 'easeInOut' },
+                        },
+                      }}
+                      style={{ transformOrigin: 'bottom' }}
+                      className="h-full w-[2px] rounded-xs bg-white/90"
+                    />
+                  </span>
+                )}
+              </motion.button>
 
               <p className="text-xs text-slate-500">
                 QCM · Blindtest · Vidéo · Réponse libre
@@ -568,144 +869,574 @@ export function LandingView({
             </motion.div>
           )}
 
-          {step === 'create' && (
-            <motion.div
-              key="step-create"
-              initial={{ opacity: 0, y: 12, scale: 0.98 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: -10, scale: 0.98 }}
-              transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
-              className="arcade-surface mx-auto w-full max-w-md rounded-2xl p-5 sm:p-7"
-            >
-              <button
-                type="button"
-                onClick={() => handleSelectStep('choose')}
-                className="inline-flex min-h-[36px] items-center gap-1.5 text-xs font-semibold text-slate-400 hover:text-white transition-colors cursor-pointer"
+          {step === 'create' && (() => {
+            const trimmedHost = hostNick.trim();
+            const hostInitials = trimmedHost ? trimmedHost.slice(0, 2).toUpperCase() : '?';
+            const createReady = !loading && trimmedHost.length >= 2;
+            const readinessRatio = Math.min(1, trimmedHost.length / 2);
+
+            return (
+              <motion.div
+                key="step-create"
+                initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 16, scale: 0.965 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -10, scale: 0.97 }}
+                transition={{ duration: 0.26, ease: [0.16, 1, 0.3, 1] }}
+                className="arcade-surface relative mx-auto w-full max-w-md overflow-hidden rounded-2xl"
               >
-                <ArrowLeft className="h-4 w-4" />
-                <span>Retour</span>
-              </button>
+                {/* One-shot diagonal light sheen on card entrance */}
+                {!prefersReducedMotion && (
+                  <motion.div
+                    aria-hidden="true"
+                    initial={{ x: '-130%', opacity: 0 }}
+                    animate={{ x: '185%', opacity: [0, 0.18, 0] }}
+                    transition={{ duration: 0.72, delay: 0.06, ease: [0.16, 1, 0.3, 1] }}
+                    className="pointer-events-none absolute inset-y-0 left-0 w-1/2 -skew-x-12 bg-gradient-to-r from-transparent via-amber-200/40 to-transparent"
+                  />
+                )}
 
-              <div className="mt-3 flex items-center gap-3.5 sm:mt-4">
-                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-amber-400/40 bg-amber-400/15 font-display text-lg font-extrabold text-amber-300 sm:h-12 sm:w-12">
-                  {hostNick.trim() ? hostNick.trim().slice(0, 2).toUpperCase() : '?'}
-                </div>
-                <div className="min-w-0">
-                  <h2 className="font-display text-lg font-bold text-white sm:text-xl">
-                    Créer une partie
-                  </h2>
-                  <p className="text-xs text-slate-400">Entrez votre pseudo d’hôte</p>
-                </div>
-              </div>
-
-              <form onSubmit={handleHostSubmit} className="mt-5 space-y-4">
-                <input
-                  type="text"
-                  autoFocus
-                  maxLength={20}
-                  value={hostNick}
-                  onChange={(e) => setHostNick(e.target.value)}
-                  placeholder="Pseudo d’hôte..."
-                  className="w-full rounded-xl border border-white/15 bg-[#070A10]/85 px-4 py-3 text-base font-medium text-white placeholder:text-slate-500 focus:border-amber-400 focus:outline-none"
-                  required
+                {/* Animated brushed-gold top reveal sweep */}
+                <motion.div
+                  aria-hidden="true"
+                  initial={prefersReducedMotion ? { scaleX: 1 } : { scaleX: 0 }}
+                  animate={{ scaleX: 1 }}
+                  transition={{ duration: 0.42, ease: [0.16, 1, 0.3, 1] }}
+                  style={{ transformOrigin: 'left' }}
+                  className="h-[3px] w-full bg-amber-400"
                 />
 
-                <button
-                  type="submit"
-                  disabled={loading || hostNick.trim().length < 2}
-                  className="arcade-btn-amber flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl px-6 py-3.5 text-base font-extrabold disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer"
-                >
-                  <span>{loading ? 'Création...' : 'Lancer le salon'}</span>
-                  <ArrowRight className="h-4 w-4" />
-                </button>
-              </form>
-            </motion.div>
-          )}
+                {/* Top Console Bar */}
+                <div className="flex items-center justify-between border-b border-white/[0.08] px-5 py-3 sm:px-6">
+                  <button
+                    type="button"
+                    onClick={() => handleSelectStep('choose')}
+                    className="group inline-flex min-h-[34px] items-center gap-1.5 text-xs font-semibold text-slate-400 hover:text-white transition-colors cursor-pointer"
+                  >
+                    <ArrowLeft className="h-4 w-4 transition-transform duration-150 group-hover:-translate-x-0.5" />
+                    <span>Retour</span>
+                  </button>
+                  <span className="text-xs font-medium text-slate-400">
+                    Nouveau salon · Hôte
+                  </span>
+                </div>
 
-          {step === 'join' && (
-            <motion.div
-              key="step-join"
-              initial={{ opacity: 0, y: 12, scale: 0.98 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: -10, scale: 0.98 }}
-              transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
-              className="arcade-surface mx-auto w-full max-w-md rounded-2xl p-5 sm:p-7"
-            >
-              <button
-                type="button"
-                onClick={() => handleSelectStep('choose')}
-                className="inline-flex min-h-[36px] items-center gap-1.5 text-xs font-semibold text-slate-400 hover:text-white transition-colors cursor-pointer"
+                <div className="relative z-10 p-5 sm:p-6">
+                  {/* Live Animated Host Crest + Dynamic Greeting */}
+                  <motion.div
+                    initial={prefersReducedMotion ? false : { opacity: 0, y: 8 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ duration: 0.22, delay: 0.04, ease: [0.16, 1, 0.3, 1] }}
+                    className="flex items-center gap-4"
+                  >
+                    <div className="relative shrink-0">
+                      {/* Single-pass unlock ripple when host nickname becomes ready */}
+                      {trimmedHost.length >= 2 && !prefersReducedMotion && (
+                        <motion.span
+                          key="crest-unlock-ring"
+                          aria-hidden="true"
+                          initial={{ scale: 0.85, opacity: 0.65 }}
+                          animate={{ scale: 1.38, opacity: 0 }}
+                          transition={{ duration: 0.55, ease: [0.16, 1, 0.3, 1] }}
+                          className="pointer-events-none absolute inset-0 rounded-xl border border-amber-400/70"
+                        />
+                      )}
+
+                      <motion.div
+                        key={hostInitials}
+                        initial={prefersReducedMotion ? false : { scale: 0.8, rotate: -8 }}
+                        animate={{ scale: 1, rotate: 0 }}
+                        transition={{ type: 'spring', stiffness: 460, damping: 19 }}
+                        className={`flex h-13 w-13 items-center justify-center rounded-xl border font-display text-lg font-extrabold tracking-wider transition-colors sm:h-14 sm:w-14 ${
+                          trimmedHost.length >= 2
+                            ? 'border-[#ECCE82]/55 bg-amber-400/18 text-[#F6DE9D]'
+                            : 'border-white/15 bg-[#070A12] text-slate-400'
+                        }`}
+                      >
+                        {hostInitials}
+                      </motion.div>
+
+                      <motion.span
+                        aria-hidden="true"
+                        animate={
+                          trimmedHost.length >= 2 && !prefersReducedMotion
+                            ? { scale: 1, rotate: 0, opacity: 1 }
+                            : { scale: 0.85, rotate: -10, opacity: 0.55 }
+                        }
+                        transition={{ type: 'spring', stiffness: 440, damping: 14 }}
+                        className="metallic-gold-crest absolute -bottom-1 -right-1 flex h-5 w-5 items-center justify-center rounded-md"
+                      >
+                        <Crown className="h-3 w-3 fill-current" />
+                      </motion.span>
+                    </div>
+
+                    <div className="min-w-0 flex-1">
+                      <h2 className="font-display text-lg font-extrabold tracking-tight text-white sm:text-xl">
+                        Créer une partie
+                      </h2>
+                      <AnimatePresence mode="wait">
+                        {trimmedHost.length >= 2 ? (
+                          <motion.p
+                            key="host-ready"
+                            initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 4 }}
+                            animate={{ opacity: 1, y: 0 }}
+                            exit={{ opacity: 0, y: -4 }}
+                            transition={{ duration: 0.16 }}
+                            className="mt-0.5 truncate text-xs font-medium text-amber-300"
+                          >
+                            Prêt à animer le quiz, {trimmedHost}
+                          </motion.p>
+                        ) : (
+                          <motion.p
+                            key="host-idle"
+                            initial={{ opacity: 0 }}
+                            animate={{ opacity: 1 }}
+                            exit={{ opacity: 0 }}
+                            transition={{ duration: 0.14 }}
+                            className="mt-0.5 text-xs text-slate-400"
+                          >
+                            Entrez votre pseudo de maître du jeu
+                          </motion.p>
+                        )}
+                      </AnimatePresence>
+                    </div>
+                  </motion.div>
+
+                  {/* Form with Live Readiness Bar */}
+                  <motion.form
+                    onSubmit={handleHostSubmit}
+                    initial={prefersReducedMotion ? false : { opacity: 0, y: 10 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ duration: 0.24, delay: 0.08, ease: [0.16, 1, 0.3, 1] }}
+                    className="mt-5 space-y-4"
+                  >
+                    <div className="relative overflow-hidden rounded-xl border border-white/15 bg-[#070A12] transition-colors focus-within:border-amber-400">
+                      <input
+                        type="text"
+                        autoFocus
+                        maxLength={20}
+                        value={hostNick}
+                        onChange={(e) => setHostNick(e.target.value)}
+                        placeholder="Votre pseudo d’hôte..."
+                        className="w-full bg-transparent py-3.5 pl-4 pr-14 text-base font-medium text-white placeholder:text-slate-500 focus:outline-none"
+                        required
+                      />
+                      <span className="pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2 font-mono text-[11px] tabular-nums text-slate-500">
+                        {hostNick.length}/20
+                      </span>
+                      <div
+                        aria-hidden="true"
+                        style={{ transform: `scaleX(${readinessRatio})`, transformOrigin: 'left' }}
+                        className={`h-[2px] w-full transition-transform duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] ${
+                          trimmedHost.length >= 2 ? 'bg-amber-400' : 'bg-amber-400/45'
+                        }`}
+                      />
+                    </div>
+
+                    <motion.button
+                      type="submit"
+                      disabled={!createReady}
+                      initial="rest"
+                      whileHover={createReady && !prefersReducedMotion ? 'hover' : undefined}
+                      whileTap={createReady && !prefersReducedMotion ? 'tap' : undefined}
+                      variants={{
+                        rest: { y: 0, scale: 1 },
+                        hover: {
+                          y: -2,
+                          transition: { type: 'spring', stiffness: 420, damping: 20 },
+                        },
+                        tap: { y: 1, scale: 0.98 },
+                      }}
+                      className="launch-btn-amber group relative flex min-h-[50px] w-full items-center justify-center gap-2.5 overflow-hidden rounded-xl px-6 py-3.5 text-base font-extrabold disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer"
+                    >
+                      {createReady && !prefersReducedMotion && (
+                        <motion.span
+                          aria-hidden="true"
+                          variants={{
+                            rest: { x: '-140%', opacity: 0 },
+                            hover: {
+                              x: '210%',
+                              opacity: [0, 0.36, 0],
+                              transition: { duration: 0.65, ease: [0.16, 1, 0.3, 1] },
+                            },
+                          }}
+                          className="pointer-events-none absolute inset-y-0 left-0 w-1/2 -skew-x-12 bg-gradient-to-r from-transparent via-white/70 to-transparent"
+                        />
+                      )}
+                      <motion.span
+                        variants={{
+                          rest: { scale: 1, rotate: 0 },
+                          hover: {
+                            scale: 1.15,
+                            rotate: -8,
+                            transition: { type: 'spring', stiffness: 460, damping: 16 },
+                          },
+                        }}
+                        className="relative z-10 inline-flex items-center"
+                      >
+                        <Play className="h-4 w-4 fill-current" />
+                      </motion.span>
+                      <span className="relative z-10">
+                        {loading ? 'Création...' : 'Lancer le salon'}
+                      </span>
+                      <motion.span
+                        variants={{
+                          rest: { x: 0 },
+                          hover: {
+                            x: 4,
+                            transition: { type: 'spring', stiffness: 460, damping: 20 },
+                          },
+                        }}
+                        className="relative z-10 inline-flex items-center"
+                      >
+                        <ArrowRight className="h-4 w-4" />
+                      </motion.span>
+                    </motion.button>
+                  </motion.form>
+                </div>
+              </motion.div>
+            );
+          })()}
+
+          {step === 'join' && (() => {
+            const trimmedJoinNick = joinNick.trim();
+            const joinInitials = trimmedJoinNick ? trimmedJoinNick.slice(0, 2).toUpperCase() : '?';
+            const joinReady = !loading && fullCode.length === 4 && trimmedJoinNick.length >= 2;
+            const joinReadinessRatio = Math.min(1, trimmedJoinNick.length / 2);
+            const codeInvalid = Boolean(preview && !preview.ok && fullCode.length === 4);
+
+            return (
+              <motion.div
+                key="step-join"
+                initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 16, scale: 0.965 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -10, scale: 0.97 }}
+                transition={{ duration: 0.26, ease: [0.16, 1, 0.3, 1] }}
+                className="arcade-surface relative mx-auto w-full max-w-md overflow-hidden rounded-2xl"
               >
-                <ArrowLeft className="h-4 w-4" />
-                <span>Retour</span>
-              </button>
+                {/* One-shot diagonal light sheen on card entrance */}
+                {!prefersReducedMotion && (
+                  <motion.div
+                    aria-hidden="true"
+                    initial={{ x: '-130%', opacity: 0 }}
+                    animate={{ x: '185%', opacity: [0, 0.18, 0] }}
+                    transition={{ duration: 0.72, delay: 0.06, ease: [0.16, 1, 0.3, 1] }}
+                    className="pointer-events-none absolute inset-y-0 left-0 w-1/2 -skew-x-12 bg-gradient-to-r from-transparent via-amber-200/40 to-transparent"
+                  />
+                )}
 
-              <div className="mt-3 sm:mt-4">
-                <h2 className="font-display text-lg font-bold text-white sm:text-xl">
-                  Rejoindre un salon
-                </h2>
-                <p className="mt-1 text-xs text-slate-400">
-                  Saisissez le code à 4 caractères puis votre pseudo
-                </p>
-              </div>
+                {/* Top animated studio hairline */}
+                <motion.div
+                  aria-hidden="true"
+                  initial={prefersReducedMotion ? { scaleX: 1 } : { scaleX: 0 }}
+                  animate={{ scaleX: 1 }}
+                  transition={{ duration: 0.42, ease: [0.16, 1, 0.3, 1] }}
+                  style={{ transformOrigin: 'left' }}
+                  className={`h-[3px] w-full transition-colors duration-200 ${
+                    preview?.ok
+                      ? 'bg-emerald-400'
+                      : codeInvalid
+                        ? 'bg-rose-500'
+                        : 'bg-amber-400'
+                  }`}
+                />
 
-              <form onSubmit={handleJoinSubmit} className="mt-5 space-y-4">
-                <div className="flex justify-center gap-2.5 sm:gap-3">
-                  {codeChars.map((ch, idx) => (
-                    <input
-                      key={idx}
-                      ref={codeRefs[idx]}
-                      type="text"
-                      inputMode="text"
-                      autoFocus={idx === 0}
-                      maxLength={4}
-                      value={ch}
-                      onChange={(e) => handleCodeChange(idx, e.target.value)}
-                      onKeyDown={(e) => handleCodeKeyDown(idx, e)}
-                      aria-label={`Caractère ${idx + 1} du code`}
-                      className={`h-13 w-12 rounded-xl border bg-[#070A10]/90 text-center font-mono text-2xl font-extrabold uppercase transition-all focus:outline-none sm:h-14 sm:w-13 ${
-                        ch
-                          ? 'border-amber-400 text-amber-400'
-                          : 'border-white/15 text-white focus:border-sky-400'
+                {/* Top Console Bar */}
+                <div className="flex items-center justify-between border-b border-white/[0.08] px-5 py-3 sm:px-6">
+                  <button
+                    type="button"
+                    onClick={() => handleSelectStep('choose')}
+                    className="group inline-flex min-h-[34px] items-center gap-1.5 text-xs font-semibold text-slate-400 hover:text-white transition-colors cursor-pointer"
+                  >
+                    <ArrowLeft className="h-4 w-4 transition-transform duration-150 group-hover:-translate-x-0.5" />
+                    <span>Retour</span>
+                  </button>
+                  <span className="font-mono text-xs tabular-nums text-slate-400">
+                    Code {fullCode.length}/4
+                  </span>
+                </div>
+
+                <div className="relative z-10 p-5 sm:p-6">
+                  {/* Header with Studio Door Portal */}
+                  <motion.div
+                    initial={prefersReducedMotion ? false : { opacity: 0, y: 8 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ duration: 0.22, delay: 0.04, ease: [0.16, 1, 0.3, 1] }}
+                    className="flex items-center gap-3.5"
+                  >
+                    <motion.div
+                      animate={
+                        preview?.ok && !prefersReducedMotion
+                          ? { scale: [1, 1.12, 1], rotate: [0, -8, 0] }
+                          : { scale: 1, rotate: 0 }
+                      }
+                      transition={{ duration: 0.38, ease: [0.16, 1, 0.3, 1] }}
+                      className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border transition-colors ${
+                        preview?.ok
+                          ? 'border-emerald-400/45 bg-emerald-400/15 text-emerald-300'
+                          : 'border-amber-400/35 bg-amber-400/12 text-amber-300'
                       }`}
-                    />
-                  ))}
+                    >
+                      <DoorOpen className="h-5 w-5" />
+                    </motion.div>
+
+                    <div className="min-w-0">
+                      <h2 className="font-display text-lg font-extrabold tracking-tight text-white sm:text-xl">
+                        Rejoindre un salon
+                      </h2>
+                      <p className="mt-0.5 text-xs text-slate-400">
+                        Entrez le code à 4 caractères puis votre pseudo
+                      </p>
+                    </div>
+                  </motion.div>
+
+                  <motion.form
+                    onSubmit={handleJoinSubmit}
+                    initial={prefersReducedMotion ? false : { opacity: 0, y: 10 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ duration: 0.24, delay: 0.08, ease: [0.16, 1, 0.3, 1] }}
+                    className="mt-5 space-y-4"
+                  >
+                    {/* 4-Tile Interactive Quiz Code Keypad */}
+                    <div className="rounded-xl border border-white/[0.08] bg-[#070A12]/80 px-3 py-3.5">
+                      <div className="flex items-center justify-center gap-2 sm:gap-3">
+                        {codeChars.map((ch, idx) => (
+                          <React.Fragment key={idx}>
+                            {idx === 2 && (
+                              <span
+                                aria-hidden="true"
+                                className="mx-0.5 h-0.5 w-2 rounded-full bg-white/15"
+                              />
+                            )}
+                            <motion.div
+                              initial={
+                                prefersReducedMotion
+                                  ? false
+                                  : { opacity: 0, y: 10, scale: 0.85 }
+                              }
+                              animate={
+                                preview?.ok && !prefersReducedMotion
+                                  ? { opacity: 1, y: [0, -5, 0], scale: 1 }
+                                  : ch && !prefersReducedMotion
+                                    ? { opacity: 1, y: 0, scale: [0.88, 1.07, 1] }
+                                    : { opacity: 1, y: 0, scale: 1 }
+                              }
+                              transition={
+                                preview?.ok
+                                  ? {
+                                      duration: 0.36,
+                                      delay: prefersReducedMotion ? 0 : idx * 0.045,
+                                      ease: [0.16, 1, 0.3, 1],
+                                    }
+                                  : ch
+                                    ? {
+                                        duration: 0.24,
+                                        ease: [0.16, 1, 0.3, 1],
+                                      }
+                                    : {
+                                        type: 'spring',
+                                        stiffness: 460,
+                                        damping: 20,
+                                        delay: idx * 0.04,
+                                      }
+                              }
+                              className="relative"
+                            >
+                              <input
+                                ref={codeRefs[idx]}
+                                type="text"
+                                inputMode="text"
+                                autoFocus={idx === 0}
+                                maxLength={4}
+                                value={ch}
+                                onChange={(e) => handleCodeChange(idx, e.target.value)}
+                                onKeyDown={(e) => handleCodeKeyDown(idx, e)}
+                                aria-label={`Caractère ${idx + 1} du code`}
+                                placeholder="·"
+                                className={`h-13 w-11 rounded-xl border bg-[#0C101B] text-center font-mono text-2xl font-extrabold uppercase transition-colors placeholder:text-slate-600 focus:outline-none sm:h-14 sm:w-13 ${
+                                  codeInvalid
+                                    ? 'border-rose-500/60 text-rose-300 focus:border-rose-400'
+                                    : ch
+                                      ? preview?.ok
+                                        ? 'border-emerald-400/65 text-emerald-300 focus:border-emerald-400'
+                                        : 'border-amber-400/65 text-[#F6DE9D] focus:border-amber-400'
+                                      : 'border-white/12 text-white focus:border-amber-400'
+                                }`}
+                              />
+                              {ch && (
+                                <span
+                                  aria-hidden="true"
+                                  className={`pointer-events-none absolute inset-x-2 bottom-0.5 h-[2px] rounded-full ${
+                                    codeInvalid
+                                      ? 'bg-rose-400'
+                                      : preview?.ok
+                                        ? 'bg-emerald-400'
+                                        : 'bg-amber-400'
+                                  }`}
+                                />
+                              )}
+                            </motion.div>
+                          </React.Fragment>
+                        ))}
+                      </div>
+
+                      {/* Live Room Check Strip */}
+                      <AnimatePresence mode="wait">
+                        {fullCode.length === 4 && preview?.ok && (
+                          <motion.div
+                            key="join-preview-ok"
+                            initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 4 }}
+                            animate={{ opacity: 1, y: 0 }}
+                            exit={{ opacity: 0, y: -4 }}
+                            transition={{ duration: 0.18 }}
+                            className="mt-3 flex items-center justify-center gap-2 text-xs font-medium text-emerald-300"
+                          >
+                            <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                            <span>
+                              Salon de <strong className="text-white">{preview.hostName}</strong> ·{' '}
+                              <span className="font-mono tabular-nums">{preview.playerCount}</span>{' '}
+                              joueur{(preview.playerCount ?? 0) > 1 ? 's' : ''}
+                            </span>
+                          </motion.div>
+                        )}
+                        {codeInvalid && (
+                          <motion.p
+                            key="join-preview-err"
+                            initial={
+                              prefersReducedMotion ? { opacity: 0 } : { opacity: 0, x: -4 }
+                            }
+                            animate={
+                              prefersReducedMotion
+                                ? { opacity: 1 }
+                                : { opacity: 1, x: [0, -4, 4, -2, 0] }
+                            }
+                            exit={{ opacity: 0 }}
+                            transition={{ duration: 0.28 }}
+                            className="mt-3 text-center text-xs font-medium text-rose-400"
+                          >
+                            Aucune partie active avec ce code
+                          </motion.p>
+                        )}
+                        {fullCode.length === 4 && !preview && (
+                          <motion.p
+                            key="join-preview-wait"
+                            initial={{ opacity: 0 }}
+                            animate={{ opacity: 1 }}
+                            exit={{ opacity: 0 }}
+                            className="mt-3 text-center text-xs text-slate-400"
+                          >
+                            Recherche du salon...
+                          </motion.p>
+                        )}
+                      </AnimatePresence>
+                    </div>
+
+                    {/* Nickname Field with Live Monogram & Readiness Bar */}
+                    <div className="relative overflow-hidden rounded-xl border border-white/15 bg-[#070A12] transition-colors focus-within:border-amber-400">
+                      <div className="relative flex items-center">
+                        <motion.span
+                          key={joinInitials}
+                          initial={prefersReducedMotion ? false : { scale: 0.82, rotate: -6 }}
+                          animate={{ scale: 1, rotate: 0 }}
+                          transition={{ type: 'spring', stiffness: 440, damping: 20 }}
+                          aria-hidden="true"
+                          className={`pointer-events-none absolute left-2.5 flex h-8 w-8 items-center justify-center rounded-lg border font-display text-xs font-extrabold ${
+                            trimmedJoinNick.length >= 2
+                              ? 'border-amber-400/45 bg-amber-400/15 text-amber-300'
+                              : 'border-white/10 bg-white/[0.04] text-slate-400'
+                          }`}
+                        >
+                          {joinInitials}
+                        </motion.span>
+                        <input
+                          ref={joinNickRef}
+                          type="text"
+                          maxLength={20}
+                          value={joinNick}
+                          onChange={(e) => setJoinNick(e.target.value)}
+                          placeholder="Votre pseudo de joueur..."
+                          className="w-full bg-transparent py-3.5 pl-13 pr-14 text-base font-medium text-white placeholder:text-slate-500 focus:outline-none"
+                          required
+                        />
+                        <span className="pointer-events-none absolute right-3.5 font-mono text-[11px] tabular-nums text-slate-500">
+                          {joinNick.length}/20
+                        </span>
+                      </div>
+                      <div
+                        aria-hidden="true"
+                        style={{
+                          transform: `scaleX(${joinReadinessRatio})`,
+                          transformOrigin: 'left',
+                        }}
+                        className={`h-[2px] w-full transition-transform duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] ${
+                          trimmedJoinNick.length >= 2 ? 'bg-amber-400' : 'bg-amber-400/45'
+                        }`}
+                      />
+                    </div>
+
+                    <motion.button
+                      type="submit"
+                      disabled={!joinReady}
+                      initial="rest"
+                      whileHover={joinReady && !prefersReducedMotion ? 'hover' : undefined}
+                      whileTap={joinReady && !prefersReducedMotion ? 'tap' : undefined}
+                      variants={{
+                        rest: { y: 0, scale: 1 },
+                        hover: {
+                          y: -2,
+                          transition: { type: 'spring', stiffness: 420, damping: 20 },
+                        },
+                        tap: { y: 1, scale: 0.98 },
+                      }}
+                      className="launch-btn-amber group relative flex min-h-[50px] w-full items-center justify-center gap-2.5 overflow-hidden rounded-xl px-6 py-3.5 text-base font-extrabold disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer"
+                    >
+                      {joinReady && !prefersReducedMotion && (
+                        <motion.span
+                          aria-hidden="true"
+                          variants={{
+                            rest: { x: '-140%', opacity: 0 },
+                            hover: {
+                              x: '210%',
+                              opacity: [0, 0.36, 0],
+                              transition: { duration: 0.65, ease: [0.16, 1, 0.3, 1] },
+                            },
+                          }}
+                          className="pointer-events-none absolute inset-y-0 left-0 w-1/2 -skew-x-12 bg-gradient-to-r from-transparent via-white/70 to-transparent"
+                        />
+                      )}
+                      <motion.span
+                        variants={{
+                          rest: { rotate: 0, scale: 1 },
+                          hover: {
+                            rotate: -7,
+                            scale: 1.1,
+                            transition: { type: 'spring', stiffness: 440, damping: 17 },
+                          },
+                        }}
+                        className="relative z-10 inline-flex items-center"
+                      >
+                        <DoorOpen className="h-4 w-4" />
+                      </motion.span>
+                      <span className="relative z-10">
+                        {loading ? 'Connexion...' : 'Entrer dans le salon'}
+                      </span>
+                      <motion.span
+                        variants={{
+                          rest: { x: 0 },
+                          hover: {
+                            x: 4,
+                            transition: { type: 'spring', stiffness: 460, damping: 20 },
+                          },
+                        }}
+                        className="relative z-10 inline-flex items-center"
+                      >
+                        <ArrowRight className="h-4 w-4" />
+                      </motion.span>
+                    </motion.button>
+                  </motion.form>
                 </div>
-
-                {preview && preview.ok && (
-                  <p className="text-center text-xs font-medium text-emerald-300">
-                    Salon de <strong>{preview.hostName}</strong> · {preview.playerCount} joueur
-                    {(preview.playerCount ?? 0) > 1 ? 's' : ''}
-                  </p>
-                )}
-                {preview && !preview.ok && (
-                  <p className="text-center text-xs font-medium text-rose-400">
-                    Aucune partie active avec ce code
-                  </p>
-                )}
-
-                <input
-                  ref={joinNickRef}
-                  type="text"
-                  maxLength={20}
-                  value={joinNick}
-                  onChange={(e) => setJoinNick(e.target.value)}
-                  placeholder="Votre pseudo..."
-                  className="w-full rounded-xl border border-white/15 bg-[#070A10]/85 px-4 py-3 text-center text-base font-medium text-white placeholder:text-slate-500 focus:border-sky-400 focus:outline-none"
-                  required
-                />
-
-                <button
-                  type="submit"
-                  disabled={loading || fullCode.length < 4 || joinNick.trim().length < 2}
-                  className="arcade-btn-sky flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl px-6 py-3.5 text-base font-extrabold disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer"
-                >
-                  <span>{loading ? 'Connexion...' : 'Entrer dans le salon'}</span>
-                  <ArrowRight className="h-4 w-4" />
-                </button>
-              </form>
-            </motion.div>
-          )}
+              </motion.div>
+            );
+          })()}
 
           {step === 'streamer' && (
             <motion.div

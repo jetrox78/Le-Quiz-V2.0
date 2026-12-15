@@ -6,6 +6,7 @@ import {
   Globe2,
   GripVertical,
   Lock,
+  Maximize2,
   MessageSquare,
   Trophy,
   Users,
@@ -18,6 +19,7 @@ import { CountryFlag } from './CountryFlag.tsx';
 
 interface OrderGeneralStageProps {
   questionId: string;
+  prompt?: string;
   genreLabel?: string;
   items: Omit<OrderMusicItem, 'rank' | 'metricValue' | 'metricDisplay'>[];
   phase: RoomPhase;
@@ -134,6 +136,7 @@ function buildExampleSequence(count: number): { compact: string; spaced: string 
 
 export function OrderGeneralStage({
   questionId,
+  prompt,
   genreLabel,
   items,
   phase,
@@ -167,6 +170,20 @@ export function OrderGeneralStage({
     () => items.some((i) => i.itemKind === 'country' || Boolean(i.countryCode)),
     [items],
   );
+
+  const orderMetricKind = useMemo<'area' | 'city_pop' | 'country_pop' | 'generic'>(() => {
+    const combined = `${prompt ?? ''} ${genreLabel ?? ''}`.toLowerCase();
+    if (combined.includes('superficie') || combined.includes('plus grand au plus petit')) {
+      return 'area';
+    }
+    if (combined.includes('ville') || combined.includes('plus peuplée')) {
+      return 'city_pop';
+    }
+    if (combined.includes('peuplé') || combined.includes('habitants') || hasCountryItems) {
+      return 'country_pop';
+    }
+    return 'generic';
+  }, [prompt, genreLabel, hasCountryItems]);
 
   useEffect(() => {
     setOrderedIds(items.map((item) => item.id));
@@ -248,13 +265,21 @@ export function OrderGeneralStage({
           </>
         ) : (
           <span className="font-mono text-xs font-semibold text-slate-300">
-            {hasCountryItems ? 'Classement démographique' : 'Classement'}
+            {orderMetricKind === 'area'
+              ? 'Classement par superficie'
+              : hasCountryItems
+                ? 'Classement démographique'
+                : 'Classement'}
           </span>
         )}
       </div>
 
       <span className="inline-flex items-center gap-1.5 font-mono text-[11px] font-semibold text-slate-300">
-        {hasCountryItems && <Users className="h-3.5 w-3.5 text-sky-300" />}
+        {orderMetricKind === 'area' ? (
+          <Maximize2 className="h-3.5 w-3.5 text-sky-300" />
+        ) : (
+          hasCountryItems && <Users className="h-3.5 w-3.5 text-sky-300" />
+        )}
         <span>2 pts par élément bien placé</span>
       </span>
     </div>
@@ -457,7 +482,13 @@ export function OrderGeneralStage({
           }`}
         >
           <ArrowUp className="h-3.5 w-3.5" />
-          {hasCountryItems ? '1. Le plus peuplé' : '1. En tête du classement'}
+          {orderMetricKind === 'area'
+            ? '1. Le plus grand (superficie)'
+            : orderMetricKind === 'city_pop'
+              ? '1. La plus peuplée'
+              : orderMetricKind === 'country_pop'
+                ? '1. Le plus peuplé'
+                : '1. En tête du classement'}
         </span>
         <span className="text-slate-400">
           Glissez les cartes ou utilisez les flèches

@@ -53,6 +53,7 @@ import {
   clearLoginFailures,
   createAdminSessionToken,
   deleteGameHistoryRecord,
+  ensurePostgresQuestionIds,
   getAdminAuthStatus,
   getDeezerRavusIdSet,
   initAdminSchema,
@@ -84,6 +85,11 @@ import {
   warmBlindtestV2Cache,
 } from './server/deezerService.ts';
 import { PROTOTYPE_QUESTIONS } from './src/shared/prototypeQuestions.ts';
+import {
+  allocateUniqueShortId,
+  deriveShortIdFromSeed,
+  ensureUniqueShortIds,
+} from './src/shared/shortId.ts';
 import {
   ALL_BLINDTEST_V2_GENRE_IDS,
   ALL_CATEGORIES,
@@ -387,7 +393,7 @@ function generateId(prefix = 'id'): string {
 }
 
 let postgresQuestions: QuizQuestion[] = [];
-let runtimeFallbackQuestions: QuizQuestion[] = [...PROTOTYPE_QUESTIONS];
+let runtimeFallbackQuestions: QuizQuestion[] = ensureUniqueShortIds([...PROTOTYPE_QUESTIONS]);
 let globalAmbiguousAnswerWords = buildAmbiguousAnswerWords(PROTOTYPE_QUESTIONS);
 let questionBankVersion = 1;
 let deezerCacheVersion = 1;
@@ -412,7 +418,7 @@ function getGlobalQuestionBank(): QuizQuestion[] {
   const betaDefaults = PROTOTYPE_QUESTIONS.filter(
     (q) => q.category === 'Blindtest V2 (Bêta)',
   );
-  return [...betaDefaults, ...postgresQuestions];
+  return ensureUniqueShortIds([...betaDefaults, ...postgresQuestions]);
 }
 
 function getRoomQuestionPool(room: InternalRoom): QuizQuestion[] {
@@ -491,6 +497,7 @@ function filterQuestionsBySettings(
 function sanitizeQuestion(q: QuizQuestion): SanitizedQuestion {
   return {
     id: q.id,
+    shortId: q.shortId ?? deriveShortIdFromSeed(q.id),
     theme: q.theme,
     category: q.category,
     difficulty: normalizeQuestionDifficulty(q.difficulty),
@@ -1281,11 +1288,15 @@ const STATE_COOKIE_BASE = {
 async function startServer() {
   await initAdminSchema();
   const seededCountries = await seedDefaultOrderCountryQuestionsIfNeeded();
+  const backfilledIds = await ensurePostgresQuestionIds();
   const pgLoaded = await loadQuestionsFromPostgres();
-  postgresQuestions = pgLoaded.questions;
+  postgresQuestions = ensureUniqueShortIds(pgLoaded.questions);
   postgresStatus = pgLoaded.status;
   if (seededCountries) {
     console.log('[postgres] Seeded default "Range dans l\'ordre" country questions');
+  }
+  if (backfilledIds > 0) {
+    console.log(`[postgres] Assigned permanent IDs to ${backfilledIds} questions`);
   }
   if (postgresQuestions.length > 0) {
     globalAmbiguousAnswerWords = buildAmbiguousAnswerWords(postgresQuestions);
@@ -1373,6 +1384,24 @@ async function startServer() {
 
   const app = express();
   app.set('trust proxy', 1);
+
+  const LEGACY_REDIRECT_HOSTS = new Set(['lequizz.online', 'www.lequizz.online']);
+  app.use((req, res, next) => {
+    const rawHostHeader = String(req.get('x-forwarded-host') || req.get('host') || '');
+    const primaryHost = rawHostHeader.split(',')[0]?.trim().toLowerCase().replace(/:\d+$/, '') ?? '';
+    if (LEGACY_REDIRECT_HOSTS.has(primaryHost)) {
+      const rawUrl = req.originalUrl || '/';
+      const safePath =
+        rawUrl.startsWith('/') && !rawUrl.startsWith('//') && !rawUrl.startsWith('/\\')
+          ? rawUrl
+          : '/';
+      const status = req.method === 'GET' || req.method === 'HEAD' ? 301 : 308;
+      res.redirect(status, `https://le-quiz.fr${safePath}`);
+      return;
+    }
+    next();
+  });
+
   app.use((_req, res, next) => {
     const origWrite = res.write.bind(res);
     const origEnd = res.end.bind(res);
@@ -1445,7 +1474,7 @@ async function startServer() {
   async function reloadQuestionBankAndBroadcastLobbies() {
     if (postgresStatus.configured) {
       const fresh = await loadQuestionsFromPostgres();
-      postgresQuestions = fresh.questions;
+      postgresQuestions = ensureUniqueShortIds(fresh.questions);
       postgresStatus = fresh.status;
     }
     globalAmbiguousAnswerWords = buildAmbiguousAnswerWords(getGlobalQuestionBank());
@@ -1459,7 +1488,7 @@ async function startServer() {
       return baseBank;
     }
     const baseWithoutProto = baseBank.filter((q) => !q.id.startsWith('proto-btv2-'));
-    return [...baseWithoutProto, ...deezerItems];
+    return ensureUniqueShortIds([...baseWithoutProto, ...deezerItems]);
   }
 
   function filterAdminQuestionsList(
@@ -1473,12 +1502,13 @@ async function startServer() {
     },
   ): QuizQuestion[] {
     const search = typeof params.q === 'string' ? params.q.trim().toLowerCase() : '';
+    const cleanedCodeSearch = search.replace(/^(?:#|id\s*[:·-]?\s*)/i, '').trim();
     const categoryFilter = typeof params.category === 'string' ? params.category.trim() : '';
     const difficultyFilter = typeof params.difficulty === 'string' ? params.difficulty.trim() : '';
     const modeFilter = typeof params.answerMode === 'string' ? params.answerMode.trim() : '';
     const ravusFilter = typeof params.ravus === 'string' ? params.ravus.trim() : '';
 
-    return bank.filter((q) => {
+    const filtered = bank.filter((q) => {
       if (categoryFilter && q.category !== categoryFilter) return false;
       if (difficultyFilter && normalizeQuestionDifficulty(q.difficulty) !== difficultyFilter) {
         return false;
@@ -1487,7 +1517,12 @@ async function startServer() {
       if (ravusFilter === 'only' && !q.isRavus) return false;
       if (ravusFilter === 'exclude' && q.isRavus) return false;
       if (search) {
+        const shortLower = (q.shortId ?? deriveShortIdFromSeed(q.id)).toLowerCase();
+        if (cleanedCodeSearch.length >= 2 && shortLower.includes(cleanedCodeSearch)) {
+          return true;
+        }
         const haystack = [
+          q.shortId ?? '',
           q.id,
           q.prompt,
           q.category,
@@ -1505,6 +1540,16 @@ async function startServer() {
       }
       return true;
     });
+
+    if (cleanedCodeSearch.length >= 2) {
+      filtered.sort((a, b) => {
+        const aExact = (a.shortId ?? '').toLowerCase() === cleanedCodeSearch ? 1 : 0;
+        const bExact = (b.shortId ?? '').toLowerCase() === cleanedCodeSearch ? 1 : 0;
+        return bExact - aExact;
+      });
+    }
+
+    return filtered;
   }
 
   function extractBearerToken(authHeader: string | undefined): string | undefined {
@@ -1713,7 +1758,13 @@ async function startServer() {
     }
 
     const newId = `adm-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
-    const question = buildQuizQuestionFromInput(newId, validated.data);
+    const seenShortIds = new Set(
+      runtimeFallbackQuestions
+        .map((q) => q.shortId)
+        .filter((sid): sid is string => Boolean(sid)),
+    );
+    const shortId = allocateUniqueShortId(newId, seenShortIds);
+    const question = buildQuizQuestionFromInput(newId, validated.data, shortId);
     runtimeFallbackQuestions.unshift(question);
     await reloadQuestionBankAndBroadcastLobbies();
     res.status(201).json({ ok: true, question });
@@ -1756,7 +1807,11 @@ async function startServer() {
       res.status(404).json({ error: 'Question introuvable.' });
       return;
     }
-    const updatedQ = buildQuizQuestionFromInput(questionId, validated.data);
+    const updatedQ = buildQuizQuestionFromInput(
+      questionId,
+      validated.data,
+      runtimeFallbackQuestions[idx].shortId,
+    );
     runtimeFallbackQuestions[idx] = updatedQ;
     await reloadQuestionBankAndBroadcastLobbies();
     res.json({ ok: true, question: updatedQ });

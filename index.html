@@ -3,6 +3,19 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <script>
+      (function () {
+        var host = window.location.hostname.toLowerCase();
+        if (host === 'lequizz.online' || host === 'www.lequizz.online') {
+          window.location.replace(
+            'https://le-quiz.fr' +
+              window.location.pathname +
+              window.location.search +
+              window.location.hash
+          );
+        }
+      })();
+    </script>
     <title>Le Quiz — Quiz multijoueur en ligne</title>
     <meta name="description" content="Créez une partie de quiz en un clic, partagez votre code à 4 caractères et affrontez vos amis ou votre communauté en direct." />
     <meta property="og:title" content="Le Quiz — Quiz multijoueur en ligne" />
