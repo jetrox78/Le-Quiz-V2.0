@@ -18,6 +18,7 @@ import type {
 interface CachedPreviewEntry {
   url: string;
   expiresAt: number;
+  fetchedAt: number;
 }
 
 interface GenreTrackEntry extends DeezerTrackDto {
@@ -43,6 +44,10 @@ interface GenrePlaylistSource {
 }
 
 const PREVIEW_CACHE_TTL_MS = 10 * 60 * 1000;
+const PREVIEW_EXPIRY_SAFETY_MARGIN_MS = 60 * 1000;
+const PREVIEW_REFRESH_COOLDOWN_MS = 8 * 1000;
+const PREVIEW_CACHE_MAX_SIZE = 2500;
+const PREVIEW_CACHE_PRUNE_TARGET = 1800;
 const GENRE_POOL_CACHE_TTL_MS = 30 * 60 * 1000;
 const DEFAULT_ESTIMATED_GENRE_COUNT = 50;
 const DEEZER_API_BASE = 'https://api.deezer.com';
@@ -148,7 +153,7 @@ const SOUNDTRACK_NOISE_RE =
 
 const globalDeezer = globalThis as typeof globalThis & {
   __deezerPreviewCache?: Map<string, CachedPreviewEntry>;
-  __deezerPreviewInFlight?: Map<string, Promise<string | null>>;
+  __deezerPreviewInFlight?: Map<string, Promise<CachedPreviewEntry | null>>;
   __deezerGenrePoolCache?: Map<string, CachedGenrePool>;
   __deezerGenreInFlight?: Map<string, Promise<GenreTrackEntry[]>>;
   __deezerWarmupPromise?: Promise<void> | null;
@@ -161,7 +166,7 @@ const previewUrlCache = (globalDeezer.__deezerPreviewCache ??= new Map<
 
 const previewInFlight = (globalDeezer.__deezerPreviewInFlight ??= new Map<
   string,
-  Promise<string | null>
+  Promise<CachedPreviewEntry | null>
 >());
 
 const genrePoolCache = (globalDeezer.__deezerGenrePoolCache ??= new Map<
@@ -174,16 +179,42 @@ const genreInFlight = (globalDeezer.__deezerGenreInFlight ??= new Map<
   Promise<GenreTrackEntry[]>
 >());
 
+function computePreviewExpiresAt(previewUrl: string, now = Date.now()): number {
+  const fallback = now + PREVIEW_CACHE_TTL_MS;
+  const match =
+    /(?:[?&~]|%3D)exp(?:=|%3D)(\d{9,12})/i.exec(previewUrl) ??
+    /\bexp=(\d{9,12})\b/i.exec(previewUrl);
+  if (!match) return fallback;
+  const expSec = Number(match[1]);
+  if (!Number.isFinite(expSec) || expSec <= 0) return fallback;
+  const safeExpMs = expSec * 1000 - PREVIEW_EXPIRY_SAFETY_MARGIN_MS;
+  if (safeExpMs <= now) {
+    return now + 10_000;
+  }
+  return Math.min(fallback, safeExpMs);
+}
+
+function storeCachedPreviewUrl(trackId: string, previewUrl: string, now = Date.now()): CachedPreviewEntry {
+  prunePreviewCache();
+  const entry: CachedPreviewEntry = {
+    url: previewUrl,
+    expiresAt: computePreviewExpiresAt(previewUrl, now),
+    fetchedAt: now,
+  };
+  previewUrlCache.set(trackId, entry);
+  return entry;
+}
+
 function prunePreviewCache(): void {
-  if (previewUrlCache.size <= 800) return;
+  if (previewUrlCache.size <= PREVIEW_CACHE_MAX_SIZE) return;
   const now = Date.now();
   for (const [key, entry] of previewUrlCache.entries()) {
     if (entry.expiresAt <= now) {
       previewUrlCache.delete(key);
     }
   }
-  if (previewUrlCache.size > 800) {
-    const excess = previewUrlCache.size - 600;
+  if (previewUrlCache.size > PREVIEW_CACHE_MAX_SIZE) {
+    const excess = previewUrlCache.size - PREVIEW_CACHE_PRUNE_TARGET;
     let deleted = 0;
     for (const key of previewUrlCache.keys()) {
       previewUrlCache.delete(key);
@@ -223,11 +254,7 @@ function mapRawTrack(raw: RawDeezerTrack): (DeezerTrackDto & { rank: number }) |
     return null;
   }
 
-  prunePreviewCache();
-  previewUrlCache.set(String(id), {
-    url: preview,
-    expiresAt: Date.now() + PREVIEW_CACHE_TTL_MS,
-  });
+  storeCachedPreviewUrl(String(id), preview);
 
   const titleShort =
     typeof raw.title_short === 'string' && raw.title_short.trim()
@@ -1405,42 +1432,66 @@ export async function getDeezerChartTracks(
   return mapped;
 }
 
-async function resolveFreshPreviewUrl(trackId: string, forceRefresh = false): Promise<string | null> {
-  if (!/^\d+$/.test(trackId)) return null;
-
-  if (!forceRefresh) {
-    const cached = previewUrlCache.get(trackId);
-    if (cached && cached.expiresAt > Date.now()) {
-      return cached.url;
-    }
-    const existingFlight = previewInFlight.get(trackId);
-    if (existingFlight) {
-      return existingFlight;
-    }
-  }
-
-  const run = (async (): Promise<string | null> => {
+async function fetchTrackPreviewFromDeezer(trackId: string): Promise<string | null> {
+  for (let attempt = 0; attempt < 2; attempt += 1) {
     const response = await fetch(`${DEEZER_API_BASE}/track/${trackId}`, {
       headers: { Accept: 'application/json' },
       signal: AbortSignal.timeout(8000),
     });
     if (!response.ok) return null;
 
-    const raw = (await response.json()) as RawDeezerTrack;
+    const raw = (await response.json()) as RawDeezerTrack & {
+      error?: { code?: number; message?: string };
+    };
+    if (raw.error?.code === 4 && attempt === 0) {
+      await new Promise<void>((resolve) => setTimeout(resolve, 450));
+      continue;
+    }
     const preview = typeof raw.preview === 'string' ? raw.preview.trim() : '';
-    if (!preview) return null;
+    return preview || null;
+  }
+  return null;
+}
 
-    prunePreviewCache();
-    previewUrlCache.set(trackId, {
-      url: preview,
-      expiresAt: Date.now() + PREVIEW_CACHE_TTL_MS,
-    });
-    return preview;
+async function resolveFreshPreviewEntry(
+  trackId: string,
+  forceRefresh = false,
+): Promise<CachedPreviewEntry | null> {
+  if (!/^\d+$/.test(trackId)) return null;
+
+  const now = Date.now();
+  const cached = previewUrlCache.get(trackId);
+  if (cached && cached.expiresAt > now) {
+    if (!forceRefresh) {
+      return cached;
+    }
+    // Cooldown anti-tempête : si un autre joueur vient déjà de rafraîchir ce titre,
+    // on renvoie l'URL fraîche sans rappeler l'API Deezer.
+    if (now - cached.fetchedAt < PREVIEW_REFRESH_COOLDOWN_MS) {
+      return cached;
+    }
+  }
+
+  // Déduplication stricte même sur ?fresh=1 : 400 retries simultanés = 1 seul appel Deezer.
+  const existingFlight = previewInFlight.get(trackId);
+  if (existingFlight) {
+    return existingFlight;
+  }
+
+  const run = (async (): Promise<CachedPreviewEntry | null> => {
+    const preview = await fetchTrackPreviewFromDeezer(trackId);
+    if (!preview) {
+      // En cas de quota temporaire Deezer, on préfère renvoyer l'entrée cache encore valide si présente.
+      const fallback = previewUrlCache.get(trackId);
+      if (fallback && fallback.expiresAt > Date.now()) {
+        return fallback;
+      }
+      return null;
+    }
+    return storeCachedPreviewUrl(trackId, preview);
   })();
 
-  if (!forceRefresh) {
-    previewInFlight.set(trackId, run);
-  }
+  previewInFlight.set(trackId, run);
   try {
     return await run;
   } finally {
@@ -1463,14 +1514,22 @@ export async function proxyDeezerPreviewAudio(
 
   try {
     const forceRefresh = req.query.fresh === '1';
-    const previewUrl = await resolveFreshPreviewUrl(trackId, forceRefresh);
-    if (!previewUrl) {
+    const entry = await resolveFreshPreviewEntry(trackId, forceRefresh);
+    if (!entry) {
       res.status(404).send('Extrait Deezer indisponible');
       return;
     }
 
-    res.setHeader('Cache-Control', 'public, max-age=600');
-    res.redirect(302, previewUrl);
+    const remainingSec = Math.max(
+      0,
+      Math.min(600, Math.floor((entry.expiresAt - Date.now()) / 1000)),
+    );
+    if (forceRefresh || remainingSec < 15) {
+      res.setHeader('Cache-Control', 'no-store');
+    } else {
+      res.setHeader('Cache-Control', `public, max-age=${remainingSec}`);
+    }
+    res.redirect(302, entry.url);
   } catch (err) {
     console.error('[deezer] preview redirect error:', err);
     if (!res.headersSent) {

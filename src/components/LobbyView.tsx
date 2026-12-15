@@ -187,9 +187,15 @@ export function LobbyView({
   const [viewMode, setViewMode] = useState<'salon' | 'settings'>('salon');
   const hasSwitchedViewRef = useRef(false);
   const switchViewMode = (next: 'salon' | 'settings') => {
+    if (next === 'settings' && !isHost) return;
     hasSwitchedViewRef.current = true;
     setViewMode(next);
   };
+  useEffect(() => {
+    if (!isHost && viewMode === 'settings') {
+      setViewMode('salon');
+    }
+  }, [isHost, viewMode]);
   const [mobileTab, setMobileTab] = useState<'players' | 'chat'>('players');
   const [copiedCode, setCopiedCode] = useState(false);
   const [codeHover, setCodeHover] = useState(false);
@@ -362,7 +368,7 @@ export function LobbyView({
 
   return (
     <main className="relative z-10 mx-auto w-full min-w-0 max-w-6xl flex-1 px-3.5 py-4 sm:px-6 sm:py-6 lg:py-8">
-      {viewMode === 'salon' ? (
+      {viewMode === 'salon' || !isHost ? (
         <motion.div
           key="lobby-salon"
           initial={
@@ -479,16 +485,18 @@ export function LobbyView({
                         </button>
                       )}
 
-                      <motion.button
-                        type="button"
-                        whileHover={!prefersReducedMotion ? { y: -1 } : undefined}
-                        whileTap={!prefersReducedMotion ? { scale: 0.97 } : undefined}
-                        onClick={() => switchViewMode('settings')}
-                        className="group streamer-btn-secondary inline-flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer sm:w-auto sm:text-sm"
-                      >
-                        <SlidersHorizontal className="h-4 w-4 shrink-0 text-[#ADADB8] transition-transform duration-200 group-hover:rotate-12 group-hover:text-white" />
-                        <span>Catégories & réglages</span>
-                      </motion.button>
+                      {isHost && (
+                        <motion.button
+                          type="button"
+                          whileHover={!prefersReducedMotion ? { y: -1 } : undefined}
+                          whileTap={!prefersReducedMotion ? { scale: 0.97 } : undefined}
+                          onClick={() => switchViewMode('settings')}
+                          className="group streamer-btn-secondary inline-flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer sm:w-auto sm:text-sm"
+                        >
+                          <SlidersHorizontal className="h-4 w-4 shrink-0 text-[#ADADB8] transition-transform duration-200 group-hover:rotate-12 group-hover:text-white" />
+                          <span>Catégories & réglages</span>
+                        </motion.button>
+                      )}
 
                       <button
                         type="button"
@@ -938,40 +946,40 @@ export function LobbyView({
                     </div>
 
                     {/* Main Salon Actions (Single Dominant Primary CTA) */}
-                    <div className="flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-3">
-                      <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
-                        <motion.button
-                          type="button"
-                          whileHover={!prefersReducedMotion ? { y: -1 } : undefined}
-                          whileTap={!prefersReducedMotion ? { scale: 0.97 } : undefined}
-                          onClick={() => switchViewMode('settings')}
-                          className="group inline-flex min-h-[42px] w-full items-center justify-center gap-2 rounded-lg border border-white/[0.12] bg-white/[0.04] px-4 py-2 text-sm font-semibold text-[#EFEFF1] transition-colors hover:border-white/25 hover:bg-white/[0.08] cursor-pointer sm:w-auto whitespace-nowrap shrink-0"
-                        >
-                          <SlidersHorizontal className="h-4 w-4 shrink-0 text-amber-400 transition-transform duration-200 group-hover:rotate-12" />
-                          <span>{isHost ? 'Réglages complets' : 'Voir les réglages'}</span>
-                        </motion.button>
-
-                        {isHost && room.canTestBots && room.code !== 'TEST' && onToggleNormalBots && (
-                          <button
+                    {isHost ? (
+                      <div className="flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-3">
+                        <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
+                          <motion.button
                             type="button"
-                            onClick={onToggleNormalBots}
-                            aria-pressed={Boolean(room.isNormalTestBots)}
-                            title="Ajouter ou retirer 100 bots dans cette partie normale pour tester"
-                            className={`inline-flex min-h-[42px] w-full items-center justify-center gap-2 rounded-lg border px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer sm:w-auto sm:text-sm ${
-                              room.isNormalTestBots
-                                ? 'border-emerald-400/45 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/20'
-                                : 'arcade-btn-secondary'
-                            }`}
+                            whileHover={!prefersReducedMotion ? { y: -1 } : undefined}
+                            whileTap={!prefersReducedMotion ? { scale: 0.97 } : undefined}
+                            onClick={() => switchViewMode('settings')}
+                            className="group inline-flex min-h-[42px] w-full items-center justify-center gap-2 rounded-lg border border-white/[0.12] bg-white/[0.04] px-4 py-2 text-sm font-semibold text-[#EFEFF1] transition-colors hover:border-white/25 hover:bg-white/[0.08] cursor-pointer sm:w-auto whitespace-nowrap shrink-0"
                           >
-                            <Bot className="h-4 w-4 shrink-0" />
-                            <span>
-                              {room.isNormalTestBots ? '100 Bots : Actifs' : 'Mode test : 100 bots'}
-                            </span>
-                          </button>
-                        )}
-                      </div>
+                            <SlidersHorizontal className="h-4 w-4 shrink-0 text-amber-400 transition-transform duration-200 group-hover:rotate-12" />
+                            <span>Réglages complets</span>
+                          </motion.button>
 
-                      {isHost ? (
+                          {room.canTestBots && room.code !== 'TEST' && onToggleNormalBots && (
+                            <button
+                              type="button"
+                              onClick={onToggleNormalBots}
+                              aria-pressed={Boolean(room.isNormalTestBots)}
+                              title="Ajouter ou retirer 100 bots dans cette partie normale pour tester"
+                              className={`inline-flex min-h-[42px] w-full items-center justify-center gap-2 rounded-lg border px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer sm:w-auto sm:text-sm ${
+                                room.isNormalTestBots
+                                  ? 'border-emerald-400/45 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/20'
+                                  : 'arcade-btn-secondary'
+                              }`}
+                            >
+                              <Bot className="h-4 w-4 shrink-0" />
+                              <span>
+                                {room.isNormalTestBots ? '100 Bots : Actifs' : 'Mode test : 100 bots'}
+                              </span>
+                            </button>
+                          )}
+                        </div>
+
                         <motion.button
                           type="button"
                           disabled={starting || loadedQuestionCount === 0}
@@ -999,12 +1007,14 @@ export function LobbyView({
                             </>
                           )}
                         </motion.button>
-                      ) : (
+                      </div>
+                    ) : (
+                      <div className="flex items-center justify-center sm:justify-end">
                         <p className="text-center text-xs text-slate-300 sm:text-right">
                           En attente de <strong className="text-amber-400">{hostNickname}</strong>…
                         </p>
-                      )}
-                    </div>
+                      </div>
+                    )}
                   </div>
                 </div>
 
@@ -1146,25 +1156,41 @@ export function LobbyView({
                     )}
                   </div>
 
-                  {/* Categories & Difficulty shortcut */}
-                  <button
-                    type="button"
-                    onClick={() => switchViewMode('settings')}
-                    className="group flex min-w-0 items-center justify-between gap-3 px-4 py-3 text-left transition-colors hover:bg-white/[0.03] cursor-pointer sm:px-6"
-                  >
-                    <div className="min-w-0">
-                      <span className="block truncate text-xs font-semibold text-[#EFEFF1]">
-                        {selectedSet.size}/{totalKnownCategories} catégories
-                        {localSettings.ravusMode && (
-                          <span className="ml-1.5 text-amber-400">· Mode Ravus</span>
-                        )}
-                      </span>
-                      <span className="block truncate text-[11px] text-slate-400">
-                        {difficultySummary}
-                      </span>
+                  {/* Categories & Difficulty summary (clickable shortcut for host only) */}
+                  {isHost ? (
+                    <button
+                      type="button"
+                      onClick={() => switchViewMode('settings')}
+                      className="group flex min-w-0 items-center justify-between gap-3 px-4 py-3 text-left transition-colors hover:bg-white/[0.03] cursor-pointer sm:px-6"
+                    >
+                      <div className="min-w-0">
+                        <span className="block truncate text-xs font-semibold text-[#EFEFF1]">
+                          {selectedSet.size}/{totalKnownCategories} catégories
+                          {localSettings.ravusMode && (
+                            <span className="ml-1.5 text-amber-400">· Mode Ravus</span>
+                          )}
+                        </span>
+                        <span className="block truncate text-[11px] text-slate-400">
+                          {difficultySummary}
+                        </span>
+                      </div>
+                      <ChevronRight className="h-4 w-4 shrink-0 text-slate-400 transition-transform duration-150 group-hover:translate-x-0.5 group-hover:text-amber-400" />
+                    </button>
+                  ) : (
+                    <div className="flex min-w-0 items-center justify-between gap-3 px-4 py-3 text-left sm:px-6">
+                      <div className="min-w-0">
+                        <span className="block truncate text-xs font-semibold text-[#EFEFF1]">
+                          {selectedSet.size}/{totalKnownCategories} catégories
+                          {localSettings.ravusMode && (
+                            <span className="ml-1.5 text-amber-400">· Mode Ravus</span>
+                          )}
+                        </span>
+                        <span className="block truncate text-[11px] text-slate-400">
+                          {difficultySummary}
+                        </span>
+                      </div>
                     </div>
-                    <ChevronRight className="h-4 w-4 shrink-0 text-slate-400 transition-transform duration-150 group-hover:translate-x-0.5 group-hover:text-amber-400" />
-                  </button>
+                  )}
                 </div>
               </section>
             )}

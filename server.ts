@@ -1163,7 +1163,11 @@ function buildRoomState(
     payload.useCustomBankOnly = room.useCustomBankOnly;
     if (stats) {
       payload.availableQuestionsCount = stats.matchingCount;
-      if (sendLobbyCounts) {
+      const includeHostOnlyCounts =
+        sendLobbyCounts &&
+        (room.mode === 'streamer' ||
+          Boolean(options?.forPlayerId && hostPlayer && hostPlayer.id === options.forPlayerId));
+      if (includeHostOnlyCounts) {
         payload.ravusQuestionsCount = stats.ravusQuestionsCount;
         payload.categoryCounts = stats.categoryCounts;
         payload.blindtestV2GenreCounts = stats.blindtestV2GenreCounts;
@@ -1445,6 +1449,47 @@ async function startServer() {
     const recipients = io.sockets.adapter.rooms.get(roomCode)?.size ?? 0;
     recordWsOutbound(event, payload, recipients);
     io.to(roomCode).emit(event, payload);
+  }
+
+  function emitToRoomExcept(
+    roomCode: string,
+    excludeSocketId: string | undefined,
+    event: string,
+    payload: unknown,
+  ) {
+    if (!excludeSocketId) {
+      emitToRoom(roomCode, event, payload);
+      return;
+    }
+    const roomSockets = io.sockets.adapter.rooms.get(roomCode);
+    const total = roomSockets?.size ?? 0;
+    const recipients = roomSockets?.has(excludeSocketId) ? Math.max(0, total - 1) : total;
+    if (recipients <= 0) return;
+    recordWsOutbound(event, payload, recipients);
+    io.to(roomCode).except(excludeSocketId).emit(event, payload);
+  }
+
+  function getConnectedHostSocket(room: InternalRoom) {
+    for (const p of room.players.values()) {
+      if (p.isHost && p.connected && p.socketId) {
+        const sock = io.sockets.sockets.get(p.socketId);
+        if (sock) return sock;
+      }
+    }
+    return null;
+  }
+
+  function emitHostLobbyCounts(room: InternalRoom) {
+    if (room.phase !== 'LOBBY') return;
+    const hostSock = getConnectedHostSocket(room);
+    if (!hostSock) return;
+    const stats = getCachedQuestionStats(room);
+    emitToSocket(hostSock, 'room:settings', {
+      ravusQuestionsCount: stats.ravusQuestionsCount,
+      categoryCounts: stats.categoryCounts,
+      blindtestV2GenreCounts: stats.blindtestV2GenreCounts,
+      difficultyCounts: stats.difficultyCounts,
+    });
   }
 
   function emitToSocket(targetSocket: { emit: (ev: string, p: unknown) => void }, event: string, payload: unknown) {
@@ -2509,6 +2554,9 @@ async function startServer() {
         .join(',');
     }
     emitToRoom(room.code, 'room:state', state);
+    if (room.phase === 'LOBBY' && room.mode !== 'streamer') {
+      emitHostLobbyCounts(room);
+    }
   }
 
   function scheduleThrottledBroadcast(room: InternalRoom) {
@@ -2776,40 +2824,46 @@ async function startServer() {
       ? JSON.stringify(stats.difficultyCounts)
       : (prevMeta?.diffCountsSig ?? '');
 
-    const payload: RoomSettingsUpdatePayload = {};
-    let hasChanges = false;
+    const sharedPayload: RoomSettingsUpdatePayload = {};
+    const hostPayload: RoomSettingsUpdatePayload = {};
+    let hasSharedChanges = false;
+    let hasHostOnlyChanges = false;
 
     if (settingsPatch) {
-      payload.settingsPatch = settingsPatch;
-      hasChanges = true;
+      sharedPayload.settingsPatch = settingsPatch;
+      hostPayload.settingsPatch = settingsPatch;
+      hasSharedChanges = true;
     }
     if (!prevMeta || prevMeta.customBankCount !== room.customQuestions.length) {
-      payload.customBankCount = room.customQuestions.length;
-      hasChanges = true;
+      sharedPayload.customBankCount = room.customQuestions.length;
+      hostPayload.customBankCount = room.customQuestions.length;
+      hasSharedChanges = true;
     }
     if (!prevMeta || prevMeta.useCustomBankOnly !== room.useCustomBankOnly) {
-      payload.useCustomBankOnly = room.useCustomBankOnly;
-      hasChanges = true;
+      sharedPayload.useCustomBankOnly = room.useCustomBankOnly;
+      hostPayload.useCustomBankOnly = room.useCustomBankOnly;
+      hasSharedChanges = true;
     }
     if (!prevMeta || prevMeta.availableQuestionsCount !== stats.matchingCount) {
-      payload.availableQuestionsCount = stats.matchingCount;
-      hasChanges = true;
+      sharedPayload.availableQuestionsCount = stats.matchingCount;
+      hostPayload.availableQuestionsCount = stats.matchingCount;
+      hasSharedChanges = true;
     }
     if (!prevMeta || prevMeta.ravusQuestionsCount !== stats.ravusQuestionsCount) {
-      payload.ravusQuestionsCount = stats.ravusQuestionsCount;
-      hasChanges = true;
+      hostPayload.ravusQuestionsCount = stats.ravusQuestionsCount;
+      hasHostOnlyChanges = true;
     }
     if (includeCounts && (!prevMeta || prevMeta.catCountsSig !== nextCatCountsSig)) {
-      payload.categoryCounts = stats.categoryCounts;
-      payload.blindtestV2GenreCounts = stats.blindtestV2GenreCounts;
-      hasChanges = true;
+      hostPayload.categoryCounts = stats.categoryCounts;
+      hostPayload.blindtestV2GenreCounts = stats.blindtestV2GenreCounts;
+      hasHostOnlyChanges = true;
     }
     if (includeCounts && (!prevMeta || prevMeta.diffCountsSig !== nextDiffCountsSig)) {
-      payload.difficultyCounts = stats.difficultyCounts;
-      hasChanges = true;
+      hostPayload.difficultyCounts = stats.difficultyCounts;
+      hasHostOnlyChanges = true;
     }
 
-    if (!hasChanges) return;
+    if (!hasSharedChanges && !hasHostOnlyChanges) return;
 
     room.lastBroadcastSettings = cloneRoomSettings(room.settings);
     room.lastBroadcastSettingsMeta = {
@@ -2821,7 +2875,18 @@ async function startServer() {
       diffCountsSig: nextDiffCountsSig,
     };
 
-    emitToRoom(room.code, 'room:settings', payload);
+    if (room.mode === 'streamer') {
+      emitToRoom(room.code, 'room:settings', hostPayload);
+      return;
+    }
+
+    const hostSock = getConnectedHostSocket(room);
+    if (hostSock) {
+      emitToSocket(hostSock, 'room:settings', hostPayload);
+    }
+    if (hasSharedChanges) {
+      emitToRoomExcept(room.code, hostSock?.id, 'room:settings', sharedPayload);
+    }
   }
 
   function broadcastSettingsUpdate(room: InternalRoom, includeCounts = true) {
@@ -4607,6 +4672,7 @@ async function startServer() {
         }
       }
       if (room.phase === 'LOBBY') {
+        emitHostLobbyCounts(room);
         scheduleLobbyPresenceBroadcast(room);
       } else {
         emitRevealOrFinishedPlayersDelta(room);
