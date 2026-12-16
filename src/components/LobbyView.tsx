@@ -42,6 +42,7 @@ const DEFAULT_FALLBACK_SETTINGS: RoomSettings = {
   questionCount: 15,
   timePerQuestion: 20,
   mediaTimeSec: 25,
+  orderTimeSec: 60,
   speedBonus: true,
   advanceMode: 'auto',
   freeTextTolerance: 'permissive',
@@ -587,7 +588,7 @@ export function LobbyView({
                       <div className="min-w-0">
                         <span className="block text-xs font-semibold text-[#EFEFF1]">Chrono</span>
                         <span className="font-mono text-[11px] tabular-nums text-[#9E9EAD]">
-                          Média {localSettings.mediaTimeSec}s
+                          Média {localSettings.mediaTimeSec}s · Ordre {localSettings.orderTimeSec ?? 60}s
                         </span>
                       </div>
                       <div className="flex shrink-0 items-center gap-1.5">
@@ -1093,7 +1094,7 @@ export function LobbyView({
                     <div className="min-w-0">
                       <span className="block text-xs font-semibold text-[#EFEFF1]">Chrono</span>
                       <span className="font-mono text-[11px] tabular-nums text-slate-400">
-                        Média {localSettings.mediaTimeSec} s
+                        Média {localSettings.mediaTimeSec} s · Ordre {localSettings.orderTimeSec ?? 60} s
                       </span>
                     </div>
                     {isHost ? (

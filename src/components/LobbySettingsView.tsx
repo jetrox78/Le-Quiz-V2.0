@@ -6,6 +6,7 @@ import {
   Gauge,
   Hash,
   LayoutGrid,
+  ListOrdered,
   Minus,
   Play,
   Plus,
@@ -1534,6 +1535,74 @@ export function LobbySettingsView({
                       prefersReducedMotion={prefersReducedMotion}
                       disabled={!isHost}
                       onChange={(v) => onQueueUpdate({ mediaTimeSec: v })}
+                    />
+                  </div>
+                </div>
+
+                {/* Temps question « Range dans l'ordre » */}
+                <div className="flex flex-col gap-2.5 px-3.5 py-3.5 transition-colors hover:bg-white/[0.015] sm:flex-row sm:items-center sm:justify-between sm:gap-3 sm:px-5">
+                  <div className="flex min-w-0 flex-1 items-center gap-3">
+                    <span
+                      className={`hidden h-8 w-8 shrink-0 items-center justify-center rounded-lg border sm:flex ${
+                        isStreamerMode
+                          ? 'border-[#9146FF]/25 bg-[#9146FF]/10 text-[#C49BFF]'
+                          : 'border-white/10 bg-white/[0.04] text-amber-300'
+                      }`}
+                    >
+                      <ListOrdered className="h-4 w-4" />
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <p className="text-sm font-bold text-white">Temps « Range dans l’ordre »</p>
+                      <div className="mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                        <p className="text-xs text-slate-400">
+                          Temps dédié aux questions de classement
+                        </p>
+                        <div className="hidden h-1 w-16 overflow-hidden rounded-full bg-white/[0.07] md:block">
+                          <div
+                            style={{
+                              transform: `scaleX(${Math.min(1, (localSettings.orderTimeSec ?? 60) / 180)})`,
+                            }}
+                            className={`h-full w-full origin-left rounded-full transition-transform duration-150 ease-[cubic-bezier(0.16,1,0.3,1)] ${
+                              isStreamerMode ? 'bg-[#9146FF]' : 'bg-amber-400'
+                            }`}
+                          />
+                        </div>
+                      </div>
+                      <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                        {[30, 45, 60, 90, 120].map((presetSec) => {
+                          const active = (localSettings.orderTimeSec ?? 60) === presetSec;
+                          return (
+                            <button
+                              key={presetSec}
+                              type="button"
+                              disabled={!isHost}
+                              onClick={() => onQueueUpdate({ orderTimeSec: presetSec })}
+                              className={`rounded-md border px-2 py-0.5 font-mono text-[11px] font-semibold tabular-nums transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-45 ${
+                                active
+                                  ? isStreamerMode
+                                    ? 'border-[#9146FF]/60 bg-[#9146FF]/20 text-[#DDD6FE]'
+                                    : 'border-amber-400/55 bg-amber-400/15 text-amber-200'
+                                  : 'border-white/10 bg-white/[0.03] text-slate-400 hover:border-white/25 hover:text-white'
+                              }`}
+                            >
+                              {presetSec}s
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="self-end sm:self-auto">
+                    <StepperControl
+                      value={localSettings.orderTimeSec ?? 60}
+                      unit="sec"
+                      min={10}
+                      max={180}
+                      step={5}
+                      accent={isStreamerMode ? 'purple' : 'amber'}
+                      prefersReducedMotion={prefersReducedMotion}
+                      disabled={!isHost}
+                      onChange={(v) => onQueueUpdate({ orderTimeSec: v })}
                     />
                   </div>
                 </div>

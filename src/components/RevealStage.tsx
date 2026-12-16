@@ -417,7 +417,13 @@ export const RevealStage = React.memo(function RevealStage({
   }, [reveal.optionCounts]);
 
   const fastest = reveal.fastestResponder ?? null;
-  const maxQuestionMs = Math.max(1000, (room.settings?.timePerQuestion ?? 20) * 1000);
+  const effectiveRevealTimeSec =
+    question?.answerMode === 'order'
+      ? (room.settings?.orderTimeSec ?? 60)
+      : question?.mediaType === 'audio' || question?.mediaType === 'video'
+        ? (room.settings?.mediaTimeSec ?? 25)
+        : (room.settings?.timePerQuestion ?? 20);
+  const maxQuestionMs = Math.max(1000, effectiveRevealTimeSec * 1000);
 
   const animatedMyPoints = useAnimatedNumber(
     myRevealResult?.pointsEarned ?? 0,

@@ -710,7 +710,13 @@ export function GameView({
                 questionStartedAt={room.questionStartedAt}
                 questionEndsAt={room.questionEndsAt}
                 serverTime={room.serverTime}
-                defaultTimeSec={room.settings?.timePerQuestion ?? 20}
+                defaultTimeSec={
+                  question?.answerMode === 'order'
+                    ? (room.settings?.orderTimeSec ?? 60)
+                    : question?.mediaType === 'audio' || question?.mediaType === 'video'
+                      ? (room.settings?.mediaTimeSec ?? 25)
+                      : (room.settings?.timePerQuestion ?? 20)
+                }
                 isStreamerMode={isStreamerMode}
                 isMobilePerf={isMobilePerf}
                 prefersReducedMotion={prefersReducedMotion}
@@ -726,7 +732,13 @@ export function GameView({
             questionStartedAt={room.questionStartedAt}
             questionEndsAt={room.questionEndsAt}
             serverTime={room.serverTime}
-            defaultTimeSec={room.settings?.timePerQuestion ?? 20}
+            defaultTimeSec={
+              question?.answerMode === 'order'
+                ? (room.settings?.orderTimeSec ?? 60)
+                : question?.mediaType === 'audio' || question?.mediaType === 'video'
+                  ? (room.settings?.mediaTimeSec ?? 25)
+                  : (room.settings?.timePerQuestion ?? 20)
+            }
             isStreamerMode={isStreamerMode}
             isMobilePerf={isMobilePerf}
           />

@@ -382,6 +382,7 @@ export interface RoomSettings {
   questionCount: number;
   timePerQuestion: number;
   mediaTimeSec: number;
+  orderTimeSec?: number;
   speedBonus: boolean;
   advanceMode: AdvanceMode;
   freeTextTolerance: FreeTextTolerance;

@@ -2769,6 +2769,10 @@ async function startServer() {
       patch.mediaTimeSec = next.mediaTimeSec;
       changed = true;
     }
+    if (prev.orderTimeSec !== next.orderTimeSec) {
+      patch.orderTimeSec = next.orderTimeSec;
+      changed = true;
+    }
     if (prev.speedBonus !== next.speedBonus) {
       patch.speedBonus = next.speedBonus;
       changed = true;
@@ -4085,7 +4089,7 @@ async function startServer() {
     const isMediaQ = activeQ.mediaType === 'audio' || activeQ.mediaType === 'video';
     const effectiveSec =
       activeQ.answerMode === 'order'
-        ? 60
+        ? Math.max(10, Math.min(180, Math.round(room.settings.orderTimeSec ?? 60)))
         : activeQ.answerMode === 'map'
           ? Math.max(20, room.settings.timePerQuestion)
           : isMediaQ
@@ -4473,6 +4477,7 @@ async function startServer() {
         questionCount: 10,
         timePerQuestion: 15,
         mediaTimeSec: 20,
+        orderTimeSec: 60,
         speedBonus: true,
         advanceMode: 'auto',
         freeTextTolerance: 'permissive',
@@ -4875,6 +4880,7 @@ async function startServer() {
             questionCount: 10,
             timePerQuestion: 15,
             mediaTimeSec: 25,
+            orderTimeSec: 60,
             speedBonus: true,
             advanceMode: 'auto',
             freeTextTolerance: 'permissive',
@@ -4982,6 +4988,7 @@ async function startServer() {
             questionCount: 10,
             timePerQuestion: 25,
             mediaTimeSec: 30,
+            orderTimeSec: 60,
             speedBonus: true,
             advanceMode: 'manual',
             freeTextTolerance: 'permissive',
@@ -5338,6 +5345,9 @@ async function startServer() {
       }
       if (typeof partial.mediaTimeSec === 'number') {
         room.settings.mediaTimeSec = Math.max(5, Math.min(120, Math.round(partial.mediaTimeSec)));
+      }
+      if (typeof partial.orderTimeSec === 'number') {
+        room.settings.orderTimeSec = Math.max(10, Math.min(180, Math.round(partial.orderTimeSec)));
       }
       if (typeof partial.speedBonus === 'boolean') {
         room.settings.speedBonus = partial.speedBonus;
