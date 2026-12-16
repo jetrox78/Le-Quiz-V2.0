@@ -13,12 +13,14 @@ import {
   Volume1,
   Volume2,
   VolumeX,
+  X,
 } from 'lucide-react';
 import { motion, useReducedMotion } from 'motion/react';
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { BLINDTEST_V2_GENRES } from '../shared/types.ts';
 import type { OrderMusicItem, OrderRevealResult, RoomPhase } from '../shared/types.ts';
 import { getPersistentMediaAudio } from '../utils/mediaAudioUnlock.ts';
+import { useProgressiveOrderReveal } from '../utils/useProgressiveOrderReveal.ts';
 import { useSmoothSortable } from '../utils/useSmoothSortable.ts';
 
 interface OrderMusicStageProps {
@@ -31,6 +33,7 @@ interface OrderMusicStageProps {
   hideChoiceLive?: boolean;
   revealOrderResults?: OrderRevealResult[];
   mySubmittedOrderIds?: string[];
+  onLocalDraftChange?: (questionId: string, orderedIds: string[]) => void;
   onUpdateDraft: (questionId: string, orderedIds: string[]) => void;
   onSubmitOrder: (orderedIds: string[]) => void;
 }
@@ -117,6 +120,7 @@ function TrackMiniPlayer({
   progressRatio,
   elapsedSec,
   reducedMotion,
+  compact = false,
   onToggle,
 }: {
   trackId: string;
@@ -126,6 +130,7 @@ function TrackMiniPlayer({
   progressRatio: number;
   elapsedSec: number;
   reducedMotion: boolean;
+  compact?: boolean;
   onToggle: () => void;
 }) {
   const radius = 20;
@@ -143,7 +148,9 @@ function TrackMiniPlayer({
       }}
       aria-label={isPlaying ? `Mettre en pause ${title}` : `Écouter un extrait de ${title}`}
       title={isPlaying ? 'Mettre en pause' : 'Écouter un extrait (30s)'}
-      className={`group/player relative flex shrink-0 items-center gap-2 rounded-xl border px-2 py-1.5 transition-all cursor-pointer ${
+      className={`group/player relative flex shrink-0 items-center gap-2 rounded-xl border transition-all cursor-pointer ${
+        compact ? 'px-1.5 py-1' : 'px-2 py-1.5'
+      } ${
         isPlaying
           ? 'border-[#E6C56F]/65 bg-[#1D222F] shadow-[0_4px_12px_rgba(0,0,0,0.65)]'
           : 'border-white/12 bg-[#0A0D15]/90 hover:border-[#D6BE86]/45 hover:bg-[#141926]'
@@ -218,6 +225,7 @@ function TrackMiniPlayer({
       </div>
 
       {/* Equalizer bars + mini time */}
+      {!compact && (
       <div className="hidden min-w-[44px] flex-col items-start justify-center sm:flex">
         <div className="flex h-4 items-end gap-[2.5px]" aria-hidden="true">
           {EQ_BARS.map((bar, idx) =>
@@ -257,6 +265,7 @@ function TrackMiniPlayer({
           {isPlaying ? formatSec(elapsedSec) : 'Écouter'}
         </span>
       </div>
+      )}
     </button>
   );
 }
@@ -431,6 +440,7 @@ export const OrderMusicStage = memo(function OrderMusicStage({
   streamerMode = false,
   revealOrderResults,
   mySubmittedOrderIds,
+  onLocalDraftChange,
   onUpdateDraft,
   onSubmitOrder,
 }: OrderMusicStageProps) {
@@ -447,6 +457,7 @@ export const OrderMusicStage = memo(function OrderMusicStage({
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const activeTrackRef = useRef<{ id: string; url: string; retriedFresh: boolean } | null>(null);
   const draftTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingFlushRef = useRef<{ questionId: string; orderedIds: string[] } | null>(null);
   const [playingId, setPlayingId] = useState<string | null>(null);
   const [progressRatio, setProgressRatio] = useState(0);
   const [elapsedSec, setElapsedSec] = useState(0);
@@ -472,6 +483,24 @@ export const OrderMusicStage = memo(function OrderMusicStage({
 
   const exampleSeq = useMemo(() => buildExampleSequence(items.length), [items.length]);
 
+  const comparedOrder = useMemo(() => {
+    if (!revealOrderResults || revealOrderResults.length === 0) return undefined;
+    if (mySubmittedOrderIds && mySubmittedOrderIds.length === revealOrderResults.length) {
+      return mySubmittedOrderIds;
+    }
+    return hasInteracted ? orderedIds : undefined;
+  }, [revealOrderResults, mySubmittedOrderIds, hasInteracted, orderedIds]);
+
+  const { revealedCount, activeIndex, liveCorrectCount, isComplete, skipReveal } =
+    useProgressiveOrderReveal({
+      enabled: phase === 'REVEAL' && Boolean(revealOrderResults && revealOrderResults.length > 0),
+      questionId,
+      revealOrderResults,
+      comparedOrder,
+      prefersReducedMotion,
+      muteStepSfx: Boolean(playingId),
+    });
+
   const effectiveVolume = muted ? 0 : volume;
   const volumePct = Math.round(effectiveVolume * 100);
 
@@ -483,6 +512,7 @@ export const OrderMusicStage = memo(function OrderMusicStage({
     setProgressRatio(0);
     setElapsedSec(0);
     activeTrackRef.current = null;
+    pendingFlushRef.current = null;
     if (draftTimerRef.current) {
       clearTimeout(draftTimerRef.current);
       draftTimerRef.current = null;
@@ -552,7 +582,15 @@ export const OrderMusicStage = memo(function OrderMusicStage({
     audio.addEventListener('error', onError);
 
     return () => {
-      if (draftTimerRef.current) clearTimeout(draftTimerRef.current);
+      if (draftTimerRef.current) {
+        clearTimeout(draftTimerRef.current);
+        draftTimerRef.current = null;
+      }
+      if (pendingFlushRef.current) {
+        const pending = pendingFlushRef.current;
+        pendingFlushRef.current = null;
+        onUpdateDraft(pending.questionId, pending.orderedIds);
+      }
       audio.pause();
       audio.removeEventListener('timeupdate', onTimeUpdate);
       audio.removeEventListener('ended', onEnded);
@@ -563,7 +601,7 @@ export const OrderMusicStage = memo(function OrderMusicStage({
       audio.load();
       audioRef.current = null;
     };
-  }, []);
+  }, [onUpdateDraft]);
 
   // Sync global volume & mute to active audio element
   useEffect(() => {
@@ -642,17 +680,21 @@ export const OrderMusicStage = memo(function OrderMusicStage({
   };
 
   const queueDraftSync = (nextIds: string[], immediate = false) => {
+    onLocalDraftChange?.(questionId, nextIds);
     if (draftTimerRef.current) {
       clearTimeout(draftTimerRef.current);
       draftTimerRef.current = null;
     }
     if (immediate) {
+      pendingFlushRef.current = null;
       onUpdateDraft(questionId, nextIds);
       return;
     }
+    pendingFlushRef.current = { questionId, orderedIds: nextIds };
     draftTimerRef.current = setTimeout(() => {
+      pendingFlushRef.current = null;
       onUpdateDraft(questionId, nextIds);
-    }, 650);
+    }, 350);
   };
 
   const handleReorder = (nextIds: string[]) => {
@@ -692,6 +734,8 @@ export const OrderMusicStage = memo(function OrderMusicStage({
       clearTimeout(draftTimerRef.current);
       draftTimerRef.current = null;
     }
+    pendingFlushRef.current = null;
+    onLocalDraftChange?.(questionId, orderedIds);
     onSubmitOrder(orderedIds);
   };
 
@@ -782,127 +826,494 @@ export const OrderMusicStage = memo(function OrderMusicStage({
     </div>
   );
 
-  // REVEAL VIEW: Official #1 -> #5 Deezer All-Time Ranking with popularity bars & personal diff
+  // REVEAL VIEW: Progressive step-by-step "Ta réponse" vs "Classement officiel" with playable audio & popularity bars
   if (phase === 'REVEAL' && revealOrderResults && revealOrderResults.length > 0) {
     const maxRank = Math.max(...revealOrderResults.map((r) => r.rank || 1), 1);
-    const comparedOrder = mySubmittedOrderIds ?? (hasInteracted ? orderedIds : undefined);
+    const officialById = new Map(revealOrderResults.map((r) => [r.id, r]));
+    const totalCount = revealOrderResults.length;
+    const allGood = liveCorrectCount === totalCount;
 
     return (
-      <div className="mt-1 space-y-2.5">
+      <div className="mt-1 space-y-3">
         {topHeaderBar}
 
-        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-          <span className="inline-flex items-center gap-1.5 font-mono font-bold uppercase tracking-wider text-[#EAD08C]">
-            <Trophy className="h-3.5 w-3.5" />
-            Classement officiel All-Time {genreLabel ? `· ${genreLabel}` : ''}
-          </span>
-          <span className="font-mono text-[11px] text-slate-400">
-            2 pts par musique bien placée
-          </span>
-        </div>
-
-        <div className="space-y-1.5">
-          {revealOrderResults.map((entry, idx) => {
-            const mySlotIdx = comparedOrder ? comparedOrder.indexOf(entry.id) : -1;
-            const isExactMatch = mySlotIdx === idx;
-            const popRatio = Math.max(0.14, Math.min(1, entry.rank / maxRank));
-            const isPlaying = playingId === entry.id;
-            const originalNum = originalNumberById.get(entry.id);
-
-            return (
-              <motion.div
-                key={entry.id}
-                initial={prefersReducedMotion ? false : { opacity: 0, y: 6 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ duration: 0.22, delay: prefersReducedMotion ? 0 : idx * 0.05 }}
-                className={`relative overflow-hidden rounded-xl border p-2.5 sm:p-3 ${
-                  isExactMatch
-                    ? 'border-emerald-400/50 bg-[#0F1E1A]/90'
-                    : 'border-white/12 bg-[#0D111A]/90'
+        {/* Calm Live Score Strip */}
+        <div
+          className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3.5 py-2 ${
+            streamerMode
+              ? 'border-[#9146FF]/30 bg-[#141022]'
+              : 'border-white/10 bg-[#0D121D]'
+          }`}
+        >
+          {comparedOrder ? (
+            <>
+              <div className="flex flex-wrap items-center gap-2.5">
+                <span className="font-display text-sm font-bold text-white sm:text-base">
+                  {!isComplete
+                    ? `Correction · ${revealedCount}/${totalCount}`
+                    : allGood
+                      ? `Sans-faute · ${liveCorrectCount}/${totalCount}`
+                      : `${liveCorrectCount}/${totalCount} bien placée${liveCorrectCount > 1 ? 's' : ''}`}
+                </span>
+                {!isComplete && (
+                  <button
+                    type="button"
+                    onClick={skipReveal}
+                    className="rounded-md border border-white/15 bg-white/[0.06] px-2.5 py-0.5 text-xs font-semibold text-slate-200 transition-colors hover:bg-white/[0.12] cursor-pointer"
+                  >
+                    Tout afficher
+                  </button>
+                )}
+              </div>
+              <span
+                className={`font-mono text-xs font-extrabold tabular-nums transition-colors duration-300 sm:text-sm ${
+                  !isComplete
+                    ? 'text-slate-200'
+                    : allGood
+                      ? 'text-emerald-300'
+                      : liveCorrectCount > 0
+                        ? 'text-amber-300'
+                        : 'text-rose-300'
                 }`}
               >
-                <div className="flex flex-wrap items-center justify-between gap-2.5 sm:flex-nowrap">
-                  <div className="flex min-w-0 flex-1 items-center gap-2.5 sm:gap-3">
-                    <span
-                      className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border font-mono text-xs font-black tabular-nums ${getSlotBadgeClass(
-                        idx,
-                      )}`}
+                +{liveCorrectCount * 2} pts
+              </span>
+            </>
+          ) : (
+            <div className="flex w-full flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-medium text-slate-400 sm:text-sm">
+                Tu n’as pas validé de classement sur cette manche.
+              </span>
+              {!isComplete && (
+                <button
+                  type="button"
+                  onClick={skipReveal}
+                  className="rounded-md border border-white/15 bg-white/[0.06] px-2.5 py-0.5 text-xs font-semibold text-slate-200 transition-colors hover:bg-white/[0.12] cursor-pointer"
+                >
+                  Tout afficher
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+
+        {comparedOrder ? (
+          <div className="space-y-2">
+            {/* Column Headers (Desktop 2-col, Compact Mobile Strip) */}
+            <div className="hidden md:grid md:grid-cols-2 md:gap-3.5">
+              <div className="flex items-center justify-between rounded-t-xl border border-b-0 border-white/10 bg-[#0A0E18]/85 px-3 py-2 text-xs">
+                <span className="font-display text-sm font-bold text-white">Ta réponse</span>
+              </div>
+              <div
+                className={`flex items-center justify-between rounded-t-xl border border-b-0 px-3 py-2 text-xs ${
+                  streamerMode
+                    ? 'border-[#9146FF]/35 bg-[#110D1D]/90'
+                    : 'border-[#D6BE86]/25 bg-[#0D111A]/90'
+                }`}
+              >
+                <span
+                  className={`inline-flex items-center gap-1.5 font-display text-sm font-bold ${
+                    streamerMode ? 'text-[#D8BFFF]' : 'text-[#EAD08C]'
+                  }`}
+                >
+                  <Trophy className="h-3.5 w-3.5 shrink-0" />
+                  Classement officiel
+                </span>
+                <span className="font-mono text-[11px] text-slate-400">Du + au - écouté</span>
+              </div>
+            </div>
+            <div className="flex items-center justify-between border-b border-white/10 pb-1.5 text-xs md:hidden">
+              <span className="font-display text-sm font-bold text-white">
+                Ta réponse & classement
+              </span>
+              <span className="font-mono text-[11px] text-slate-400">Du + au - écouté</span>
+            </div>
+
+            {/* Row-by-Row Calm Paired Reveal */}
+            <div className="space-y-2">
+              {revealOrderResults.map((officialEntry, idx) => {
+                const myId = comparedOrder[idx];
+                const myOfficialMeta = officialById.get(myId);
+                const myFallbackItem = itemById.get(myId);
+                const myTitle = myOfficialMeta?.title ?? myFallbackItem?.title ?? '—';
+                const myArtist = myOfficialMeta?.artist ?? myFallbackItem?.artist ?? '';
+                const myCoverUrl = myOfficialMeta?.coverUrl ?? myFallbackItem?.coverUrl;
+                const myPreviewUrl = myOfficialMeta?.previewUrl ?? myFallbackItem?.previewUrl;
+
+                const isRevealed = idx < revealedCount;
+                const isInspecting = idx === activeIndex;
+                const isExactMatch = myId === officialEntry.id;
+
+                const popRatio = Math.max(0.14, Math.min(1, officialEntry.rank / maxRank));
+                const isPlayingOfficial = playingId === officialEntry.id;
+                const isPlayingMine = playingId === myId;
+                const originalNum = originalNumberById.get(officialEntry.id);
+
+                return (
+                  <div
+                    key={`music-pair-${idx}-${officialEntry.id}`}
+                    className="grid grid-cols-1 items-stretch gap-2 md:grid-cols-2 md:gap-3.5"
+                  >
+                    {/* LEFT: Player's Guess for Slot #idx+1 */}
+                    <div
+                      className={`flex flex-col justify-center rounded-xl border px-2.5 py-2 transition-[background-color,border-color,opacity] duration-300 ease-out ${
+                        isRevealed
+                          ? isExactMatch
+                            ? 'border-emerald-400/50 bg-emerald-500/[0.11] opacity-100'
+                            : 'border-rose-400/40 bg-rose-500/[0.08] opacity-100'
+                          : isInspecting
+                            ? streamerMode
+                              ? 'border-[#A970FF]/60 bg-[#1A1330] opacity-100'
+                              : 'border-[#EAD08C]/50 bg-[#151B2B] opacity-100'
+                            : 'border-white/10 bg-[#0A0E18]/80 opacity-55'
+                      }`}
                     >
-                      #{entry.correctPosition}
-                    </span>
-
-                    {streamerMode && originalNum && (
-                      <span
-                        title={`Numéro fixe du chat Twitch : ${originalNum}`}
-                        className="flex h-7 shrink-0 items-center justify-center rounded-md border border-[#A970FF]/50 bg-[#9146FF]/20 px-2 font-mono text-xs font-extrabold tabular-nums text-[#E5D4FF]"
-                      >
-                        N°{originalNum}
-                      </span>
-                    )}
-
-                    <TrackMiniPlayer
-                      trackId={entry.id}
-                      title={entry.title}
-                      coverUrl={entry.coverUrl}
-                      isPlaying={isPlaying}
-                      progressRatio={isPlaying ? progressRatio : 0}
-                      elapsedSec={isPlaying ? elapsedSec : 0}
-                      reducedMotion={prefersReducedMotion}
-                      onToggle={() => togglePlayTrack(entry.id, entry.previewUrl)}
-                    />
-
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate text-sm font-bold text-white">{entry.title}</p>
-                      <p className="truncate text-xs text-slate-400">{entry.artist}</p>
-
-                      {/* Animated Deezer Popularity Bar */}
-                      <div className="mt-1.5 flex items-center gap-2">
-                        <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-black/55">
-                          <motion.div
-                            initial={prefersReducedMotion ? { scaleX: popRatio } : { scaleX: 0 }}
-                            animate={{ scaleX: popRatio }}
-                            transition={{
-                              duration: 0.55,
-                              delay: prefersReducedMotion ? 0 : 0.1 + idx * 0.06,
-                              ease: [0.16, 1, 0.3, 1],
-                            }}
-                            style={{ transformOrigin: 'left' }}
-                            className={`h-full w-full rounded-full ${
-                              idx === 0
-                                ? 'bg-[#E6C56F]'
-                                : isExactMatch
-                                  ? 'bg-emerald-400'
-                                  : 'bg-slate-400/75'
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex min-w-0 flex-1 items-center gap-2">
+                          <span
+                            className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border font-mono text-xs font-black tabular-nums transition-colors duration-300 ${
+                              isRevealed
+                                ? isExactMatch
+                                  ? 'border-emerald-400/60 bg-emerald-500/20 text-emerald-200'
+                                  : 'border-rose-400/45 bg-rose-500/15 text-rose-200'
+                                : isInspecting
+                                  ? 'border-[#EAD08C]/55 bg-[#EAD08C]/15 text-[#F6DF9F]'
+                                  : 'border-white/15 bg-white/[0.05] text-slate-300'
                             }`}
-                          />
-                        </div>
-                        <span className="shrink-0 font-mono text-[11px] font-semibold tabular-nums text-slate-300">
-                          {formatRankScore(entry.rank)}
-                        </span>
-                      </div>
-                    </div>
-                  </div>
+                          >
+                            #{idx + 1}
+                          </span>
 
-                  {/* Personal placement feedback */}
-                  {comparedOrder && mySlotIdx >= 0 && (
-                    <div className="flex shrink-0 items-center">
-                      {isExactMatch ? (
-                        <span className="inline-flex items-center gap-1 rounded-lg border border-emerald-400/45 bg-emerald-500/18 px-2.5 py-1 font-mono text-[11px] font-bold text-emerald-300">
-                          <Check className="h-3 w-3 stroke-[3]" />
-                          Bien placé (+2 pts)
-                        </span>
-                      ) : (
-                        <span className="rounded-lg border border-white/12 bg-white/[0.04] px-2.5 py-1 font-mono text-[11px] font-semibold tabular-nums text-slate-300">
-                          Votre choix : #{mySlotIdx + 1}
-                        </span>
+                          {/* On mobile (< md), validated rows stay single-card, so allow playing directly here */}
+                          {isRevealed && isExactMatch && myPreviewUrl ? (
+                            <>
+                              <div className="md:hidden">
+                                <TrackMiniPlayer
+                                  trackId={myId}
+                                  title={myTitle}
+                                  coverUrl={myCoverUrl}
+                                  isPlaying={isPlayingMine}
+                                  progressRatio={isPlayingMine ? progressRatio : 0}
+                                  elapsedSec={isPlayingMine ? elapsedSec : 0}
+                                  reducedMotion={prefersReducedMotion}
+                                  compact={true}
+                                  onToggle={() => togglePlayTrack(myId, myPreviewUrl)}
+                                />
+                              </div>
+                              {myCoverUrl && (
+                                <img
+                                  src={myCoverUrl}
+                                  alt=""
+                                  loading="lazy"
+                                  className="hidden h-8 w-8 shrink-0 rounded-md border border-white/15 object-cover md:block"
+                                />
+                              )}
+                            </>
+                          ) : (
+                            myCoverUrl && (
+                              <img
+                                src={myCoverUrl}
+                                alt=""
+                                loading="lazy"
+                                className={`h-8 w-8 shrink-0 rounded-md border border-white/15 object-cover transition-opacity duration-300 ${
+                                  isRevealed && !isExactMatch ? 'opacity-65' : ''
+                                }`}
+                              />
+                            )
+                          )}
+
+                          <div className="min-w-0 flex-1">
+                            <div className="relative inline-block max-w-full">
+                              <p
+                                className={`truncate text-xs font-bold transition-colors duration-300 sm:text-[13px] ${
+                                  isRevealed && !isExactMatch ? 'text-rose-100/70' : 'text-white'
+                                }`}
+                              >
+                                {myTitle}
+                              </p>
+                              {isRevealed && !isExactMatch && (
+                                <motion.div
+                                  aria-hidden="true"
+                                  initial={prefersReducedMotion ? { scaleX: 1 } : { scaleX: 0 }}
+                                  animate={{ scaleX: 1 }}
+                                  transition={{ duration: 0.26, ease: [0.22, 1, 0.36, 1] }}
+                                  style={{ transformOrigin: 'left' }}
+                                  className="pointer-events-none absolute inset-x-0 top-1/2 h-[2px] -translate-y-1/2 rounded-full bg-rose-400"
+                                />
+                              )}
+                            </div>
+                            {myArtist && (
+                              <p className="truncate text-[11px] text-slate-400">{myArtist}</p>
+                            )}
+                          </div>
+                        </div>
+
+                        {isRevealed &&
+                          (isExactMatch ? (
+                            <motion.span
+                              initial={prefersReducedMotion ? false : { opacity: 0, scale: 0.9 }}
+                              animate={{ opacity: 1, scale: 1 }}
+                              transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+                              className="inline-flex shrink-0 items-center gap-1 rounded-md border border-emerald-400/40 bg-emerald-500/15 px-2 py-0.5 font-mono text-[11px] font-bold text-emerald-300"
+                            >
+                              <Check className="h-3 w-3 stroke-[3]" />
+                              Juste
+                            </motion.span>
+                          ) : (
+                            <motion.span
+                              initial={prefersReducedMotion ? false : { opacity: 0 }}
+                              animate={{ opacity: 1 }}
+                              transition={{ duration: 0.2 }}
+                              className="inline-flex shrink-0 items-center gap-1 rounded-md border border-rose-400/40 bg-rose-500/15 px-2 py-0.5 font-mono text-[11px] font-bold tabular-nums text-rose-200"
+                            >
+                              <X className="h-3 w-3 stroke-[2.75]" />
+                              Place #{myOfficialMeta?.correctPosition ?? '?'}
+                            </motion.span>
+                          ))}
+                      </div>
+
+                      {/* Mobile-only compact popularity bar when exact match collapses the right card */}
+                      {isRevealed && isExactMatch && (
+                        <div className="mt-1.5 flex items-center gap-2 pl-9 md:hidden">
+                          <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-black/55">
+                            <motion.div
+                              initial={prefersReducedMotion ? { scaleX: popRatio } : { scaleX: 0 }}
+                              animate={{ scaleX: popRatio }}
+                              transition={{ duration: 0.4, ease: [0.22, 1, 0.36, 1] }}
+                              style={{ transformOrigin: 'left' }}
+                              className="h-full w-full rounded-full bg-emerald-400"
+                            />
+                          </div>
+                          <span className="shrink-0 font-mono text-[10px] font-semibold tabular-nums text-emerald-200">
+                            {formatRankScore(officialEntry.rank)}
+                          </span>
+                        </div>
                       )}
                     </div>
-                  )}
-                </div>
-              </motion.div>
-            );
-          })}
-        </div>
+
+                    {/* RIGHT: Official Deezer Ranking for Slot #idx+1 */}
+                    <div
+                      className={
+                        isRevealed && !isExactMatch ? 'block' : 'hidden md:block'
+                      }
+                    >
+                      {isRevealed ? (
+                        <motion.div
+                          initial={prefersReducedMotion ? false : { opacity: 0, y: 4 }}
+                          animate={{ opacity: 1, y: 0 }}
+                          transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+                          className={`relative h-full overflow-hidden rounded-xl border px-2.5 py-2 ${
+                            isExactMatch
+                              ? 'border-emerald-400/50 bg-[#0F1E1A]/90'
+                              : 'border-[#D6BE86]/30 bg-[#0B0F18]/95'
+                          }`}
+                        >
+                          {!isExactMatch && (
+                            <p className="mb-1 font-mono text-[10px] font-bold uppercase tracking-wider text-[#EAD08C] md:hidden">
+                              Bonne réponse :
+                            </p>
+                          )}
+                          <div className="flex items-center gap-2">
+                            <span
+                              className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border font-mono text-xs font-black tabular-nums ${getSlotBadgeClass(
+                                idx,
+                              )}`}
+                            >
+                              #{officialEntry.correctPosition}
+                            </span>
+
+                            {streamerMode && originalNum && (
+                              <span
+                                title={`Numéro fixe du chat Twitch : ${originalNum}`}
+                                className="flex h-6 shrink-0 items-center justify-center rounded-md border border-[#A970FF]/50 bg-[#9146FF]/20 px-1.5 font-mono text-[10px] font-extrabold tabular-nums text-[#E5D4FF]"
+                              >
+                                N°{originalNum}
+                              </span>
+                            )}
+
+                            <TrackMiniPlayer
+                              trackId={officialEntry.id}
+                              title={officialEntry.title}
+                              coverUrl={officialEntry.coverUrl}
+                              isPlaying={isPlayingOfficial}
+                              progressRatio={isPlayingOfficial ? progressRatio : 0}
+                              elapsedSec={isPlayingOfficial ? elapsedSec : 0}
+                              reducedMotion={prefersReducedMotion}
+                              compact={true}
+                              onToggle={() =>
+                                togglePlayTrack(officialEntry.id, officialEntry.previewUrl)
+                              }
+                            />
+
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center justify-between gap-1.5">
+                                <p className="truncate text-xs font-bold text-white sm:text-[13px]">
+                                  {officialEntry.title}
+                                </p>
+                                {isExactMatch && (
+                                  <Check
+                                    aria-label="Bien placé"
+                                    className="h-3.5 w-3.5 shrink-0 stroke-[3] text-emerald-400"
+                                  />
+                                )}
+                              </div>
+                              <p className="truncate text-[11px] text-slate-400">
+                                {officialEntry.artist}
+                              </p>
+
+                              {/* Animated Deezer Popularity Bar */}
+                              <div className="mt-1 flex items-center gap-2">
+                                <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-black/55">
+                                  <motion.div
+                                    initial={
+                                      prefersReducedMotion ? { scaleX: popRatio } : { scaleX: 0 }
+                                    }
+                                    animate={{ scaleX: popRatio }}
+                                    transition={{
+                                      duration: 0.42,
+                                      ease: [0.22, 1, 0.36, 1],
+                                    }}
+                                    style={{ transformOrigin: 'left' }}
+                                    className={`h-full w-full rounded-full ${
+                                      idx === 0
+                                        ? 'bg-[#E6C56F]'
+                                        : isExactMatch
+                                          ? 'bg-emerald-400'
+                                          : 'bg-slate-400/80'
+                                    }`}
+                                  />
+                                </div>
+                                <span className="shrink-0 font-mono text-[10px] font-semibold tabular-nums text-slate-300">
+                                  {formatRankScore(officialEntry.rank)}
+                                </span>
+                              </div>
+                            </div>
+                          </div>
+                        </motion.div>
+                      ) : (
+                        <div className="flex h-full min-h-[60px] items-center gap-2.5 rounded-xl border border-white/[0.06] bg-[#0A0E18]/45 px-2.5 py-2 opacity-35">
+                          <span className="flex h-7 w-7 items-center justify-center rounded-lg border border-white/10 font-mono text-xs font-bold text-slate-500">
+                            #{officialEntry.correctPosition}
+                          </span>
+                          <span className="h-2.5 w-28 rounded-full bg-white/10" />
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        ) : (
+          /* Blank-copy fallback: calm progressive reveal */
+          <div
+            className={`space-y-2 rounded-xl border p-3 ${
+              streamerMode
+                ? 'border-[#9146FF]/35 bg-[#110D1D]/90'
+                : 'border-[#D6BE86]/25 bg-[#0D111A]/90'
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2 border-b border-white/10 pb-2 text-xs">
+              <span
+                className={`inline-flex items-center gap-1.5 font-display text-sm font-bold ${
+                  streamerMode ? 'text-[#D8BFFF]' : 'text-[#EAD08C]'
+                }`}
+              >
+                <Trophy className="h-3.5 w-3.5 shrink-0" />
+                Classement officiel
+              </span>
+              <span className="font-mono text-[11px] text-slate-400">Du + au - écouté</span>
+            </div>
+
+            <div className="space-y-1.5">
+              {revealOrderResults.map((entry, idx) => {
+                const isRevealed = idx < revealedCount;
+                const popRatio = Math.max(0.14, Math.min(1, entry.rank / maxRank));
+                const isPlaying = playingId === entry.id;
+                const originalNum = originalNumberById.get(entry.id);
+
+                if (!isRevealed) {
+                  return (
+                    <div
+                      key={entry.id}
+                      className="flex min-h-[54px] items-center gap-2.5 rounded-xl border border-white/[0.06] bg-[#0A0E18]/45 px-2.5 py-2 opacity-35"
+                    >
+                      <span className="flex h-7 w-7 items-center justify-center rounded-lg border border-white/10 font-mono text-xs font-bold text-slate-500">
+                        #{entry.correctPosition}
+                      </span>
+                      <span className="h-2.5 w-28 rounded-full bg-white/10" />
+                    </div>
+                  );
+                }
+
+                return (
+                  <motion.div
+                    key={entry.id}
+                    initial={prefersReducedMotion ? false : { opacity: 0, y: 6 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+                    className="relative overflow-hidden rounded-xl border border-white/12 bg-[#0B0F18]/90 px-2.5 py-2"
+                  >
+                    <div className="flex items-center gap-2">
+                      <span
+                        className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border font-mono text-xs font-black tabular-nums ${getSlotBadgeClass(
+                          idx,
+                        )}`}
+                      >
+                        #{entry.correctPosition}
+                      </span>
+
+                      {streamerMode && originalNum && (
+                        <span
+                          title={`Numéro fixe du chat Twitch : ${originalNum}`}
+                          className="flex h-6 shrink-0 items-center justify-center rounded-md border border-[#A970FF]/50 bg-[#9146FF]/20 px-1.5 font-mono text-[10px] font-extrabold tabular-nums text-[#E5D4FF]"
+                        >
+                          N°{originalNum}
+                        </span>
+                      )}
+
+                      <TrackMiniPlayer
+                        trackId={entry.id}
+                        title={entry.title}
+                        coverUrl={entry.coverUrl}
+                        isPlaying={isPlaying}
+                        progressRatio={isPlaying ? progressRatio : 0}
+                        elapsedSec={isPlaying ? elapsedSec : 0}
+                        reducedMotion={prefersReducedMotion}
+                        compact={true}
+                        onToggle={() => togglePlayTrack(entry.id, entry.previewUrl)}
+                      />
+
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-xs font-bold text-white sm:text-[13px]">
+                          {entry.title}
+                        </p>
+                        <p className="truncate text-[11px] text-slate-400">{entry.artist}</p>
+
+                        <div className="mt-1 flex items-center gap-2">
+                          <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-black/55">
+                            <motion.div
+                              initial={prefersReducedMotion ? { scaleX: popRatio } : { scaleX: 0 }}
+                              animate={{ scaleX: popRatio }}
+                              transition={{ duration: 0.48, ease: [0.16, 1, 0.3, 1] }}
+                              style={{ transformOrigin: 'left' }}
+                              className={`h-full w-full rounded-full ${
+                                idx === 0 ? 'bg-[#E6C56F]' : 'bg-slate-400/75'
+                              }`}
+                            />
+                          </div>
+                          <span className="shrink-0 font-mono text-[10px] font-semibold tabular-nums text-slate-300">
+                            {formatRankScore(entry.rank)}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  </motion.div>
+                );
+              })}
+            </div>
+          </div>
+        )}
       </div>
     );
   }

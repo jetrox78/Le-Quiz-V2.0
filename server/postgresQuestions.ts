@@ -2,6 +2,7 @@ import { Pool } from 'pg';
 import { deriveShortIdFromSeed, normalizeShortId } from '../src/shared/shortId.ts';
 import {
   GUESS_LANGUAGE_CATEGORY,
+  HISTORY_ORDER_CATEGORY,
   MAP_COUNTRY_CATEGORY,
   MATH_CATEGORY,
   ORDER_GENERAL_CATEGORY,
@@ -32,6 +33,7 @@ const SLUG_CATEGORY_MAP: Record<string, { category: string; theme: string }> = {
   sciences: { category: 'Sciences', theme: 'Culture' },
   history: { category: 'Histoire', theme: 'Culture' },
   histoire: { category: 'Histoire', theme: 'Culture' },
+  replacelhistoire: { category: HISTORY_ORDER_CATEGORY, theme: 'Culture' },
   geography: { category: 'Géographie', theme: 'Culture' },
   geographie: { category: 'Géographie', theme: 'Culture' },
   cartedumonde: { category: MAP_COUNTRY_CATEGORY, theme: 'Culture' },
@@ -392,7 +394,8 @@ function mapQuizContentItem(
         itemKindRaw === 'country' ||
         itemKindRaw === 'music' ||
         itemKindRaw === 'generic' ||
-        itemKindRaw === 'math'
+        itemKindRaw === 'math' ||
+        itemKindRaw === 'history'
           ? itemKindRaw
           : countryCode
             ? 'country'

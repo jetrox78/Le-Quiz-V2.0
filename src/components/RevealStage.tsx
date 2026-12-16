@@ -18,6 +18,7 @@ import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import React, { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import {
   GUESS_LANGUAGE_CATEGORY,
+  HISTORY_ORDER_CATEGORY,
   MATH_CATEGORY,
   ORDER_MUSIC_CATEGORY,
 } from '../shared/types.ts';
@@ -29,6 +30,7 @@ import type {
   SanitizedQuestion,
 } from '../shared/types.ts';
 import { isLowPowerDevice } from '../utils/perfMode.ts';
+import { HistoryNotebookFrame } from './HistoryOrderStage.tsx';
 import { MathChalkboardFrame } from './MathOrderStage.tsx';
 import { QuestionMedia } from './QuestionMedia.tsx';
 
@@ -40,6 +42,9 @@ const OrderGeneralStage = lazy(() =>
 );
 const MathOrderStage = lazy(() =>
   import('./MathOrderStage.tsx').then((m) => ({ default: m.MathOrderStage })),
+);
+const HistoryOrderStage = lazy(() =>
+  import('./HistoryOrderStage.tsx').then((m) => ({ default: m.HistoryOrderStage })),
 );
 const WorldMapPinStage = lazy(() =>
   import('./WorldMapPinStage.tsx').then((m) => ({ default: m.WorldMapPinStage })),
@@ -188,12 +193,14 @@ const RevealTopHairline = React.memo(function RevealTopHairline({
   isAutoMode,
   autoAdvanceAt,
   serverTime,
+  durationMs = 5500,
   prefersReducedMotion,
   barColorClass,
 }: {
   isAutoMode: boolean;
   autoAdvanceAt: number | null;
   serverTime: number;
+  durationMs?: number;
   prefersReducedMotion: boolean;
   barColorClass: string;
 }) {
@@ -217,7 +224,7 @@ const RevealTopHairline = React.memo(function RevealTopHairline({
 
   const ratio =
     isAutoMode && autoAdvanceAt
-      ? Math.max(0, Math.min(1, Math.max(0, autoAdvanceAt - nowMs) / 5500))
+      ? Math.max(0, Math.min(1, Math.max(0, autoAdvanceAt - nowMs) / Math.max(1, durationMs)))
       : 1;
 
   return (
@@ -306,6 +313,7 @@ export const RevealStage = React.memo(function RevealStage({
   const hasQuestionMedia = Boolean(question.mediaType !== 'none' && question.mediaUrl);
   const isOrderQuestion = question.answerMode === 'order';
   const isMathChalkboard = question.category === MATH_CATEGORY;
+  const isHistoryNotebook = question.category === HISTORY_ORDER_CATEGORY;
   const isMusicOrder =
     question.category === ORDER_MUSIC_CATEGORY ||
     Boolean(question.orderItems?.some((item) => Boolean(item.previewUrl)));
@@ -419,7 +427,7 @@ export const RevealStage = React.memo(function RevealStage({
   const fastest = reveal.fastestResponder ?? null;
   const effectiveRevealTimeSec =
     question?.answerMode === 'order'
-      ? (room.settings?.orderTimeSec ?? 60)
+      ? (room.settings?.orderTimeSec ?? 30)
       : question?.mediaType === 'audio' || question?.mediaType === 'video'
         ? (room.settings?.mediaTimeSec ?? 25)
         : (room.settings?.timePerQuestion ?? 20);
@@ -525,6 +533,7 @@ export const RevealStage = React.memo(function RevealStage({
         isAutoMode={room.settings?.advanceMode !== 'manual'}
         autoAdvanceAt={reveal.autoAdvanceAt ?? null}
         serverTime={room.serverTime}
+        durationMs={isOrderQuestion ? 8000 : 5500}
         prefersReducedMotion={prefersReducedMotion}
         barColorClass={
           !hasPersonalResult
@@ -564,7 +573,7 @@ export const RevealStage = React.memo(function RevealStage({
           </motion.div>
 
           <div className="min-w-0">
-            <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
+            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
               <h2
                 className={`font-display text-lg font-extrabold tracking-tight sm:text-xl ${
                   !hasPersonalResult
@@ -582,45 +591,57 @@ export const RevealStage = React.memo(function RevealStage({
                   +{animatedMyPoints} pts
                 </span>
               )}
+
+              <span
+                title="Identifiant de la question"
+                className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 font-sans text-xs font-extrabold tracking-[0.12em] tabular-nums select-all sm:text-[13px] ${
+                  isStreamerMode
+                    ? 'border-[#A970FF]/50 bg-[#1B1530] text-white'
+                    : 'border-white/25 bg-white/[0.1] text-white'
+                }`}
+              >
+                <span className="text-[10px] font-bold tracking-normal text-slate-300">ID</span>
+                <span>{question.shortId ?? question.id}</span>
+              </span>
             </div>
 
-            <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-400">
-              {myRevealResult && typeof myRevealResult.responseTimeMs === 'number' && (
-                <>
+            {((myRevealResult && typeof myRevealResult.responseTimeMs === 'number') ||
+              mySpeedRank ||
+              (myRevealResult && myRevealResult.streak >= 2)) && (
+              <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-400">
+                {myRevealResult && typeof myRevealResult.responseTimeMs === 'number' && (
                   <span className="inline-flex items-center gap-1 font-mono tabular-nums text-slate-300">
                     <Timer className="h-3 w-3 text-slate-400" />
                     {formatChrono(myRevealResult.responseTimeMs)}
                   </span>
-                  <span aria-hidden="true" className="text-slate-600">
-                    ·
-                  </span>
-                </>
-              )}
-              {mySpeedRank && (
-                <>
-                  <span className="font-mono tabular-nums text-slate-300">
-                    #{mySpeedRank} sur {totalResultsCount}
-                  </span>
-                  <span aria-hidden="true" className="text-slate-600">
-                    ·
-                  </span>
-                </>
-              )}
-              {myRevealResult && myRevealResult.streak >= 2 && (
-                <>
-                  <span className="inline-flex items-center gap-1 font-mono font-bold tabular-nums text-amber-300">
-                    <Flame className="h-3 w-3" />
-                    Série ×{myRevealResult.streak}
-                  </span>
-                  <span aria-hidden="true" className="text-slate-600">
-                    ·
-                  </span>
-                </>
-              )}
-              <span className="pointer-events-none select-none font-mono text-[11px] tracking-wider tabular-nums text-slate-500">
-                ID {question.shortId ?? question.id}
-              </span>
-            </div>
+                )}
+                {mySpeedRank && (
+                  <>
+                    {myRevealResult && typeof myRevealResult.responseTimeMs === 'number' && (
+                      <span aria-hidden="true" className="text-slate-600">
+                        ·
+                      </span>
+                    )}
+                    <span className="font-mono tabular-nums text-slate-300">
+                      #{mySpeedRank} sur {totalResultsCount}
+                    </span>
+                  </>
+                )}
+                {myRevealResult && myRevealResult.streak >= 2 && (
+                  <>
+                    {(typeof myRevealResult.responseTimeMs === 'number' || Boolean(mySpeedRank)) && (
+                      <span aria-hidden="true" className="text-slate-600">
+                        ·
+                      </span>
+                    )}
+                    <span className="inline-flex items-center gap-1 font-mono font-bold tabular-nums text-amber-300">
+                      <Flame className="h-3 w-3" />
+                      Série ×{myRevealResult.streak}
+                    </span>
+                  </>
+                )}
+              </div>
+            )}
           </div>
         </div>
 
@@ -698,6 +719,44 @@ export const RevealStage = React.memo(function RevealStage({
                 </p>
               )}
             </MathChalkboardFrame>
+          ) : isHistoryNotebook && isOrderQuestion && question.orderItems ? (
+            <HistoryNotebookFrame isReveal={true}>
+              <p className="font-ink-script text-2xl font-bold leading-snug text-[#14347D] sm:text-[30px] [text-wrap:balance]">
+                {question.prompt}
+              </p>
+
+              <Suspense
+                fallback={
+                  <div className="mt-4 h-48 rounded-xl border border-[#1E3A8A]/20 bg-white/60" />
+                }
+              >
+                <HistoryOrderStage
+                  questionId={question.id}
+                  prompt={question.prompt}
+                  genreLabel={question.orderGenreLabel}
+                  items={question.orderItems}
+                  phase="REVEAL"
+                  hasAnswered={hasAnswered}
+                  streamerMode={isStreamerMode}
+                  hideChoiceLive={hideChoiceLive}
+                  revealOrderResults={reveal.orderResults}
+                  mySubmittedOrderIds={
+                    myRevealResult?.submittedOrderIds ?? submittedOrderIds ?? undefined
+                  }
+                  onUpdateDraft={onUpdateOrderDraft}
+                  onSubmitOrder={onSubmitOrder}
+                />
+              </Suspense>
+
+              {reveal.explanation && (
+                <div className="mt-4 border-t border-dashed border-[#1E3A8A]/25 pt-3">
+                  <p className="font-ink text-sm leading-relaxed text-[#334155] sm:text-base">
+                    <strong className="font-bold text-[#B91C1C]">Remarque du prof : </strong>
+                    {reveal.explanation}
+                  </p>
+                </div>
+              )}
+            </HistoryNotebookFrame>
           ) : (
             <>
           <p className="font-display text-sm font-bold leading-snug text-white sm:text-base [text-wrap:balance]">
@@ -1139,7 +1198,7 @@ export const RevealStage = React.memo(function RevealStage({
       </div>
 
       {/* BAND 2B: Full-Width Explanation & Compact Cover / Media Strip */}
-      {((reveal.explanation && !(isMathChalkboard && isOrderQuestion)) || hasExplanationMedia) && (
+      {((reveal.explanation && !((isMathChalkboard || isHistoryNotebook) && isOrderQuestion)) || hasExplanationMedia) && (
         <div className="border-b border-white/[0.08] bg-[#080B14]/60 px-4 py-3 sm:px-5">
           {hasExplanationMedia && reveal.explanationMediaType === 'image' ? (
             <div className="flex items-center gap-3.5">

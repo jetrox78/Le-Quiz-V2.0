@@ -3,6 +3,7 @@ import { ORDER_COUNTRY_QUESTIONS } from './orderCountries.ts';
 import { GUESS_LANGUAGE_QUESTIONS } from './guessLanguageQuestions.ts';
 import { MATH_QUESTIONS } from './mathQuestions.ts';
 import { MAP_QUESTIONS } from './mapQuestions.ts';
+import { HISTORY_ORDER_QUESTIONS } from './historyOrderQuestions.ts';
 
 export const PROTOTYPE_QUESTIONS: QuizQuestion[] = [
   // CULTURE
@@ -445,4 +446,5 @@ export const PROTOTYPE_QUESTIONS: QuizQuestion[] = [
   ...GUESS_LANGUAGE_QUESTIONS,
   ...MATH_QUESTIONS,
   ...MAP_QUESTIONS,
+  ...HISTORY_ORDER_QUESTIONS,
 ];

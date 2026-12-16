@@ -41,6 +41,7 @@ import {
 import {
   ALL_CATEGORIES,
   ALL_DIFFICULTIES,
+  HISTORY_ORDER_CATEGORY,
   isBetaCategory,
   MATH_CATEGORY,
   ORDER_GENERAL_CATEGORY,
@@ -139,13 +140,16 @@ const PHASE_LABELS: Record<RoomPhase, string> = {
 function createEmptyForm(defaultCategory = ALL_CATEGORIES[0] || 'Culture générale'): QuestionFormState {
   const isOrderCountryCategory = defaultCategory === ORDER_GENERAL_CATEGORY;
   const isMathCategory = defaultCategory === MATH_CATEGORY;
-  const isOrderCategory = isOrderCountryCategory || isMathCategory;
+  const isHistoryOrderCategory = defaultCategory === HISTORY_ORDER_CATEGORY;
+  const isOrderCategory = isOrderCountryCategory || isMathCategory || isHistoryOrderCategory;
   return {
     prompt: isOrderCountryCategory
       ? 'Range ces pays du plus peuplé au moins peuplé :'
       : isMathCategory
         ? 'Classe ces calculs du plus petit résultat au plus grand'
-        : '',
+        : isHistoryOrderCategory
+          ? 'Replace ces événements du plus ancien au plus récent'
+          : '',
     category: defaultCategory,
     difficulty: 'moyen',
     answerMode: isOrderCategory ? 'order' : 'qcm',
@@ -584,7 +588,7 @@ export function AdminDashboardView() {
           subtitle: '',
           metricDisplay: '',
           flagColors: ['#38BDF8', '#0EA5E9', '#1E293B'],
-          itemKind: 'generic',
+          itemKind: s.category === HISTORY_ORDER_CATEGORY ? 'history' : 'generic',
           rank: idx,
         },
       ];
@@ -2569,7 +2573,10 @@ export function AdminDashboardView() {
                             nextCat === ORDER_GENERAL_CATEGORY && !editingId;
                           const switchingToMath =
                             nextCat === MATH_CATEGORY && !editingId;
-                          const switchingToOrder = switchingToOrderCountry || switchingToMath;
+                          const switchingToHistoryOrder =
+                            nextCat === HISTORY_ORDER_CATEGORY && !editingId;
+                          const switchingToOrder =
+                            switchingToOrderCountry || switchingToMath || switchingToHistoryOrder;
                           return {
                             ...s,
                             category: nextCat,
@@ -2579,7 +2586,9 @@ export function AdminDashboardView() {
                                 ? 'Range ces pays du plus peuplé au moins peuplé :'
                                 : switchingToMath && !s.prompt.trim()
                                   ? 'Classe ces calculs du plus petit résultat au plus grand'
-                                  : s.prompt,
+                                  : switchingToHistoryOrder && !s.prompt.trim()
+                                    ? 'Replace ces événements du plus ancien au plus récent'
+                                    : s.prompt,
                           };
                         });
                       }}

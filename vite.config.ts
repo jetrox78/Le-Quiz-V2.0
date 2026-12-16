@@ -28,37 +28,15 @@ export default defineConfig(() => {
         },
       },
     ],
+    // Pre-bundle pre-installed React hook libraries at boot so lazy discovery
+    // with HMR disabled cannot split React across mismatched .vite/deps hashes.
+    optimizeDeps: {
+      include: ['react', 'react-dom', 'react-dom/client', 'lucide-react'],
+    },
     resolve: {
+      dedupe: ['react', 'react-dom'],
       alias: {
         '@': path.resolve(__dirname, '.'),
-      },
-    },
-    build: {
-      rollupOptions: {
-        output: {
-          manualChunks(id: string) {
-            if (
-              id.includes('/node_modules/react/') ||
-              id.includes('/node_modules/react-dom/') ||
-              id.includes('/node_modules/scheduler/')
-            ) {
-              return 'vendor-react';
-            }
-            if (id.includes('/node_modules/motion/') || id.includes('/node_modules/framer-motion/')) {
-              return 'vendor-motion';
-            }
-            if (
-              id.includes('/node_modules/socket.io-client/') ||
-              id.includes('/node_modules/engine.io-client/')
-            ) {
-              return 'vendor-socket';
-            }
-            if (id.includes('/node_modules/lucide-react/')) {
-              return 'vendor-icons';
-            }
-            return undefined;
-          },
-        },
       },
     },
     server: {

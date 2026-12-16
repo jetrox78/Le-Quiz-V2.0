@@ -29,6 +29,7 @@ export interface ThemeGroup {
 
 export const ORDER_MUSIC_CATEGORY = "Range dans l'ordre (Musique) (Bêta)";
 export const ORDER_GENERAL_CATEGORY = "Range dans l'ordre";
+export const HISTORY_ORDER_CATEGORY = "Replace l'Histoire";
 export const GUESS_LANGUAGE_CATEGORY = 'Devine la langue';
 export const MATH_CATEGORY = 'Mathématiques';
 export const MAP_COUNTRY_CATEGORY = 'Carte du monde';
@@ -43,6 +44,7 @@ export const THEME_GROUPS: ThemeGroup[] = [
       'Culture générale',
       'Sciences',
       'Histoire',
+      HISTORY_ORDER_CATEGORY,
       'Géographie',
       MAP_COUNTRY_CATEGORY,
       MATH_CATEGORY,
@@ -87,6 +89,7 @@ export const CATEGORY_EMOJIS: Record<string, string> = {
   'Culture générale': '🧠',
   Sciences: '🔬',
   Histoire: '📜',
+  [HISTORY_ORDER_CATEGORY]: '🖋️',
   Géographie: '🌍',
   [MAP_COUNTRY_CATEGORY]: '🗺️',
   [MATH_CATEGORY]: '📐',
@@ -120,6 +123,7 @@ export function isBetaCategory(category: string): boolean {
 }
 
 export const NEW_CATEGORIES = new Set<string>([
+  HISTORY_ORDER_CATEGORY,
   MAP_COUNTRY_CATEGORY,
   MATH_CATEGORY,
   'Blindtest V2 (Bêta)',
@@ -311,7 +315,7 @@ export const BLINDTEST_V2_GENRES: BlindtestV2GenreMeta[] = BLINDTEST_V2_GENRE_GR
 
 export const ALL_BLINDTEST_V2_GENRE_IDS: string[] = BLINDTEST_V2_GENRES.map((g) => g.id);
 
-export type OrderItemKind = 'music' | 'country' | 'generic' | 'math';
+export type OrderItemKind = 'music' | 'country' | 'generic' | 'math' | 'history';
 
 export interface OrderMusicItem {
   id: string;
@@ -391,6 +395,7 @@ export interface RoomSettings {
   blindtestV2Genres?: string[];
   blindtestV2AnswerMode?: BlindtestV2AnswerMode;
   blindtestV2GuessTarget?: BlindtestV2GuessTarget;
+  orderMusicGenres?: string[];
   hideStreamerChoice?: boolean;
   ravusMode?: boolean;
 }
@@ -584,6 +589,7 @@ export interface RoomStatePayload {
   ravusQuestionsCount?: number;
   categoryCounts?: Record<string, number>;
   blindtestV2GenreCounts?: Record<string, number>;
+  orderMusicGenreCounts?: Record<string, number>;
   difficultyCounts?: Record<QuestionDifficulty, number>;
   currentQuestionIndex: number;
   totalQuestions: number;
@@ -629,6 +635,7 @@ export interface RoomSettingsUpdatePayload {
   ravusQuestionsCount?: number;
   categoryCounts?: Record<string, number>;
   blindtestV2GenreCounts?: Record<string, number>;
+  orderMusicGenreCounts?: Record<string, number>;
   difficultyCounts?: Record<QuestionDifficulty, number>;
 }
 

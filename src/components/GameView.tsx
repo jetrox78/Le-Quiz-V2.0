@@ -3,6 +3,7 @@ import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   GUESS_LANGUAGE_CATEGORY,
+  HISTORY_ORDER_CATEGORY,
   isBetaCategory,
   MATH_CATEGORY,
   ORDER_MUSIC_CATEGORY,
@@ -11,6 +12,7 @@ import type { MapPinCoords, PlayerInfo, PlayerRoundResult, RoomStatePayload } fr
 import { isLowPowerDevice } from '../utils/perfMode.ts';
 import { soundFx } from '../utils/soundFx.ts';
 import { CategoryIllustration } from './CategoryIllustration.tsx';
+import { HistoryNotebookFrame } from './HistoryOrderStage.tsx';
 import { LeaderboardPanel } from './LeaderboardPanel.tsx';
 import { MathChalkboardFrame } from './MathOrderStage.tsx';
 import { QuestionMedia } from './QuestionMedia.tsx';
@@ -26,6 +28,9 @@ const OrderGeneralStage = lazy(() =>
 );
 const MathOrderStage = lazy(() =>
   import('./MathOrderStage.tsx').then((m) => ({ default: m.MathOrderStage })),
+);
+const HistoryOrderStage = lazy(() =>
+  import('./HistoryOrderStage.tsx').then((m) => ({ default: m.HistoryOrderStage })),
 );
 const WorldMapPinStage = lazy(() =>
   import('./WorldMapPinStage.tsx').then((m) => ({ default: m.WorldMapPinStage })),
@@ -256,6 +261,7 @@ export function GameView({
   const [submittedOrderIds, setSubmittedOrderIds] = useState<string[] | null>(null);
   const draftOrderIdsRef = useRef<{ questionId: string; ids: string[] } | null>(null);
   const [submittedMapPin, setSubmittedMapPin] = useState<MapPinCoords | null>(null);
+  const [historyPencilStep, setHistoryPencilStep] = useState(0);
   const [skipping, setSkipping] = useState(false);
   const [isClosingSoon, setIsClosingSoon] = useState(false);
   const clockOffsetRef = useRef(0);
@@ -273,6 +279,7 @@ export function GameView({
     setSubmittedOrderIds(null);
     draftOrderIdsRef.current = null;
     setSubmittedMapPin(null);
+    setHistoryPencilStep(0);
     setSkipping(false);
     setIsClosingSoon(false);
     if (room.phase === 'QUESTION') {
@@ -293,13 +300,16 @@ export function GameView({
       revealedQuestionIdRef.current !== reveal.questionId
     ) {
       revealedQuestionIdRef.current = reveal.questionId;
+      if (question?.answerMode === 'order' || Boolean(reveal.orderResults?.length)) {
+        return;
+      }
       if (myRevealResult.isCorrect) {
         soundFx.playCorrect();
       } else {
         soundFx.playWrong();
       }
     }
-  }, [room.phase, reveal, myRevealResult]);
+  }, [room.phase, reveal, myRevealResult, question?.answerMode]);
 
   useEffect(() => {
     if (room.phase !== 'QUESTION' || !room.questionEndsAt) {
@@ -394,6 +404,7 @@ export function GameView({
 
   const handleLocalOrderDraftChange = useCallback((qId: string, orderedIds: string[]) => {
     draftOrderIdsRef.current = { questionId: qId, ids: orderedIds };
+    setHistoryPencilStep((s) => s + 1);
   }, []);
 
   const handleSubmitOrder = useCallback(
@@ -712,7 +723,7 @@ export function GameView({
                 serverTime={room.serverTime}
                 defaultTimeSec={
                   question?.answerMode === 'order'
-                    ? (room.settings?.orderTimeSec ?? 60)
+                    ? (room.settings?.orderTimeSec ?? 30)
                     : question?.mediaType === 'audio' || question?.mediaType === 'video'
                       ? (room.settings?.mediaTimeSec ?? 25)
                       : (room.settings?.timePerQuestion ?? 20)
@@ -734,7 +745,7 @@ export function GameView({
             serverTime={room.serverTime}
             defaultTimeSec={
               question?.answerMode === 'order'
-                ? (room.settings?.orderTimeSec ?? 60)
+                ? (room.settings?.orderTimeSec ?? 30)
                 : question?.mediaType === 'audio' || question?.mediaType === 'video'
                   ? (room.settings?.mediaTimeSec ?? 25)
                   : (room.settings?.timePerQuestion ?? 20)
@@ -790,32 +801,60 @@ export function GameView({
                 exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -8, scale: 0.99 }}
                 transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
                 className={
-                  question.category === MATH_CATEGORY
+                  question.category === MATH_CATEGORY || question.category === HISTORY_ORDER_CATEGORY
                     ? 'min-w-0'
                     : `${isStreamerMode ? 'streamer-surface' : 'arcade-surface'} min-w-0 rounded-2xl p-4 sm:p-7`
                 }
               >
                 {(() => {
                   const isMathBoard = question.category === MATH_CATEGORY;
+                  const isHistoryNotebook = question.category === HISTORY_ORDER_CATEGORY;
                   const innerContent = (
                     <>
-            <h1
-              className={
-                isMathBoard
-                  ? 'math-chalk-text text-xl font-bold leading-snug text-white break-words sm:text-[26px] [text-wrap:balance]'
-                  : 'font-display text-lg font-bold leading-snug text-white break-words sm:text-2xl [text-wrap:balance]'
-              }
-            >
-              {question.prompt}
-            </h1>
+            <div className="flex items-start justify-between gap-3">
+              <h1
+                className={
+                  isMathBoard
+                    ? 'math-chalk-text min-w-0 flex-1 text-xl font-bold leading-snug text-white break-words sm:text-[26px] [text-wrap:balance]'
+                    : isHistoryNotebook
+                      ? 'font-ink-script min-w-0 flex-1 text-2xl font-bold leading-snug text-[#14347D] break-words sm:text-[31px] [text-wrap:balance]'
+                      : 'font-display min-w-0 flex-1 text-lg font-bold leading-snug text-white break-words sm:text-2xl [text-wrap:balance]'
+                }
+              >
+                {question.prompt}
+              </h1>
+              <span
+                title="Identifiant de la question"
+                className={`mt-0.5 inline-flex shrink-0 items-center gap-1.5 rounded-md border px-2 py-1 font-sans text-xs font-extrabold tracking-[0.12em] tabular-nums select-all sm:text-[13px] ${
+                  isMathBoard
+                    ? 'border-white/30 bg-black/40 text-white'
+                    : isHistoryNotebook
+                      ? 'border-[#1E3A8A]/35 bg-white/95 text-[#0F172A] shadow-xs'
+                      : isStreamerMode
+                        ? 'border-[#A970FF]/50 bg-[#1B1530] text-white'
+                        : 'border-white/25 bg-white/[0.1] text-white'
+                }`}
+              >
+                <span
+                  className={`text-[10px] font-bold tracking-normal ${
+                    isHistoryNotebook ? 'text-[#475569]' : 'text-slate-300'
+                  }`}
+                >
+                  ID
+                </span>
+                <span>{question.shortId ?? question.id}</span>
+              </span>
+            </div>
             {question.author && (
               <p
                 className={`mt-1.5 text-xs ${
                   isMathBoard
                     ? 'math-chalk-text text-white/75'
-                    : isStreamerMode
-                      ? 'text-[#ADADB8]'
-                      : 'text-slate-400'
+                    : isHistoryNotebook
+                      ? 'font-ink text-sm text-[#475569]'
+                      : isStreamerMode
+                        ? 'text-[#ADADB8]'
+                        : 'text-slate-400'
                 }`}
               >
                 Question proposée par{' '}
@@ -823,9 +862,11 @@ export function GameView({
                   className={`font-semibold ${
                     isMathBoard
                       ? 'text-white'
-                      : isStreamerMode
-                        ? 'text-[#D4B8FF]'
-                        : 'text-slate-200'
+                      : isHistoryNotebook
+                        ? 'text-[#14347D]'
+                        : isStreamerMode
+                          ? 'text-[#D4B8FF]'
+                          : 'text-slate-200'
                   }`}
                 >
                   {question.author}
@@ -1014,6 +1055,24 @@ export function GameView({
                     onUpdateDraft={onUpdateOrderDraft}
                     onSubmitOrder={handleSubmitOrder}
                   />
+                ) : question.category === HISTORY_ORDER_CATEGORY ? (
+                  <HistoryOrderStage
+                    questionId={question.id}
+                    prompt={question.prompt}
+                    genreLabel={question.orderGenreLabel}
+                    items={question.orderItems}
+                    phase={room.phase}
+                    hasAnswered={hasAnswered}
+                    streamerMode={isStreamerMode}
+                    hideChoiceLive={hideChoiceLive}
+                    revealOrderResults={reveal?.orderResults}
+                    mySubmittedOrderIds={
+                      myRevealResult?.submittedOrderIds ?? submittedOrderIds ?? undefined
+                    }
+                    onLocalDraftChange={handleLocalOrderDraftChange}
+                    onUpdateDraft={onUpdateOrderDraft}
+                    onSubmitOrder={handleSubmitOrder}
+                  />
                 ) : question.category === ORDER_MUSIC_CATEGORY ||
                 question.orderItems.some((item) => Boolean(item.previewUrl)) ? (
                   <OrderMusicStage
@@ -1028,6 +1087,7 @@ export function GameView({
                     mySubmittedOrderIds={
                       myRevealResult?.submittedOrderIds ?? submittedOrderIds ?? undefined
                     }
+                    onLocalDraftChange={handleLocalOrderDraftChange}
                     onUpdateDraft={onUpdateOrderDraft}
                     onSubmitOrder={handleSubmitOrder}
                   />
@@ -1045,6 +1105,7 @@ export function GameView({
                     mySubmittedOrderIds={
                       myRevealResult?.submittedOrderIds ?? submittedOrderIds ?? undefined
                     }
+                    onLocalDraftChange={handleLocalOrderDraftChange}
                     onUpdateDraft={onUpdateOrderDraft}
                     onSubmitOrder={handleSubmitOrder}
                   />
@@ -1083,47 +1144,47 @@ export function GameView({
               </p>
             )}
 
-            <div className="mt-4 flex items-center justify-between gap-3">
-              {me ? (
+            {me && (
+              <div className="mt-4 flex items-center justify-between gap-3 lg:hidden">
                 <a
                   href="#live-leaderboard"
-                  className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border px-2.5 py-1 font-mono text-[11px] font-semibold tabular-nums transition-colors lg:hidden ${
+                  className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border px-2.5 py-1 font-mono text-[11px] font-semibold tabular-nums transition-colors ${
                     isMathBoard
                       ? 'border-white/15 bg-black/25 text-white/90 hover:bg-black/40'
-                      : isStreamerMode
-                        ? 'border-[#9146FF]/28 bg-[#120E1E] text-[#D8D6E8] hover:border-[#A970FF]/55'
-                        : 'border-white/10 bg-white/[0.04] text-slate-300 hover:bg-white/[0.08] hover:text-white'
+                      : isHistoryNotebook
+                        ? 'border-[#1E3A8A]/25 bg-white/85 text-[#14347D] hover:bg-white'
+                        : isStreamerMode
+                          ? 'border-[#9146FF]/28 bg-[#120E1E] text-[#D8D6E8] hover:border-[#A970FF]/55'
+                          : 'border-white/10 bg-white/[0.04] text-slate-300 hover:bg-white/[0.08] hover:text-white'
                   }`}
                 >
                   <Trophy
                     className={`h-3 w-3 shrink-0 ${
-                      isStreamerMode ? 'text-[#C49BFF]' : 'text-amber-400'
+                      isHistoryNotebook
+                        ? 'text-[#B45309]'
+                        : isStreamerMode
+                          ? 'text-[#C49BFF]'
+                          : 'text-amber-400'
                     }`}
                   />
                   <span>{me.score} pts</span>
                   <span aria-hidden="true" className="opacity-45">·</span>
                   <span>Classement ↓</span>
                 </a>
-              ) : (
-                <span />
-              )}
-              <span
-                className={`pointer-events-none select-none font-mono text-[11px] tracking-wider tabular-nums ${
-                  isMathBoard
-                    ? 'text-white/55'
-                    : isStreamerMode
-                      ? 'text-[#ADADB8]/65'
-                      : 'text-slate-500'
-                }`}
-              >
-                ID {question.shortId ?? question.id}
-              </span>
-            </div>
+              </div>
+            )}
                     </>
                   );
 
                   return isMathBoard ? (
                     <MathChalkboardFrame>{innerContent}</MathChalkboardFrame>
+                  ) : isHistoryNotebook ? (
+                    <HistoryNotebookFrame
+                      pencilActive={hasAnswered}
+                      pencilStep={historyPencilStep}
+                    >
+                      {innerContent}
+                    </HistoryNotebookFrame>
                   ) : (
                     innerContent
                   );

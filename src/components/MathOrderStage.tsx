@@ -12,6 +12,7 @@ import { motion, useReducedMotion } from 'motion/react';
 import type { ReactNode } from 'react';
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import type { OrderMusicItem, OrderRevealResult, RoomPhase } from '../shared/types.ts';
+import { useProgressiveOrderReveal } from '../utils/useProgressiveOrderReveal.ts';
 import { useSmoothSortable } from '../utils/useSmoothSortable.ts';
 
 interface MathChalkboardFrameProps {
@@ -230,6 +231,23 @@ export const MathOrderStage = memo(function MathOrderStage({
 
   const exampleSeq = useMemo(() => buildExampleSequence(items.length), [items.length]);
 
+  const comparedOrder = useMemo(() => {
+    if (!revealOrderResults || revealOrderResults.length === 0) return undefined;
+    if (mySubmittedOrderIds && mySubmittedOrderIds.length === revealOrderResults.length) {
+      return mySubmittedOrderIds;
+    }
+    return hasInteracted ? orderedIds : undefined;
+  }, [revealOrderResults, mySubmittedOrderIds, hasInteracted, orderedIds]);
+
+  const { revealedCount, activeIndex, liveCorrectCount, isComplete, skipReveal } =
+    useProgressiveOrderReveal({
+      enabled: phase === 'REVEAL' && Boolean(revealOrderResults && revealOrderResults.length > 0),
+      questionId,
+      revealOrderResults,
+      comparedOrder,
+      prefersReducedMotion,
+    });
+
   useEffect(() => {
     setOrderedIds(items.map((item) => item.id));
     setHasInteracted(false);
@@ -328,126 +346,245 @@ export const MathOrderStage = memo(function MathOrderStage({
     </div>
   );
 
-  // REVEAL VIEW: Side-by-side "Ta réponse" vs "Bonne réponse" on the chalkboard
+  // REVEAL VIEW: Progressive Step-by-Step Chalkboard Correction
   if (phase === 'REVEAL' && revealOrderResults && revealOrderResults.length > 0) {
-    const comparedOrder =
-      mySubmittedOrderIds && mySubmittedOrderIds.length === revealOrderResults.length
-        ? mySubmittedOrderIds
-        : hasInteracted
-          ? orderedIds
-          : undefined;
-
     const officialById = new Map(revealOrderResults.map((r) => [r.id, r]));
-    const myCorrectCount = comparedOrder
-      ? comparedOrder.reduce(
-          (acc, id, idx) => (revealOrderResults[idx]?.id === id ? acc + 1 : acc),
-          0,
-        )
-      : 0;
+    const totalCount = revealOrderResults.length;
 
     return (
-      <div className="mt-3 space-y-4">
+      <div className="mt-3 space-y-3">
         {topChalkLine}
 
-        {/* Clear chalk score summary */}
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-dashed border-white/25 bg-white/[0.04] px-3.5 py-2.5">
+        {/* Calm live score strip */}
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-dashed border-white/25 bg-white/[0.04] px-3.5 py-2">
           {comparedOrder ? (
             <>
-              <span className="math-chalk-text text-base font-bold text-white sm:text-lg">
-                {myCorrectCount === revealOrderResults.length
-                  ? `Parfait ! ${myCorrectCount}/${revealOrderResults.length} bien placés`
-                  : `Ton bilan : ${myCorrectCount}/${revealOrderResults.length} bien placé${myCorrectCount > 1 ? 's' : ''}`}
-              </span>
+              <div className="flex flex-wrap items-center gap-2.5">
+                <span className="math-chalk-text text-base font-bold text-white sm:text-lg">
+                  {!isComplete
+                    ? `Correction · ${revealedCount}/${totalCount}`
+                    : liveCorrectCount === totalCount
+                      ? `Sans-faute · ${liveCorrectCount}/${totalCount}`
+                      : `${liveCorrectCount}/${totalCount} bien placé${liveCorrectCount > 1 ? 's' : ''}`}
+                </span>
+                {!isComplete && (
+                  <button
+                    type="button"
+                    onClick={skipReveal}
+                    className="math-chalk-text rounded-md border border-dashed border-white/30 bg-white/[0.06] px-2 py-0.5 text-xs font-bold text-white/90 hover:bg-white/[0.14] cursor-pointer"
+                  >
+                    Tout afficher
+                  </button>
+                )}
+              </div>
               <span
-                className={`math-chalk-text text-sm font-bold sm:text-base ${
-                  myCorrectCount === revealOrderResults.length
+                className={`math-chalk-text text-sm font-bold tabular-nums transition-colors duration-300 sm:text-base ${
+                  liveCorrectCount === totalCount
                     ? 'text-[#86EFAC]'
-                    : myCorrectCount > 0
+                    : liveCorrectCount > 0
                       ? 'text-[#FEF08A]'
                       : 'text-[#FCA5A5]'
                 }`}
               >
-                +{myCorrectCount * 2} pts de placement
+                +{liveCorrectCount * 2} pts
               </span>
             </>
           ) : (
-            <span className="math-chalk-text text-base text-white/80">
-              Tu n’as pas validé de classement sur cette manche.
-            </span>
+            <div className="flex w-full flex-wrap items-center justify-between gap-2">
+              <span className="math-chalk-text text-base text-white/80">
+                Tu n’as pas validé de classement sur cette manche.
+              </span>
+              {!isComplete && (
+                <button
+                  type="button"
+                  onClick={skipReveal}
+                  className="math-chalk-text rounded-md border border-dashed border-white/30 bg-white/[0.06] px-2 py-0.5 text-xs font-bold text-white/90 hover:bg-white/[0.14] cursor-pointer"
+                >
+                  Tout afficher
+                </button>
+              )}
+            </div>
           )}
         </div>
 
-        {/* Side-by-side comparison: My Order vs Official Order */}
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-          {/* LEFT: Player's exact submitted order */}
-          <div className="space-y-2 rounded-xl border border-dashed border-white/25 bg-black/15 p-3">
-            <div className="math-chalk-text flex items-center justify-between border-b border-dashed border-white/20 pb-2 text-sm sm:text-base">
-              <span className="font-bold text-white">Ta réponse</span>
-              <span className="text-xs text-white/75 sm:text-sm">Ton ordre choisi</span>
+        {comparedOrder ? (
+          <div className="space-y-2">
+            {/* Desktop Column Headers */}
+            <div className="hidden md:grid md:grid-cols-2 md:gap-3">
+              <div className="math-chalk-text flex items-center justify-between border-b border-dashed border-white/20 px-1 pb-1.5 text-sm sm:text-base">
+                <span className="font-bold text-white">Ta réponse</span>
+              </div>
+              <div className="math-chalk-text flex items-center justify-between border-b border-dashed border-white/20 px-1 pb-1.5 text-sm sm:text-base">
+                <span className="font-bold text-[#FEF08A]">Bonne réponse</span>
+                <span className="text-xs text-white/75">Du + petit au + grand</span>
+              </div>
             </div>
 
-            {comparedOrder ? (
-              <div className="space-y-2">
-                {comparedOrder.map((id, idx) => {
-                  const official = officialById.get(id);
-                  const fallbackItem = itemById.get(id);
-                  const title = official?.title ?? fallbackItem?.title ?? '—';
-                  const resultText = official?.metricDisplay || '';
-                  const isExactMatch = revealOrderResults[idx]?.id === id;
+            {/* Paired Rows */}
+            <div className="space-y-2">
+              {revealOrderResults.map((officialEntry, idx) => {
+                const myId = comparedOrder[idx];
+                const myOfficial = officialById.get(myId);
+                const myFallback = itemById.get(myId);
+                const myTitle = myOfficial?.title ?? myFallback?.title ?? '—';
+                const myResultText = myOfficial?.metricDisplay || '';
 
-                  return (
+                const isRevealed = idx < revealedCount;
+                const isInspecting = idx === activeIndex;
+                const isExactMatch = myId === officialEntry.id;
+
+                const officialResultText = officialEntry.metricDisplay || '';
+                const originalNum = originalNumberById.get(officialEntry.id);
+
+                return (
+                  <div
+                    key={`math-pair-${idx}-${officialEntry.id}`}
+                    className="grid grid-cols-1 items-stretch gap-1.5 md:grid-cols-2 md:gap-3"
+                  >
+                    {/* LEFT: Player's calculation */}
                     <div
-                      key={`my-${id}`}
-                      className={`flex items-center justify-between gap-2 rounded-lg border px-3 py-2 ${
-                        isExactMatch
-                          ? 'border-[#86EFAC]/70 bg-[#86EFAC]/[0.12]'
-                          : 'border-[#FCA5A5]/55 bg-[#7F1D1D]/25'
+                      className={`flex items-center justify-between gap-2 rounded-lg border px-3 py-2 transition-[background-color,border-color,opacity] duration-300 ease-out ${
+                        isRevealed
+                          ? isExactMatch
+                            ? 'border-[#86EFAC]/70 bg-[#86EFAC]/[0.14] opacity-100'
+                            : 'border-[#FCA5A5]/55 bg-[#7F1D1D]/25 opacity-100'
+                          : isInspecting
+                            ? 'border-[#FEF08A]/65 bg-white/[0.09] opacity-100'
+                            : 'border-dashed border-white/20 bg-black/15 opacity-55'
                       }`}
                     >
                       <div className="flex min-w-0 items-center gap-2.5">
                         <span
-                          className={`math-chalk-text flex h-7 w-7 shrink-0 items-center justify-center rounded-md border text-sm font-bold ${
-                            isExactMatch
-                              ? 'border-[#86EFAC]/80 bg-[#14532D]/70 text-[#BBF7D0]'
-                              : 'border-[#FCA5A5]/70 bg-[#7F1D1D]/50 text-[#FECACA]'
+                          className={`math-chalk-text flex h-7 w-7 shrink-0 items-center justify-center rounded-md border text-sm font-bold transition-colors duration-300 ${
+                            isRevealed
+                              ? isExactMatch
+                                ? 'border-[#86EFAC]/75 bg-[#14532D]/70 text-[#BBF7D0]'
+                                : 'border-[#FCA5A5]/65 bg-[#7F1D1D]/50 text-[#FECACA]'
+                              : isInspecting
+                                ? 'border-[#FEF08A]/70 bg-[#FEF08A]/12 text-[#FEF08A]'
+                                : 'border-white/25 bg-white/[0.04] text-white/75'
                           }`}
                         >
                           #{idx + 1}
                         </span>
-                        <div className="math-chalk-text min-w-0 leading-snug break-words text-base font-bold text-white sm:text-lg">
-                          <span>{title}</span>
-                          {resultText && (
-                            <span className="ml-2 text-sm text-white/75 sm:text-base">
-                              ({resultText.replace(/^=\s*/, '')})
-                            </span>
+
+                        <div className="relative min-w-0">
+                          <div
+                            className={`math-chalk-text leading-snug break-words text-base font-bold transition-colors duration-300 sm:text-lg ${
+                              isRevealed && !isExactMatch ? 'text-white/60' : 'text-white'
+                            }`}
+                          >
+                            <span>{myTitle}</span>
+                            {isRevealed && myResultText && (
+                              <span className="ml-2 text-sm text-white/75 sm:text-base">
+                                ({myResultText.replace(/^=\s*/, '')})
+                              </span>
+                            )}
+                          </div>
+
+                          {isRevealed && !isExactMatch && (
+                            <motion.span
+                              aria-hidden="true"
+                              initial={prefersReducedMotion ? { scaleX: 1 } : { scaleX: 0 }}
+                              animate={{ scaleX: 1 }}
+                              transition={{ duration: 0.26, ease: [0.22, 1, 0.36, 1] }}
+                              style={{ transformOrigin: 'left' }}
+                              className="pointer-events-none absolute inset-x-0 top-1/2 h-[2px] -translate-y-1/2 rounded-full bg-[#FCA5A5]"
+                            />
                           )}
                         </div>
                       </div>
 
-                      {isExactMatch ? (
-                        <span className="math-chalk-text inline-flex shrink-0 items-center gap-1 text-xs font-bold text-[#86EFAC] sm:text-sm">
-                          <Check className="h-3.5 w-3.5 stroke-[3]" />
-                          Juste
-                        </span>
+                      {isRevealed &&
+                        (isExactMatch ? (
+                          <motion.span
+                            initial={prefersReducedMotion ? false : { opacity: 0, scale: 0.9 }}
+                            animate={{ opacity: 1, scale: 1 }}
+                            transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+                            className="math-chalk-text inline-flex shrink-0 items-center gap-1 text-xs font-bold text-[#86EFAC] sm:text-sm"
+                          >
+                            <Check className="h-3.5 w-3.5 stroke-[3]" />
+                            Juste
+                          </motion.span>
+                        ) : (
+                          <motion.span
+                            initial={prefersReducedMotion ? false : { opacity: 0 }}
+                            animate={{ opacity: 1 }}
+                            transition={{ duration: 0.2 }}
+                            className="math-chalk-text inline-flex shrink-0 items-center gap-1 text-xs font-bold text-[#FCA5A5] sm:text-sm"
+                          >
+                            <X className="h-3.5 w-3.5 stroke-[2.75]" />
+                            Place #{myOfficial?.correctPosition ?? '?'}
+                          </motion.span>
+                        ))}
+                    </div>
+
+                    {/* RIGHT: Official ascending calculation */}
+                    <div className={isRevealed && !isExactMatch ? 'block' : 'hidden md:block'}>
+                      {isRevealed ? (
+                        <motion.div
+                          initial={prefersReducedMotion ? false : { opacity: 0, y: 4 }}
+                          animate={{ opacity: 1, y: 0 }}
+                          transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+                          className={`flex h-full items-center justify-between gap-2 rounded-lg border px-3 py-2 ${
+                            isExactMatch
+                              ? 'border-[#86EFAC]/70 bg-[#86EFAC]/[0.12]'
+                              : 'border-dashed border-[#FEF08A]/50 bg-white/[0.06]'
+                          }`}
+                        >
+                          <div className="flex min-w-0 items-center gap-2">
+                            {!isExactMatch && (
+                              <span className="math-chalk-text text-xs font-bold text-[#FEF08A] md:hidden">
+                                →
+                              </span>
+                            )}
+                            <span
+                              className={`math-chalk-text flex h-7 w-7 shrink-0 items-center justify-center rounded-md border text-sm font-bold ${
+                                isExactMatch
+                                  ? 'border-[#86EFAC]/75 bg-[#14532D]/70 text-[#BBF7D0]'
+                                  : 'border-dashed border-[#FEF08A]/65 bg-white/[0.06] text-[#FEF08A]'
+                              }`}
+                            >
+                              #{officialEntry.correctPosition}
+                            </span>
+
+                            {streamerMode && originalNum && (
+                              <span
+                                title={`Numéro fixe du chat Twitch : ${originalNum}`}
+                                className="flex h-6 shrink-0 items-center justify-center rounded border border-[#C49BFF]/60 bg-[#2E1E54]/70 px-1.5 font-mono text-[11px] font-extrabold tabular-nums text-[#EFE7FF]"
+                              >
+                                N°{originalNum}
+                              </span>
+                            )}
+
+                            <span className="math-chalk-text truncate text-base font-bold text-white sm:text-lg">
+                              {officialEntry.title}
+                            </span>
+                          </div>
+
+                          {officialResultText && (
+                            <span className="math-chalk-text shrink-0 text-base font-bold text-[#FEF08A] sm:text-lg">
+                              {officialResultText}
+                            </span>
+                          )}
+                        </motion.div>
                       ) : (
-                        <span className="math-chalk-text inline-flex shrink-0 items-center gap-1 text-xs font-bold text-[#FCA5A5] sm:text-sm">
-                          <X className="h-3.5 w-3.5 stroke-[2.75]" />
-                          Place #{official?.correctPosition ?? '?'}
-                        </span>
+                        <div className="flex h-full min-h-[46px] items-center gap-2 rounded-lg border border-dashed border-white/12 bg-black/10 px-3 py-2 opacity-35">
+                          <span className="math-chalk-text flex h-7 w-7 items-center justify-center rounded-md border border-dashed border-white/25 text-sm font-bold text-white/60">
+                            #{officialEntry.correctPosition}
+                          </span>
+                          <span className="h-2 w-24 rounded-full bg-white/15" />
+                        </div>
                       )}
                     </div>
-                  );
-                })}
-              </div>
-            ) : (
-              <div className="math-chalk-text flex min-h-[168px] items-center justify-center rounded-lg border border-dashed border-white/15 px-4 text-center text-base text-white/70">
-                Aucune réponse envoyée à temps.
-              </div>
-            )}
+                  </div>
+                );
+              })}
+            </div>
           </div>
-
-          {/* RIGHT: Official ascending solution */}
-          <div className="space-y-2 rounded-xl border border-dashed border-[#FEF08A]/45 bg-white/[0.04] p-3">
+        ) : (
+          /* Blank copy progressive reveal */
+          <div className="space-y-2 rounded-xl border border-dashed border-[#FEF08A]/40 bg-white/[0.04] p-3">
             <div className="math-chalk-text flex items-center justify-between border-b border-dashed border-white/20 pb-2 text-sm sm:text-base">
               <span className="font-bold text-[#FEF08A]">Bonne réponse</span>
               <span className="text-xs text-white/75 sm:text-sm">Du + petit au + grand</span>
@@ -455,52 +592,45 @@ export const MathOrderStage = memo(function MathOrderStage({
 
             <div className="space-y-2">
               {revealOrderResults.map((entry, idx) => {
-                const mySlotIdx = comparedOrder ? comparedOrder.indexOf(entry.id) : -1;
-                const isExactMatch = mySlotIdx === idx;
+                const isRevealed = idx < revealedCount;
                 const originalNum = originalNumberById.get(entry.id);
                 const resultText = entry.metricDisplay || '';
+
+                if (!isRevealed) {
+                  return (
+                    <div
+                      key={`math-blank-${entry.id}`}
+                      className="flex min-h-[44px] items-center gap-2.5 rounded-lg border border-dashed border-white/12 bg-black/10 px-3 py-2 opacity-35"
+                    >
+                      <span className="math-chalk-text flex h-7 w-7 items-center justify-center rounded-md border border-dashed border-white/25 text-sm font-bold text-white/60">
+                        #{entry.correctPosition}
+                      </span>
+                      <span className="h-2 w-28 rounded-full bg-white/15" />
+                    </div>
+                  );
+                }
 
                 return (
                   <motion.div
                     key={entry.id}
                     initial={prefersReducedMotion ? false : { opacity: 0, y: 6 }}
                     animate={{ opacity: 1, y: 0 }}
-                    transition={{
-                      duration: 0.22,
-                      delay: prefersReducedMotion ? 0 : idx * 0.05,
-                      ease: [0.16, 1, 0.3, 1],
-                    }}
-                    className={`flex items-center justify-between gap-2 rounded-lg border px-3 py-2 ${
-                      isExactMatch
-                        ? 'border-[#86EFAC]/75 bg-[#86EFAC]/[0.12]'
-                        : 'border-dashed border-white/30 bg-white/[0.03]'
-                    }`}
+                    transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+                    className="flex items-center justify-between gap-2 rounded-lg border border-dashed border-white/35 bg-white/[0.05] px-3 py-2"
                   >
                     <div className="flex min-w-0 items-center gap-2.5">
-                      <span
-                        className={`math-chalk-text flex h-7 w-7 shrink-0 items-center justify-center rounded-md border text-sm font-bold ${
-                          isExactMatch
-                            ? 'border-[#86EFAC]/80 bg-[#14532D]/70 text-[#BBF7D0]'
-                            : 'border-dashed border-[#FEF08A]/65 bg-white/[0.06] text-[#FEF08A]'
-                        }`}
-                      >
+                      <span className="math-chalk-text flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-dashed border-[#FEF08A]/65 bg-white/[0.06] text-sm font-bold text-[#FEF08A]">
                         #{entry.correctPosition}
                       </span>
-
                       {streamerMode && originalNum && (
-                        <span
-                          title={`Numéro fixe du chat Twitch : ${originalNum}`}
-                          className="flex h-6 shrink-0 items-center justify-center rounded border border-[#C49BFF]/60 bg-[#2E1E54]/70 px-1.5 font-mono text-[11px] font-extrabold tabular-nums text-[#EFE7FF]"
-                        >
+                        <span className="flex h-6 shrink-0 items-center justify-center rounded border border-[#C49BFF]/60 bg-[#2E1E54]/70 px-1.5 font-mono text-[11px] font-extrabold tabular-nums text-[#EFE7FF]">
                           N°{originalNum}
                         </span>
                       )}
-
                       <span className="math-chalk-text truncate text-base font-bold text-white sm:text-lg">
                         {entry.title}
                       </span>
                     </div>
-
                     {resultText && (
                       <span className="math-chalk-text shrink-0 text-base font-bold text-[#FEF08A] sm:text-lg">
                         {resultText}
@@ -511,7 +641,7 @@ export const MathOrderStage = memo(function MathOrderStage({
               })}
             </div>
           </div>
-        </div>
+        )}
       </div>
     );
   }

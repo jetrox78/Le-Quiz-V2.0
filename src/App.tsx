@@ -374,6 +374,8 @@ function QuizClientApp() {
           categoryCounts: nextState.categoryCounts ?? prev?.categoryCounts ?? {},
           blindtestV2GenreCounts:
             nextState.blindtestV2GenreCounts ?? prev?.blindtestV2GenreCounts,
+          orderMusicGenreCounts:
+            nextState.orderMusicGenreCounts ?? prev?.orderMusicGenreCounts,
           difficultyCounts: nextState.difficultyCounts ?? prev?.difficultyCounts,
           ravusQuestionsCount: nextState.ravusQuestionsCount ?? prev?.ravusQuestionsCount,
           winnerHistory: nextState.winnerHistory ?? prev?.winnerHistory,
@@ -663,6 +665,8 @@ function QuizClientApp() {
           categoryCounts: payload.categoryCounts ?? prev.categoryCounts,
           blindtestV2GenreCounts:
             payload.blindtestV2GenreCounts ?? prev.blindtestV2GenreCounts,
+          orderMusicGenreCounts:
+            payload.orderMusicGenreCounts ?? prev.orderMusicGenreCounts,
           difficultyCounts: payload.difficultyCounts ?? prev.difficultyCounts,
         };
       });

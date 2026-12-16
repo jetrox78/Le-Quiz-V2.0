@@ -1128,14 +1128,20 @@ export async function buildBlindtestV2QuestionsForGame(
 }
 
 export function getOrderMusicAvailableStats(
+  genreIds: string[] = ALL_BLINDTEST_V2_GENRE_IDS,
   difficulties: QuestionDifficulty[] = ALL_DIFFICULTIES,
   excludedRavusIds?: Set<string>,
 ): {
+  genreCounts: Record<string, number>;
   totalRounds: number;
   matchingRounds: number;
   difficultyCounts: Record<QuestionDifficulty, number>;
 } {
   const diffSet = new Set(difficulties);
+  const selectedSet = new Set(
+    genreIds.filter((id) => Boolean(BLINDTEST_V2_SOURCES[id])),
+  );
+  const genreCounts: Record<string, number> = {};
   const difficultyCounts: Record<QuestionDifficulty, number> = {
     facile: 0,
     moyen: 0,
@@ -1143,7 +1149,17 @@ export function getOrderMusicAvailableStats(
   };
 
   if (genrePoolCache.size === 0) {
-    const totalRounds = ALL_BLINDTEST_V2_GENRE_IDS.length * ORDER_MUSIC_ROUNDS_PER_GENRE;
+    let totalRounds = 0;
+    for (const genreId of ALL_BLINDTEST_V2_GENRE_IDS) {
+      if (excludedRavusIds?.has(`deezer-order-${genreId}`)) {
+        genreCounts[genreId] = 0;
+        continue;
+      }
+      genreCounts[genreId] = ORDER_MUSIC_ROUNDS_PER_GENRE;
+      if (selectedSet.has(genreId)) {
+        totalRounds += ORDER_MUSIC_ROUNDS_PER_GENRE;
+      }
+    }
     const perDiff = Math.floor(totalRounds / 3);
     difficultyCounts.facile = perDiff;
     difficultyCounts.moyen = perDiff;
@@ -1152,22 +1168,31 @@ export function getOrderMusicAvailableStats(
       (sum, d) => sum + (diffSet.has(d) ? difficultyCounts[d] : 0),
       0,
     );
-    return { totalRounds, matchingRounds, difficultyCounts };
+    return { genreCounts, totalRounds, matchingRounds, difficultyCounts };
   }
 
   let totalRounds = 0;
   let matchingRounds = 0;
 
   for (const genreId of ALL_BLINDTEST_V2_GENRE_IDS) {
-    if (excludedRavusIds?.has(`deezer-order-${genreId}`)) continue;
+    if (excludedRavusIds?.has(`deezer-order-${genreId}`)) {
+      genreCounts[genreId] = 0;
+      continue;
+    }
     const cached = genrePoolCache.get(genreId);
-    if (!cached || cached.tracks.length < 5) continue;
+    if (!cached || cached.tracks.length < 5) {
+      genreCounts[genreId] = 0;
+      continue;
+    }
 
     const rounds = buildDeterministicOrderRoundsForGenre(
       genreId,
       cached.tracks,
       excludedRavusIds,
     );
+    let validForGenre = 0;
+    const isSelected = selectedSet.has(genreId);
+
     for (const round of rounds) {
       if (round.isRavus) continue;
       if (
@@ -1177,16 +1202,21 @@ export function getOrderMusicAvailableStats(
       ) {
         continue;
       }
-      totalRounds += 1;
-      const d = round.difficulty ?? 'moyen';
-      difficultyCounts[d] += 1;
-      if (diffSet.has(d)) {
-        matchingRounds += 1;
+      validForGenre += 1;
+      if (isSelected) {
+        totalRounds += 1;
+        const d = round.difficulty ?? 'moyen';
+        difficultyCounts[d] += 1;
+        if (diffSet.has(d)) {
+          matchingRounds += 1;
+        }
       }
     }
+
+    genreCounts[genreId] = validForGenre;
   }
 
-  return { totalRounds, matchingRounds, difficultyCounts };
+  return { genreCounts, totalRounds, matchingRounds, difficultyCounts };
 }
 
 function pickFiveSeparatedTracks(
@@ -1252,18 +1282,26 @@ function pickFiveSeparatedTracks(
 }
 
 export async function buildOrderMusicQuestionsForGame(opts: {
+  genreIds?: string[];
   count: number;
   difficulties?: QuestionDifficulty[];
   excludedRavusIds?: Set<string>;
   shortIdById?: Map<string, string>;
 }): Promise<QuizQuestion[]> {
+  const validGenres = Array.from(
+    new Set(
+      (opts.genreIds ?? ALL_BLINDTEST_V2_GENRE_IDS).filter((id) =>
+        Boolean(BLINDTEST_V2_SOURCES[id]),
+      ),
+    ),
+  );
   const activeDiffs =
     opts.difficulties && opts.difficulties.length > 0 ? opts.difficulties : ALL_DIFFICULTIES;
   const activeDiffSet = new Set(activeDiffs);
-  if (opts.count <= 0 || activeDiffs.length === 0) return [];
+  if (validGenres.length === 0 || opts.count <= 0 || activeDiffs.length === 0) return [];
 
   const genrePools = await Promise.all(
-    ALL_BLINDTEST_V2_GENRE_IDS.map(async (genreId) => {
+    validGenres.map(async (genreId) => {
       if (opts.excludedRavusIds?.has(`deezer-order-${genreId}`)) {
         return { genreId, tracks: [] as GenreTrackEntry[], filteredTracks: [] as GenreTrackEntry[] };
       }

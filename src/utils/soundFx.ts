@@ -1,8 +1,19 @@
+const ORDER_SFX_URLS = {
+  step: '/media/sfx/order-step.mp3',
+  valid: '/media/sfx/order-valid.mp3',
+  wrong: '/media/sfx/order-wrong.mp3',
+  perfect: '/media/sfx/order-perfect.mp3',
+} as const;
+
 class SoundEngine {
   private ctx: AudioContext | null = null;
   private muted = false;
   private correctAudio: HTMLAudioElement | null = null;
   private wrongAudio: HTMLAudioElement | null = null;
+  private sfxBuffers = new Map<string, AudioBuffer>();
+  private sfxLoading = new Set<string>();
+  private sfxFallbackEls = new Map<string, HTMLAudioElement>();
+  private activeOrderVoice: { source: AudioBufferSourceNode; gain: GainNode } | null = null;
 
   constructor() {
     try {
@@ -38,6 +49,132 @@ class SoundEngine {
     return this.ctx;
   }
 
+  private preloadSfxBuffer(url: string): void {
+    if (typeof window === 'undefined' || this.muted) return;
+    if (this.sfxBuffers.has(url) || this.sfxLoading.has(url)) return;
+    const ctx = this.getCtx();
+    if (!ctx) return;
+
+    this.sfxLoading.add(url);
+    fetch(url)
+      .then((res) => (res.ok ? res.arrayBuffer() : Promise.reject(new Error('fetch failed'))))
+      .then((buf) => ctx.decodeAudioData(buf))
+      .then((decoded) => {
+        this.sfxBuffers.set(url, decoded);
+      })
+      .catch(() => {
+        // fallback audio/synth remains available
+      })
+      .finally(() => {
+        this.sfxLoading.delete(url);
+      });
+  }
+
+  public preloadOrderRevealSfx(): void {
+    if (this.muted) return;
+    this.preloadSfxBuffer(ORDER_SFX_URLS.step);
+    this.preloadSfxBuffer(ORDER_SFX_URLS.valid);
+    this.preloadSfxBuffer(ORDER_SFX_URLS.wrong);
+    this.preloadSfxBuffer(ORDER_SFX_URLS.perfect);
+  }
+
+  public stopOrderSfx(): void {
+    const active = this.activeOrderVoice;
+    this.activeOrderVoice = null;
+    if (active && this.ctx) {
+      try {
+        const now = this.ctx.currentTime;
+        active.gain.gain.cancelScheduledValues(now);
+        active.gain.gain.setValueAtTime(Math.max(0.0001, active.gain.gain.value), now);
+        active.gain.gain.linearRampToValueAtTime(0.0001, now + 0.028);
+        active.source.stop(now + 0.032);
+      } catch {
+        // ignore stopped source
+      }
+    }
+    for (const el of this.sfxFallbackEls.values()) {
+      el.pause();
+      el.currentTime = 0;
+    }
+  }
+
+  private playSfxBuffer(
+    url: string,
+    opts: { volume?: number; playbackRate?: number; fallback: () => void },
+  ): void {
+    if (this.muted || typeof window === 'undefined') return;
+    const volume = opts.volume ?? 0.25;
+    const playbackRate = opts.playbackRate ?? 1;
+    const ctx = this.getCtx();
+    const cachedBuffer = ctx ? this.sfxBuffers.get(url) : undefined;
+
+    if (ctx && cachedBuffer) {
+      try {
+        if (ctx.state === 'suspended') {
+          void ctx.resume();
+        }
+        // Fade out any previous order voice so steps never stack or muddle
+        if (this.activeOrderVoice) {
+          const prev = this.activeOrderVoice;
+          const t = ctx.currentTime;
+          try {
+            prev.gain.gain.cancelScheduledValues(t);
+            prev.gain.gain.setValueAtTime(Math.max(0.0001, prev.gain.gain.value), t);
+            prev.gain.gain.linearRampToValueAtTime(0.0001, t + 0.024);
+            prev.source.stop(t + 0.028);
+          } catch {
+            // ignore
+          }
+          this.activeOrderVoice = null;
+        }
+
+        const source = ctx.createBufferSource();
+        const gain = ctx.createGain();
+        source.buffer = cachedBuffer;
+        source.playbackRate.value = playbackRate;
+        gain.gain.setValueAtTime(volume, ctx.currentTime);
+        source.connect(gain);
+        gain.connect(ctx.destination);
+        this.activeOrderVoice = { source, gain };
+        source.onended = () => {
+          if (this.activeOrderVoice?.source === source) {
+            this.activeOrderVoice = null;
+          }
+        };
+        source.start(0);
+        return;
+      } catch {
+        // fall through to HTMLAudio / synth fallback
+      }
+    }
+
+    this.preloadSfxBuffer(url);
+
+    try {
+      for (const other of this.sfxFallbackEls.values()) {
+        if (!other.paused) {
+          other.pause();
+          other.currentTime = 0;
+        }
+      }
+      let el = this.sfxFallbackEls.get(url);
+      if (!el) {
+        el = new Audio(url);
+        el.preload = 'auto';
+        this.sfxFallbackEls.set(url, el);
+      }
+      el.volume = volume;
+      el.playbackRate = playbackRate;
+      el.currentTime = 0;
+      const p = el.play();
+      if (p && typeof p.catch === 'function') {
+        p.catch(() => opts.fallback());
+      }
+    } catch {
+      opts.fallback();
+    }
+  }
+
   public unlock(): void {
     if (typeof window === 'undefined') return;
     if (!this.muted) {
@@ -62,6 +199,7 @@ class SoundEngine {
         this.wrongAudio.pause();
         this.wrongAudio.currentTime = 0;
       }
+      this.stopOrderSfx();
     }
     try {
       localStorage.setItem('lequiz_muted', String(val));
@@ -120,6 +258,48 @@ class SoundEngine {
     } else {
       this.tone(420, 0.035, 'sine', 0.03, 0);
     }
+  }
+
+  public playOrderStepFocus(stepIndex = 0) {
+    const rate = Math.min(1.12, 0.96 + stepIndex * 0.025);
+    this.playSfxBuffer(ORDER_SFX_URLS.step, {
+      volume: 0.22,
+      playbackRate: rate,
+      fallback: () => this.tone(440 + stepIndex * 28, 0.055, 'sine', 0.045, 0, 500 + stepIndex * 28),
+    });
+  }
+
+  public playOrderStepValid(stepIndex = 0) {
+    const rate = Math.min(1.14, 0.97 + stepIndex * 0.03);
+    this.playSfxBuffer(ORDER_SFX_URLS.valid, {
+      volume: 0.28,
+      playbackRate: rate,
+      fallback: () => {
+        const root = 523.25 * Math.pow(1.045, stepIndex);
+        this.tone(root, 0.08, 'sine', 0.07, 0);
+        this.tone(root * 1.25, 0.12, 'sine', 0.06, 0.06);
+      },
+    });
+  }
+
+  public playOrderStepWrong(wrongStreak = 0) {
+    const vol = Math.max(0.14, 0.23 - wrongStreak * 0.02);
+    const rate = Math.max(0.88, 1 - wrongStreak * 0.025);
+    this.playSfxBuffer(ORDER_SFX_URLS.wrong, {
+      volume: vol,
+      playbackRate: rate,
+      fallback: () => {
+        this.tone(240, 0.09, 'sine', 0.055, 0, 190);
+      },
+    });
+  }
+
+  public playOrderPerfect() {
+    this.playSfxBuffer(ORDER_SFX_URLS.perfect, {
+      volume: 0.36,
+      playbackRate: 1,
+      fallback: () => this.playCorrectFallback(),
+    });
   }
 
   public playCorrect() {

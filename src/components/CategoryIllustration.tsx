@@ -1,5 +1,6 @@
 import {
   GUESS_LANGUAGE_CATEGORY,
+  HISTORY_ORDER_CATEGORY,
   MAP_COUNTRY_CATEGORY,
   MATH_CATEGORY,
   ORDER_GENERAL_CATEGORY,
@@ -147,6 +148,28 @@ export function CategoryIllustration({
           {/* Red tactile pushpin */}
           <line x1="16" y1="15.5" x2="16" y2="9.5" stroke="#3B2F23" strokeWidth="1.6" strokeLinecap="round" />
           <circle cx="16" cy="8.2" r="3.2" fill="#EF4444" stroke="#FFFBEB" strokeWidth="1.2" />
+        </svg>
+      );
+
+    case HISTORY_ORDER_CATEGORY:
+      return (
+        <svg viewBox="0 0 32 32" fill="none" className={className} aria-hidden="true">
+          {/* Cream gridded school notebook sheet */}
+          <rect x="5" y="4.5" width="19" height="23" rx="2.4" fill="#FCF9F0" stroke="#94A3B8" strokeWidth="1.2" />
+          {/* Blue school grid hairlines & red margin */}
+          <line x1="9.5" y1="5" x2="9.5" y2="27" stroke="#E11D48" strokeOpacity="0.65" strokeWidth="1.1" />
+          <path d="M12 10H21.5M12 14.5H21.5M12 19H21.5M12 23.5H19" stroke="#1D4ED8" strokeWidth="1.5" strokeLinecap="round" strokeOpacity="0.78" />
+          {/* Spiral rings on left */}
+          <circle cx="5.2" cy="9.5" r="1.2" fill="#475569" />
+          <circle cx="5.2" cy="16" r="1.2" fill="#475569" />
+          <circle cx="5.2" cy="22.5" r="1.2" fill="#475569" />
+          {/* 3D Amber school pencil resting on right */}
+          <g transform="rotate(14 25 17)">
+            <rect x="23" y="7" width="4" height="16.5" rx="0.8" fill="#F59E0B" stroke="#92400E" strokeWidth="0.8" />
+            <rect x="23" y="6" width="4" height="2.4" rx="0.8" fill="#F472B6" />
+            <polygon points="23,23.5 27,23.5 25,28" fill="#E6B87D" />
+            <polygon points="24.2,26.2 25.8,26.2 25,28" fill="#1E293B" />
+          </g>
         </svg>
       );
 

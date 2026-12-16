@@ -26,6 +26,7 @@ import {
   ALL_DIFFICULTIES,
   BLINDTEST_V2_GENRES,
   GUESS_LANGUAGE_CATEGORY,
+  HISTORY_ORDER_CATEGORY,
   isBetaCategory,
   isNewCategory,
   NEW_CATEGORIES,
@@ -45,6 +46,7 @@ import type {
   ThemeGroup,
 } from '../shared/types.ts';
 import { BlindtestV2SettingsPanel } from './BlindtestV2SettingsPanel.tsx';
+import { OrderMusicSettingsPanel } from './OrderMusicSettingsPanel.tsx';
 import { CategoryIllustration } from './CategoryIllustration.tsx';
 
 interface LobbySettingsViewProps {
@@ -136,6 +138,7 @@ const QUICK_PRESETS: QuickPreset[] = [
       'Culture générale',
       'Sciences',
       'Histoire',
+      HISTORY_ORDER_CATEGORY,
       'Géographie',
       'Mathématiques',
       'Drapeaux',
@@ -378,19 +381,26 @@ export function LobbySettingsView({
   const [activeTab, setActiveTab] = useState<SettingsTab>('categories');
   const [tabDirection, setTabDirection] = useState<1 | -1>(1);
   const [editingBlindtestV2, setEditingBlindtestV2] = useState(false);
+  const [editingOrderMusic, setEditingOrderMusic] = useState(false);
   const [categorySearch, setCategorySearch] = useState('');
   const [onlyActiveFilter, setOnlyActiveFilter] = useState(false);
   const hasSwitchedTabRef = useRef(false);
 
   const switchTab = (next: SettingsTab) => {
     if (next === activeTab) {
-      if (next === 'categories') setEditingBlindtestV2(false);
+      if (next === 'categories') {
+        setEditingBlindtestV2(false);
+        setEditingOrderMusic(false);
+      }
       return;
     }
     hasSwitchedTabRef.current = true;
     setTabDirection(next === 'rules' ? 1 : -1);
     setActiveTab(next);
-    if (next === 'rules') setEditingBlindtestV2(false);
+    if (next === 'rules') {
+      setEditingBlindtestV2(false);
+      setEditingOrderMusic(false);
+    }
   };
 
   const selectedSet = new Set(localSettings.selectedCategories);
@@ -399,6 +409,9 @@ export function LobbySettingsView({
   );
   const selectedGenres = new Set<string>(
     localSettings.blindtestV2Genres ?? ALL_BLINDTEST_V2_GENRE_IDS,
+  );
+  const selectedOrderGenres = new Set<string>(
+    localSettings.orderMusicGenres ?? ALL_BLINDTEST_V2_GENRE_IDS,
   );
   const btAnswerMode: BlindtestV2AnswerMode = localSettings.blindtestV2AnswerMode ?? 'mixed';
   const btGuessTarget: BlindtestV2GuessTarget = localSettings.blindtestV2GuessTarget ?? 'artist';
@@ -442,7 +455,14 @@ export function LobbySettingsView({
     .sort()
     .join('|');
   const localGenres = [...selectedGenres].sort().join('|');
-  const filtersMatchServer = serverCats === localCats && serverGenres === localGenres;
+  const serverOrderGenres = [...(room.settings?.orderMusicGenres ?? ALL_BLINDTEST_V2_GENRE_IDS)]
+    .sort()
+    .join('|');
+  const localOrderGenres = [...selectedOrderGenres].sort().join('|');
+  const filtersMatchServer =
+    serverCats === localCats &&
+    serverGenres === localGenres &&
+    serverOrderGenres === localOrderGenres;
 
   const optimisticBlindtestCount = room.blindtestV2GenreCounts
     ? Array.from(selectedGenres).reduce(
@@ -451,9 +471,19 @@ export function LobbySettingsView({
       )
     : (categoryCounts[BLINDTEST_V2_CAT] ?? 0);
 
+  const optimisticOrderMusicCount = room.orderMusicGenreCounts
+    ? Array.from(selectedOrderGenres).reduce(
+        (sum, id) => sum + (room.orderMusicGenreCounts?.[id] ?? 0),
+        0,
+      )
+    : (categoryCounts[ORDER_MUSIC_CATEGORY] ?? 0);
+
   const getCategoryDisplayCount = (cat: string): number => {
     if (cat === BLINDTEST_V2_CAT && room.blindtestV2GenreCounts && !room.useCustomBankOnly) {
       return optimisticBlindtestCount;
+    }
+    if (cat === ORDER_MUSIC_CATEGORY && room.orderMusicGenreCounts && !room.useCustomBankOnly) {
+      return optimisticOrderMusicCount;
     }
     return categoryCounts[cat] ?? 0;
   };
@@ -491,6 +521,7 @@ export function LobbySettingsView({
   const ravusEnabled = Boolean(localSettings.ravusMode);
   const ravusTotalCount = room.ravusQuestionsCount ?? 0;
   const blindtestV2Active = selectedSet.has(BLINDTEST_V2_CAT);
+  const orderMusicActive = selectedSet.has(ORDER_MUSIC_CATEGORY);
 
   const toggleDifficulty = (diff: QuestionDifficulty) => {
     if (!isHost) return;
@@ -547,6 +578,45 @@ export function LobbySettingsView({
   const deactivateAllBlindtestGenres = () => {
     if (!isHost) return;
     onQueueUpdate({ blindtestV2Genres: [] });
+  };
+
+  const toggleOrderMusicGenre = (genreId: string) => {
+    if (!isHost) return;
+    const next = new Set(selectedOrderGenres);
+    if (next.has(genreId)) next.delete(genreId);
+    else next.add(genreId);
+    onQueueUpdate({
+      orderMusicGenres: ALL_BLINDTEST_V2_GENRE_IDS.filter((id) => next.has(id)),
+    });
+  };
+
+  const toggleOrderMusicGroup = (group: BlindtestV2GenreGroup) => {
+    if (!isHost) return;
+    const groupIds = group.genres.map((g) => g.id);
+    const allSelected = groupIds.every((id) => selectedOrderGenres.has(id));
+    const next = new Set(selectedOrderGenres);
+    for (const id of groupIds) {
+      if (allSelected) next.delete(id);
+      else next.add(id);
+    }
+    onQueueUpdate({
+      orderMusicGenres: ALL_BLINDTEST_V2_GENRE_IDS.filter((id) => next.has(id)),
+    });
+  };
+
+  const focusOrderMusicGroup = (group: BlindtestV2GenreGroup) => {
+    if (!isHost) return;
+    onQueueUpdate({ orderMusicGenres: group.genres.map((g) => g.id) });
+  };
+
+  const activateAllOrderMusicGenres = () => {
+    if (!isHost) return;
+    onQueueUpdate({ orderMusicGenres: [...ALL_BLINDTEST_V2_GENRE_IDS] });
+  };
+
+  const deactivateAllOrderMusicGenres = () => {
+    if (!isHost) return;
+    onQueueUpdate({ orderMusicGenres: [] });
   };
 
   const toggleThemeGroup = (categories: string[]) => {
@@ -746,7 +816,7 @@ export function LobbySettingsView({
               : isBlindtestV2
                 ? `${selectedGenres.size}/${BLINDTEST_V2_GENRES.length} · ${btAnswerLabel}/${btTargetLabel}${isBeta ? ' · Bêta' : ''}`
                 : isOrderMusic
-                  ? `Musique${isBeta ? ' · Bêta' : ''}`
+                  ? `${selectedOrderGenres.size}/${BLINDTEST_V2_GENRES.length} · Musique${isBeta ? ' · Bêta' : ''}`
                   : null;
 
             return (
@@ -875,12 +945,18 @@ export function LobbySettingsView({
                 </div>
 
                 <div className="relative z-10 flex shrink-0 items-center gap-2">
-                  {isBlindtestV2 && !room.useCustomBankOnly && (
+                  {(isBlindtestV2 || isOrderMusic) && !room.useCustomBankOnly && (
                     <button
                       type="button"
                       onClick={(e) => {
                         e.stopPropagation();
-                        setEditingBlindtestV2(true);
+                        if (isBlindtestV2) {
+                          setEditingOrderMusic(false);
+                          setEditingBlindtestV2(true);
+                        } else {
+                          setEditingBlindtestV2(false);
+                          setEditingOrderMusic(true);
+                        }
                       }}
                       onKeyDown={(e) => {
                         if (e.key === 'Enter' || e.key === ' ') {
@@ -1122,6 +1198,24 @@ export function LobbySettingsView({
                 onDeactivateAll={deactivateAllBlindtestGenres}
                 onChangeAnswerMode={(mode) => onQueueUpdate({ blindtestV2AnswerMode: mode })}
                 onChangeGuessTarget={(target) => onQueueUpdate({ blindtestV2GuessTarget: target })}
+              />
+            ) : editingOrderMusic ? (
+              <OrderMusicSettingsPanel
+                isHost={isHost}
+                isStreamerMode={isStreamerMode}
+                orderMusicActive={orderMusicActive}
+                selectedGenres={selectedOrderGenres}
+                orderTimeSec={localSettings.orderTimeSec ?? 30}
+                optimisticRoundCount={optimisticOrderMusicCount}
+                genreCounts={room.orderMusicGenreCounts}
+                onBack={() => setEditingOrderMusic(false)}
+                onToggleCategory={() => toggleCategory(ORDER_MUSIC_CATEGORY)}
+                onToggleGenre={toggleOrderMusicGenre}
+                onToggleGroup={toggleOrderMusicGroup}
+                onFocusGroup={focusOrderMusicGroup}
+                onActivateAll={activateAllOrderMusicGenres}
+                onDeactivateAll={deactivateAllOrderMusicGenres}
+                onChangeOrderTimeSec={(sec) => onQueueUpdate({ orderTimeSec: sec })}
               />
             ) : (
               <motion.div
@@ -1555,12 +1649,12 @@ export function LobbySettingsView({
                       <p className="text-sm font-bold text-white">Temps « Range dans l’ordre »</p>
                       <div className="mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-1">
                         <p className="text-xs text-slate-400">
-                          Temps dédié aux questions de classement
+                          Temps dédié aux classements (Musique, Maths, Range dans l’ordre)
                         </p>
                         <div className="hidden h-1 w-16 overflow-hidden rounded-full bg-white/[0.07] md:block">
                           <div
                             style={{
-                              transform: `scaleX(${Math.min(1, (localSettings.orderTimeSec ?? 60) / 180)})`,
+                              transform: `scaleX(${Math.min(1, (localSettings.orderTimeSec ?? 30) / 180)})`,
                             }}
                             className={`h-full w-full origin-left rounded-full transition-transform duration-150 ease-[cubic-bezier(0.16,1,0.3,1)] ${
                               isStreamerMode ? 'bg-[#9146FF]' : 'bg-amber-400'
@@ -1569,8 +1663,8 @@ export function LobbySettingsView({
                         </div>
                       </div>
                       <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                        {[30, 45, 60, 90, 120].map((presetSec) => {
-                          const active = (localSettings.orderTimeSec ?? 60) === presetSec;
+                        {[15, 20, 30, 45, 60, 90, 120].map((presetSec) => {
+                          const active = (localSettings.orderTimeSec ?? 30) === presetSec;
                           return (
                             <button
                               key={presetSec}
@@ -1594,7 +1688,7 @@ export function LobbySettingsView({
                   </div>
                   <div className="self-end sm:self-auto">
                     <StepperControl
-                      value={localSettings.orderTimeSec ?? 60}
+                      value={localSettings.orderTimeSec ?? 30}
                       unit="sec"
                       min={10}
                       max={180}
@@ -1801,7 +1895,7 @@ export function LobbySettingsView({
       </section>
 
       {/* Mode Ravus (Kinetic Animated Switch) */}
-      {!editingBlindtestV2 && (
+      {!editingBlindtestV2 && !editingOrderMusic && (
         <section
           className={`${
             isStreamerMode ? 'streamer-surface' : 'arcade-surface'

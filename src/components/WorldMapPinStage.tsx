@@ -1,13 +1,15 @@
-import { Check, Compass, LocateFixed, MapPin, Minus, Plus, Send, ZoomIn } from 'lucide-react';
-import { geoBounds, geoGraticule10, geoNaturalEarth1, geoPath } from 'd3-geo';
-import type { Feature, FeatureCollection, Geometry } from 'geojson';
+import { Check, Compass, LocateFixed, MapPin, Minus, Plus, Route, Send, ZoomIn } from 'lucide-react';
+import { geoBounds, geoContains, geoGraticule10, geoInterpolate, geoNaturalEarth1, geoPath } from 'd3-geo';
+import type { Feature, FeatureCollection, Geometry, MultiPolygon, Polygon, Position } from 'geojson';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { feature } from 'topojson-client';
 import type { GeometryCollection, Topology } from 'topojson-specification';
+import { getFrenchCountryName } from '../shared/countryNamesFr.ts';
 import type { MapPinCoords, PlayerRoundResult, RoomPhase } from '../shared/types.ts';
 
 interface CountryShape {
   id: string;
+  rawName: string;
   d: string;
   feature: Feature<Geometry>;
   svgBounds: [[number, number], [number, number]];
@@ -20,6 +22,7 @@ interface WorldAtlasData {
   byId: Map<string, CountryShape>;
   project: (lngLat: [number, number]) => [number, number] | null;
   invert: (xy: [number, number]) => [number, number] | null;
+  renderGeodesicLine: (from: [number, number], to: [number, number]) => string;
 }
 
 const MAP_W = 960;
@@ -66,8 +69,10 @@ function loadWorldAtlas(): Promise<WorldAtlasData> {
         const d = pathGen(feat);
         if (!d) continue;
         const id = normalizeGeoId(feat.id);
+        const props = feat.properties as { name?: unknown } | null | undefined;
+        const rawName = typeof props?.name === 'string' ? props.name.trim() : '';
         const svgBounds = pathGen.bounds(feat);
-        const shape: CountryShape = { id, d, feature: feat, svgBounds };
+        const shape: CountryShape = { id, rawName, d, feature: feat, svgBounds };
         countries.push(shape);
         if (id) {
           byId.set(id, shape);
@@ -88,6 +93,15 @@ function loadWorldAtlas(): Promise<WorldAtlasData> {
           const res = projection.invert(xy);
           return res ? [res[0], res[1]] : null;
         },
+        renderGeodesicLine: (from, to) =>
+          pathGen({
+            type: 'Feature',
+            properties: {},
+            geometry: {
+              type: 'LineString',
+              coordinates: [from, to],
+            },
+          }) || '',
       };
       cachedAtlasSync = atlas;
       return atlas;
@@ -159,6 +173,261 @@ function computeTargetCountryTransform(
   return clampTransform(k, MAP_W / 2 - cx * k, MAP_H / 2 - cy * k);
 }
 
+function computeRevealTrajectoryTransform(
+  atlas: WorldAtlasData,
+  countryId: string | undefined,
+  pin: MapPinCoords | null,
+  isCorrect: boolean,
+): ViewTransform {
+  if (isCorrect || !pin) {
+    return computeTargetCountryTransform(atlas, countryId);
+  }
+  const norm = normalizeGeoId(countryId);
+  const shape = norm ? atlas.byId.get(norm) : undefined;
+  const pinSvg = atlas.project([pin.lng, pin.lat]);
+  if (!shape || !pinSvg) {
+    return computeTargetCountryTransform(atlas, countryId);
+  }
+
+  const [[x0, y0], [x1, y1]] = shape.svgBounds;
+  if (
+    !Number.isFinite(x0) ||
+    !Number.isFinite(y0) ||
+    !Number.isFinite(x1) ||
+    !Number.isFinite(y1) ||
+    x1 - x0 > MAP_W * 0.72
+  ) {
+    return { k: 1, tx: 0, ty: 0 };
+  }
+
+  const ux0 = Math.min(x0, pinSvg[0]);
+  const ux1 = Math.max(x1, pinSvg[0]);
+  const uy0 = Math.min(y0, pinSvg[1]);
+  const uy1 = Math.max(y1, pinSvg[1]);
+  const bw = Math.max(24, ux1 - ux0);
+  const bh = Math.max(24, uy1 - uy0);
+
+  if (bw > MAP_W * 0.76 || bh > MAP_H * 0.78) {
+    return { k: 1, tx: 0, ty: 0 };
+  }
+
+  const cx = (ux0 + ux1) / 2;
+  const cy = (uy0 + uy1) / 2 - 5;
+  const desiredScale = Math.min((MAP_W * 0.62) / bw, (MAP_H * 0.58) / bh);
+  const k = Math.max(1, Math.min(6.5, desiredScale));
+  return clampTransform(k, MAP_W / 2 - cx * k, MAP_H / 2 - cy * k);
+}
+
+const EARTH_RADIUS_KM = 6371;
+const DEG_TO_RAD = Math.PI / 180;
+const RAD_TO_DEG = 180 / Math.PI;
+
+type Vec3 = [number, number, number];
+
+function lngLatToVec3(lng: number, lat: number): Vec3 {
+  const lambda = lng * DEG_TO_RAD;
+  const phi = lat * DEG_TO_RAD;
+  const cosPhi = Math.cos(phi);
+  return [cosPhi * Math.cos(lambda), cosPhi * Math.sin(lambda), Math.sin(phi)];
+}
+
+function vec3ToLngLat(v: Vec3): [number, number] {
+  const len = Math.hypot(v[0], v[1], v[2]) || 1;
+  const x = v[0] / len;
+  const y = v[1] / len;
+  const z = Math.max(-1, Math.min(1, v[2] / len));
+  return [Math.atan2(y, x) * RAD_TO_DEG, Math.asin(z) * RAD_TO_DEG];
+}
+
+function closestPointOnFeature(
+  feat: Feature<Geometry>,
+  pinLngLat: [number, number],
+): { nearestLngLat: [number, number]; distanceKm: number } | null {
+  const geom = feat.geometry;
+  if (!geom) return null;
+
+  const ringsList: Position[][] = [];
+  if (geom.type === 'Polygon') {
+    for (const ring of (geom as Polygon).coordinates) {
+      ringsList.push(ring);
+    }
+  } else if (geom.type === 'MultiPolygon') {
+    for (const poly of (geom as MultiPolygon).coordinates) {
+      for (const ring of poly) {
+        ringsList.push(ring);
+      }
+    }
+  } else {
+    return null;
+  }
+
+  const p = lngLatToVec3(pinLngLat[0], pinLngLat[1]);
+  let bestDot = -2;
+  let bestVec: Vec3 | null = null;
+
+  const considerVec = (v: Vec3) => {
+    const d = p[0] * v[0] + p[1] * v[1] + p[2] * v[2];
+    if (d > bestDot) {
+      bestDot = d;
+      bestVec = v;
+    }
+  };
+
+  for (const ring of ringsList) {
+    const nPts = ring.length;
+    if (nPts === 0) continue;
+    for (let i = 0; i < nPts; i++) {
+      const aCoord = ring[i];
+      const bCoord = ring[(i + 1) % nPts];
+      const a = lngLatToVec3(aCoord[0], aCoord[1]);
+      const b = lngLatToVec3(bCoord[0], bCoord[1]);
+
+      const nx = a[1] * b[2] - a[2] * b[1];
+      const ny = a[2] * b[0] - a[0] * b[2];
+      const nz = a[0] * b[1] - a[1] * b[0];
+      const nLen = Math.hypot(nx, ny, nz);
+
+      if (nLen < 1e-10) {
+        considerVec(a);
+        continue;
+      }
+
+      const invN = 1 / nLen;
+      const nhx = nx * invN;
+      const nhy = ny * invN;
+      const nhz = nz * invN;
+
+      const pDotN = p[0] * nhx + p[1] * nhy + p[2] * nhz;
+      const qx = p[0] - pDotN * nhx;
+      const qy = p[1] - pDotN * nhy;
+      const qz = p[2] - pDotN * nhz;
+      const qLen = Math.hypot(qx, qy, qz);
+
+      if (qLen > 1e-10) {
+        const invQ = 1 / qLen;
+        const qux = qx * invQ;
+        const quy = qy * invQ;
+        const quz = qz * invQ;
+
+        // Check if projected point q lies on minor arc a -> b
+        const axqX = a[1] * quz - a[2] * quy;
+        const axqY = a[2] * qux - a[0] * quz;
+        const axqZ = a[0] * quy - a[1] * qux;
+        const c1 = axqX * nhx + axqY * nhy + axqZ * nhz;
+
+        const qxbX = quy * b[2] - quz * b[1];
+        const qxbY = quz * b[0] - qux * b[2];
+        const qxbZ = qux * b[1] - quy * b[0];
+        const c2 = qxbX * nhx + qxbY * nhy + qxbZ * nhz;
+
+        if (c1 >= 0 && c2 >= 0) {
+          considerVec([qux, quy, quz]);
+          continue;
+        }
+      }
+
+      considerVec(a);
+      considerVec(b);
+    }
+  }
+
+  if (!bestVec) return null;
+  const clampedDot = Math.max(-1, Math.min(1, bestDot));
+  return {
+    nearestLngLat: vec3ToLngLat(bestVec),
+    distanceKm: Math.acos(clampedDot) * EARTH_RADIUS_KM,
+  };
+}
+
+function formatDistanceKm(km: number): string {
+  if (km < 1) return '< 1 km';
+  const rounded = km < 10 ? Math.round(km * 10) / 10 : Math.round(km);
+  return `${rounded.toLocaleString('fr-FR')} km`;
+}
+
+interface PinGeoTelemetry {
+  isInsideTarget: boolean;
+  landedCountryKey: string;
+  landedCountryName: string | null;
+  distanceKm: number | null;
+  distanceLabel: string | null;
+  nearestTargetLngLat: [number, number] | null;
+  nearestTargetSvg: [number, number] | null;
+  geodesicPathD: string;
+  midpointSvg: [number, number] | null;
+}
+
+function analyzePinAgainstAtlas(
+  atlas: WorldAtlasData,
+  pin: MapPinCoords,
+  targetNormId: string,
+  targetNameFallback: string | undefined,
+  knownCorrect?: boolean,
+): PinGeoTelemetry {
+  const targetShape = targetNormId ? atlas.byId.get(targetNormId) : undefined;
+  const pinPt: [number, number] = [pin.lng, pin.lat];
+  const insideTarget =
+    typeof knownCorrect === 'boolean'
+      ? knownCorrect
+      : Boolean(targetShape && geoContains(targetShape.feature, pinPt));
+
+  let landedShape: CountryShape | undefined;
+  if (insideTarget && targetShape) {
+    landedShape = targetShape;
+  } else {
+    for (const c of atlas.countries) {
+      if (geoContains(c.feature, pinPt)) {
+        landedShape = c;
+        break;
+      }
+    }
+  }
+
+  const landedCountryKey = landedShape ? landedShape.id || landedShape.rawName : '';
+  const landedCountryName = landedShape
+    ? insideTarget && targetNameFallback
+      ? targetNameFallback
+      : getFrenchCountryName(landedShape.id, landedShape.rawName)
+    : null;
+
+  if (insideTarget) {
+    return {
+      isInsideTarget: true,
+      landedCountryKey,
+      landedCountryName: landedCountryName ?? targetNameFallback ?? null,
+      distanceKm: 0,
+      distanceLabel: '0 km',
+      nearestTargetLngLat: null,
+      nearestTargetSvg: null,
+      geodesicPathD: '',
+      midpointSvg: null,
+    };
+  }
+
+  const closest = targetShape ? closestPointOnFeature(targetShape.feature, pinPt) : null;
+  const nearestTargetLngLat = closest?.nearestLngLat ?? null;
+  const nearestTargetSvg = nearestTargetLngLat ? atlas.project(nearestTargetLngLat) : null;
+  const geodesicPathD = nearestTargetLngLat
+    ? atlas.renderGeodesicLine(pinPt, nearestTargetLngLat)
+    : '';
+  const midpointLngLat = nearestTargetLngLat
+    ? geoInterpolate(pinPt, nearestTargetLngLat)(0.5)
+    : null;
+  const midpointSvg = midpointLngLat ? atlas.project(midpointLngLat) : null;
+
+  return {
+    isInsideTarget: false,
+    landedCountryKey,
+    landedCountryName,
+    distanceKm: closest ? closest.distanceKm : null,
+    distanceLabel: closest ? formatDistanceKm(closest.distanceKm) : null,
+    nearestTargetLngLat,
+    nearestTargetSvg,
+    geodesicPathD,
+    midpointSvg,
+  };
+}
+
 function formatCoords(pin: MapPinCoords): string {
   const latDir = pin.lat >= 0 ? 'N' : 'S';
   const lngDir = pin.lng >= 0 ? 'E' : 'O';
@@ -171,6 +440,7 @@ const MapCountriesLayer = React.memo(function MapCountriesLayer({
   canInteract,
   hoveredCountryId,
   revealTargetId,
+  revealPinCountryKey,
   onHoverCountry,
 }: {
   countries: CountryShape[];
@@ -178,23 +448,33 @@ const MapCountriesLayer = React.memo(function MapCountriesLayer({
   canInteract: boolean;
   hoveredCountryId: string | null;
   revealTargetId: string;
+  revealPinCountryKey: string;
   onHoverCountry: (id: string) => void;
 }) {
   return (
     <g clipPath={`url(#${clipPathId})`}>
       {countries.map((c, idx) => {
         const isTarget = revealTargetId !== '' && c.id === revealTargetId;
+        const countryKey = c.id || c.rawName;
+        const isPinLanded =
+          !isTarget && revealPinCountryKey !== '' && countryKey === revealPinCountryKey;
         const isHovered = canInteract && c.id !== '' && c.id === hoveredCountryId;
-        const fill = isTarget ? '#10B981' : isHovered ? '#EEE1BE' : '#F7F0DF';
-        const stroke = isTarget ? '#065F46' : '#6D5C46';
-        const strokeW = isTarget ? 1.8 : 0.75;
+        const fill = isTarget
+          ? '#10B981'
+          : isPinLanded
+            ? '#FB7185'
+            : isHovered
+              ? '#EEE1BE'
+              : '#F7F0DF';
+        const stroke = isTarget ? '#065F46' : isPinLanded ? '#9F1239' : '#6D5C46';
+        const strokeW = isTarget ? 1.8 : isPinLanded ? 1.35 : 0.75;
 
         return (
           <path
             key={c.id || `c-${idx}`}
             d={c.d}
             fill={fill}
-            fillOpacity={isTarget ? 0.68 : 1}
+            fillOpacity={isTarget ? 0.68 : isPinLanded ? 0.36 : 1}
             stroke={stroke}
             strokeWidth={strokeW}
             vectorEffect="non-scaling-stroke"
@@ -281,6 +561,7 @@ export const WorldMapPinStage = React.memo(function WorldMapPinStage({
   const viewRef = useRef(view);
   viewRef.current = view;
   const lastDraftSentRef = useRef<string>('');
+  const revealAutoFramedKeyRef = useRef<string>('');
 
   useEffect(() => {
     let cancelled = false;
@@ -302,6 +583,7 @@ export const WorldMapPinStage = React.memo(function WorldMapPinStage({
     setLoupeState(null);
     setHoveredRevealResult(null);
     lastDraftSentRef.current = '';
+    revealAutoFramedKeyRef.current = '';
     if (phase === 'QUESTION') {
       setView({ k: 1, tx: 0, ty: 0 });
     }
@@ -314,13 +596,33 @@ export const WorldMapPinStage = React.memo(function WorldMapPinStage({
     }
   }, [submittedPin]);
 
-  // Auto-focus target country when entering REVEAL
+  const canInteract = phase === 'QUESTION' && !hasAnswered;
+  const activePin: MapPinCoords | null =
+    phase === 'REVEAL'
+      ? (myRevealResult?.mapPin ?? submittedPin ?? draftPin)
+      : (submittedPin ?? draftPin);
+
+  const activePinSvg = useMemo(() => {
+    if (!atlas || !activePin) return null;
+    return atlas.project([activePin.lng, activePin.lat]);
+  }, [atlas, activePin]);
+
+  // Auto-focus reveal camera once when entering REVEAL (frames pin + target if missed)
   useEffect(() => {
-    if (phase === 'REVEAL' && atlas && revealTargetCountryId) {
-      setLoupeState(null);
-      setView(computeTargetCountryTransform(atlas, revealTargetCountryId));
-    }
-  }, [phase, atlas, revealTargetCountryId]);
+    if (phase !== 'REVEAL' || !atlas || !revealTargetCountryId) return;
+    const frameKey = `${questionId}:${revealTargetCountryId}:${activePin ? `${activePin.lat},${activePin.lng}` : 'none'}:${myRevealResult?.isCorrect ? '1' : '0'}`;
+    if (revealAutoFramedKeyRef.current === frameKey) return;
+    revealAutoFramedKeyRef.current = frameKey;
+    setLoupeState(null);
+    setView(
+      computeRevealTrajectoryTransform(
+        atlas,
+        revealTargetCountryId,
+        activePin,
+        Boolean(myRevealResult?.isCorrect),
+      ),
+    );
+  }, [phase, atlas, questionId, revealTargetCountryId, activePin, myRevealResult?.isCorrect]);
 
   // Debounced map draft sync so pin auto-submits if timer expires
   useEffect(() => {
@@ -340,17 +642,6 @@ export const WorldMapPinStage = React.memo(function WorldMapPinStage({
     }, 650);
     return () => clearTimeout(timer);
   }, [phase, hasAnswered, questionId, draftPin, isClosingSoon, onUpdateMapDraft]);
-
-  const canInteract = phase === 'QUESTION' && !hasAnswered;
-  const activePin: MapPinCoords | null =
-    phase === 'REVEAL'
-      ? (myRevealResult?.mapPin ?? submittedPin ?? draftPin)
-      : (submittedPin ?? draftPin);
-
-  const activePinSvg = useMemo(() => {
-    if (!atlas || !activePin) return null;
-    return atlas.project([activePin.lng, activePin.lat]);
-  }, [atlas, activePin]);
 
   // Convert client pointer position to base SVG coordinates [0..MAP_W, 0..MAP_H] (untransformed map coords)
   const clientToSvgViewBox = useCallback((clientX: number, clientY: number): [number, number] | null => {
@@ -642,6 +933,39 @@ export const WorldMapPinStage = React.memo(function WorldMapPinStage({
     setHoveredCountryId(id);
   }, []);
 
+  const revealPinTelemetry = useMemo(() => {
+    if (phase !== 'REVEAL' || !atlas || !activePin) return null;
+    return analyzePinAgainstAtlas(
+      atlas,
+      activePin,
+      targetNormId,
+      revealTargetCountryName,
+      myRevealResult ? myRevealResult.isCorrect : undefined,
+    );
+  }, [phase, atlas, activePin, targetNormId, revealTargetCountryName, myRevealResult]);
+
+  const hoveredPinTelemetry = useMemo(() => {
+    if (phase !== 'REVEAL' || !atlas || !hoveredRevealResult?.mapPin) return null;
+    return analyzePinAgainstAtlas(
+      atlas,
+      hoveredRevealResult.mapPin,
+      targetNormId,
+      revealTargetCountryName,
+      hoveredRevealResult.isCorrect,
+    );
+  }, [phase, atlas, hoveredRevealResult, targetNormId, revealTargetCountryName]);
+
+  const showMapMidpointBadge = useMemo(() => {
+    if (!revealPinTelemetry?.midpointSvg || !activePinSvg || !revealPinTelemetry.nearestTargetSvg) {
+      return false;
+    }
+    const screenDist = Math.hypot(
+      (activePinSvg[0] - revealPinTelemetry.nearestTargetSvg[0]) * view.k,
+      (activePinSvg[1] - revealPinTelemetry.nearestTargetSvg[1]) * view.k,
+    );
+    return screenDist >= 82;
+  }, [revealPinTelemetry, activePinSvg, view.k]);
+
   const otherRevealPins = useMemo(() => {
     if (phase !== 'REVEAL' || !atlas || !revealPlayerResults) return [];
     return revealPlayerResults
@@ -758,6 +1082,11 @@ export const WorldMapPinStage = React.memo(function WorldMapPinStage({
                 canInteract={canInteract}
                 hoveredCountryId={hoveredCountryId}
                 revealTargetId={phase === 'REVEAL' ? targetNormId : ''}
+                revealPinCountryKey={
+                  phase === 'REVEAL' && revealPinTelemetry && !revealPinTelemetry.isInsideTarget
+                    ? revealPinTelemetry.landedCountryKey
+                    : ''
+                }
                 onHoverCountry={handleHoverCountry}
               />
 
@@ -789,6 +1118,85 @@ export const WorldMapPinStage = React.memo(function WorldMapPinStage({
                 <line x1={MAP_W / 2} y1={0} x2={MAP_W / 2} y2={MAP_H} stroke="#5B4935" strokeWidth={1} vectorEffect="non-scaling-stroke" />
                 <line x1={0} y1={MAP_H / 2} x2={MAP_W} y2={MAP_H / 2} stroke="#5B4935" strokeWidth={1} vectorEffect="non-scaling-stroke" />
               </g>
+
+              {/* Geodesic Distance Line between Pin and Nearest Target Border (Reveal Mode) */}
+              {phase === 'REVEAL' &&
+                revealPinTelemetry &&
+                !revealPinTelemetry.isInsideTarget &&
+                revealPinTelemetry.geodesicPathD && (
+                  <g pointerEvents="none">
+                    <g clipPath={`url(#world-sphere-clip-${questionId})`}>
+                      <path
+                        d={revealPinTelemetry.geodesicPathD}
+                        fill="none"
+                        stroke="#FFFDF7"
+                        strokeOpacity={0.78}
+                        strokeWidth={3.2}
+                        strokeLinecap="round"
+                        vectorEffect="non-scaling-stroke"
+                      />
+                      <path
+                        d={revealPinTelemetry.geodesicPathD}
+                        fill="none"
+                        stroke="#B91C1C"
+                        strokeWidth={1.8}
+                        strokeDasharray="5 4"
+                        strokeLinecap="round"
+                        vectorEffect="non-scaling-stroke"
+                      />
+                    </g>
+                    {revealPinTelemetry.nearestTargetSvg && (
+                      <g
+                        transform={`translate(${revealPinTelemetry.nearestTargetSvg[0]}, ${revealPinTelemetry.nearestTargetSvg[1]}) scale(${1 / view.k})`}
+                      >
+                        <circle
+                          cx={0}
+                          cy={0}
+                          r={4.2}
+                          fill="#10B981"
+                          stroke="#FFFDF7"
+                          strokeWidth={1.6}
+                        />
+                      </g>
+                    )}
+                    {showMapMidpointBadge &&
+                      revealPinTelemetry.midpointSvg &&
+                      revealPinTelemetry.distanceLabel && (() => {
+                        const text =
+                          revealPinTelemetry.distanceLabel.length <= 10
+                            ? revealPinTelemetry.distanceLabel
+                            : revealPinTelemetry.distanceLabel;
+                        const badgeW = Math.max(72, text.length * 9.5 + 20);
+                        return (
+                          <g
+                            transform={`translate(${revealPinTelemetry.midpointSvg[0]}, ${revealPinTelemetry.midpointSvg[1]}) scale(${1 / view.k})`}
+                          >
+                            <rect
+                              x={-badgeW / 2}
+                              y={-14}
+                              width={badgeW}
+                              height={26}
+                              rx={5}
+                              fill="rgba(16, 13, 10, 0.94)"
+                              stroke="#F59E0B"
+                              strokeWidth={1.3}
+                            />
+                            <text
+                              x={0}
+                              y={3.5}
+                              textAnchor="middle"
+                              fontSize="14.5"
+                              fontWeight="800"
+                              fill="#FEF3C7"
+                              fontFamily="var(--font-sans), system-ui, sans-serif"
+                            >
+                              {text}
+                            </text>
+                          </g>
+                        );
+                      })()}
+                  </g>
+                )}
 
               {/* Other Players' Pins (Reveal Mode) */}
               {phase === 'REVEAL' &&
@@ -866,25 +1274,25 @@ export const WorldMapPinStage = React.memo(function WorldMapPinStage({
                   />
                   <circle cx={-2.2} cy={-20.2} r={2} fill="#FFFFFF" fillOpacity={0.7} />
                   {phase === 'REVEAL' && (
-                    <g transform="translate(0, -31)">
+                    <g transform="translate(0, -33)">
                       <rect
-                        x={-22}
-                        y={-10}
-                        width={44}
-                        height={15}
-                        rx={4}
-                        fill="#1F1912"
+                        x={-24}
+                        y={-11}
+                        width={48}
+                        height={18}
+                        rx={4.5}
+                        fill="#16110C"
                         stroke={myRevealResult?.isCorrect ? '#34D399' : '#FB7185'}
-                        strokeWidth={1}
+                        strokeWidth={1.15}
                       />
                       <text
                         x={0}
-                        y={0.5}
+                        y={1.5}
                         textAnchor="middle"
-                        fontSize="8.5"
-                        fontWeight="700"
+                        fontSize="10"
+                        fontWeight="800"
                         fill="#FFFBEB"
-                        fontFamily="sans-serif"
+                        fontFamily="var(--font-sans), system-ui, sans-serif"
                       >
                         Vous
                       </text>
@@ -1020,21 +1428,124 @@ export const WorldMapPinStage = React.memo(function WorldMapPinStage({
 
           {/* Hovered Player Pin Callout in REVEAL */}
           {phase === 'REVEAL' && hoveredRevealResult && (
-            <div className="pointer-events-none absolute bottom-2.5 left-2.5 z-20 flex items-center gap-2 rounded-lg border border-white/15 bg-[#0D111B]/92 px-3 py-1.5 text-xs text-white shadow-lg">
+            <div className="pointer-events-none absolute bottom-2.5 left-2.5 z-20 flex flex-wrap items-center gap-x-2 gap-y-0.5 rounded-lg border border-white/15 bg-[#0D111B]/92 px-3 py-1.5 text-xs text-white shadow-lg">
               <span
-                className={`h-2.5 w-2.5 rounded-full ${
+                className={`h-2.5 w-2.5 shrink-0 rounded-full ${
                   hoveredRevealResult.isCorrect ? 'bg-emerald-400' : 'bg-rose-400'
                 }`}
               />
               <span className="font-semibold">{hoveredRevealResult.nickname}</span>
-              <span className="text-slate-400">·</span>
-              <span className={hoveredRevealResult.isCorrect ? 'text-emerald-300' : 'text-rose-300'}>
-                {hoveredRevealResult.answerText}
+              <span className="text-slate-500">·</span>
+              <span className={hoveredRevealResult.isCorrect ? 'text-emerald-300' : 'text-rose-200'}>
+                {hoveredPinTelemetry
+                  ? (hoveredPinTelemetry.landedCountryName ?? 'En mer')
+                  : hoveredRevealResult.answerText}
               </span>
+              {hoveredPinTelemetry && !hoveredPinTelemetry.isInsideTarget && hoveredPinTelemetry.distanceLabel && (
+                <>
+                  <span className="text-slate-500">·</span>
+                  <span className="font-mono font-semibold tabular-nums text-amber-200">
+                    {hoveredPinTelemetry.distanceLabel}
+                  </span>
+                </>
+              )}
             </div>
           )}
         </div>
       </div>
+
+      {/* Bottom Reveal Telemetry Banner (Zero extra bandwidth — computed locally from loaded atlas) */}
+      {phase === 'REVEAL' && (
+        <div className="flex flex-col gap-3 rounded-xl border border-white/15 bg-[#080B14]/92 px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-5 sm:py-3.5">
+          {activePin && revealPinTelemetry ? (
+            <div className="flex min-w-0 flex-wrap items-center gap-3 sm:gap-4">
+              <div className="flex min-w-0 items-center gap-2.5">
+                <span
+                  className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border ${
+                    revealPinTelemetry.isInsideTarget
+                      ? 'border-emerald-400/40 bg-emerald-500/15 text-emerald-300'
+                      : 'border-rose-400/40 bg-rose-500/15 text-rose-300'
+                  }`}
+                >
+                  <MapPin className="h-4.5 w-4.5" />
+                </span>
+                <div className="min-w-0">
+                  <span className="block text-[11px] font-semibold text-slate-400">
+                    Votre épingle est tombée ici
+                  </span>
+                  <span
+                    className={`block truncate text-sm font-extrabold sm:text-base ${
+                      revealPinTelemetry.isInsideTarget ? 'text-emerald-300' : 'text-rose-200'
+                    }`}
+                  >
+                    {revealPinTelemetry.landedCountryName ?? 'En mer (hors terres)'}
+                  </span>
+                </div>
+              </div>
+
+              <div
+                className={`rounded-lg border px-3.5 py-1.5 ${
+                  revealPinTelemetry.isInsideTarget
+                    ? 'border-emerald-400/35 bg-emerald-500/12'
+                    : 'border-amber-400/40 bg-amber-400/12'
+                }`}
+              >
+                <span
+                  className={`block text-[11px] font-semibold ${
+                    revealPinTelemetry.isInsideTarget ? 'text-emerald-200/85' : 'text-amber-200/90'
+                  }`}
+                >
+                  Distance au pays cible
+                </span>
+                <span
+                  className={`font-display text-lg font-extrabold tabular-nums leading-tight sm:text-xl ${
+                    revealPinTelemetry.isInsideTarget ? 'text-emerald-300' : 'text-amber-300'
+                  }`}
+                >
+                  {revealPinTelemetry.isInsideTarget
+                    ? '0 km'
+                    : (revealPinTelemetry.distanceLabel ?? '—')}
+                </span>
+              </div>
+            </div>
+          ) : (
+            <div className="flex items-center gap-2.5 text-sm text-slate-300">
+              <MapPin className="h-4 w-4 shrink-0 text-slate-400" />
+              <span>Aucune épingle posée sur cette manche.</span>
+            </div>
+          )}
+
+          {activePin && revealPinTelemetry && !revealPinTelemetry.isInsideTarget && (
+            <div className="flex shrink-0 items-center gap-2">
+              <button
+                type="button"
+                onClick={() =>
+                  setView(
+                    computeRevealTrajectoryTransform(
+                      atlas,
+                      revealTargetCountryId,
+                      activePin,
+                      false,
+                    ),
+                  )
+                }
+                className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-lg border border-white/15 bg-white/[0.07] px-3.5 py-1.5 text-xs font-semibold text-slate-100 transition-colors hover:border-amber-400/55 hover:text-white whitespace-nowrap shrink-0 cursor-pointer sm:min-h-[38px]"
+              >
+                <Route className="h-3.5 w-3.5 text-amber-300" />
+                <span>Voir trajet</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setView(computeTargetCountryTransform(atlas, revealTargetCountryId))}
+                className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-lg border border-emerald-400/35 bg-emerald-500/12 px-3.5 py-1.5 text-xs font-semibold text-emerald-200 transition-colors hover:border-emerald-400/60 hover:text-white whitespace-nowrap shrink-0 cursor-pointer sm:min-h-[38px]"
+              >
+                <LocateFixed className="h-3.5 w-3.5 text-emerald-300" />
+                <span>Pays cible</span>
+              </button>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Bottom Action & Precision Guide Bar */}
       {phase === 'QUESTION' && (

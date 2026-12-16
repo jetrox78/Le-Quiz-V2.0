@@ -65,6 +65,7 @@ import {
   revokeAdminToken,
   saveGameHistoryRecord,
   seedDefaultGuessLanguageQuestionsIfNeeded,
+  seedDefaultHistoryOrderQuestionsIfNeeded,
   seedDefaultMapQuestionsIfNeeded,
   seedDefaultMathQuestionsIfNeeded,
   seedDefaultOrderCountryQuestionsIfNeeded,
@@ -167,6 +168,7 @@ function computeServerBuildId(): string {
 const SERVER_BUILD_ID = computeServerBuildId();
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const AUTO_REVEAL_MS = 5500;
+const AUTO_REVEAL_ORDER_MS = 8000;
 const START_COUNTDOWN_MS = 3000;
 const TEST_ROOM_CODE = 'TEST';
 const TEST_AUTO_START_MS = 10000;
@@ -407,6 +409,7 @@ interface InternalRoom {
     matchingQuestionIds: string[];
     categoryCounts: Record<string, number>;
     blindtestV2GenreCounts: Record<string, number>;
+    orderMusicGenreCounts: Record<string, number>;
     difficultyCounts: Record<QuestionDifficulty, number>;
   };
   cachedAmbiguousKey?: string;
@@ -764,7 +767,8 @@ function addPlayerToRoom(room: InternalRoom, player: InternalPlayer) {
 function getCachedQuestionStats(room: InternalRoom) {
   const diffs = room.settings.selectedDifficulties ?? ALL_DIFFICULTIES;
   const btGenres = room.settings.blindtestV2Genres ?? ALL_BLINDTEST_V2_GENRE_IDS;
-  const statsKey = `${questionBankVersion}:${deezerCacheVersion}:${room.useCustomBankOnly ? 1 : 0}:${room.customQuestions.length}:${room.settings.ravusMode ? 1 : 0}:${room.settings.selectedCategories.join('\u0001')}:${diffs.join(',')}:${btGenres.join(',')}`;
+  const orderGenres = room.settings.orderMusicGenres ?? ALL_BLINDTEST_V2_GENRE_IDS;
+  const statsKey = `${questionBankVersion}:${deezerCacheVersion}:${room.useCustomBankOnly ? 1 : 0}:${room.customQuestions.length}:${room.settings.ravusMode ? 1 : 0}:${room.settings.selectedCategories.join('\u0001')}:${diffs.join(',')}:${btGenres.join(',')}:${orderGenres.join(',')}`;
   if (room.cachedQuestionStatsKey === statsKey && room.cachedQuestionStats) {
     return room.cachedQuestionStats;
   }
@@ -796,6 +800,7 @@ function getCachedQuestionStats(room: InternalRoom) {
 
   let matchingCount = matchingQuestions.length;
   let blindtestV2GenreCounts: Record<string, number> = {};
+  let orderMusicGenreCounts: Record<string, number> = {};
 
   if (useAutoDeezer) {
     const btSummary = getBlindtestV2StatsSummary(btGenres, diffs, excludedDeezerIds);
@@ -815,8 +820,14 @@ function getCachedQuestionStats(room: InternalRoom) {
       difficultyCounts.difficile += btSummary.difficultyCounts.difficile;
     }
 
-    const orderStats = getOrderMusicAvailableStats(diffs, excludedDeezerIds);
-    categoryCounts[ORDER_MUSIC_CATEGORY] = orderStats.totalRounds;
+    const orderStats = getOrderMusicAvailableStats(orderGenres, diffs, excludedDeezerIds);
+    orderMusicGenreCounts = orderStats.genreCounts;
+    const orderAllDiffsCount = getOrderMusicAvailableStats(
+      orderGenres,
+      ALL_DIFFICULTIES,
+      excludedDeezerIds,
+    ).totalRounds;
+    categoryCounts[ORDER_MUSIC_CATEGORY] = orderAllDiffsCount;
     if (selectedSet.has(ORDER_MUSIC_CATEGORY)) {
       matchingCount += orderStats.matchingRounds;
       difficultyCounts.facile += orderStats.difficultyCounts.facile;
@@ -831,6 +842,7 @@ function getCachedQuestionStats(room: InternalRoom) {
     matchingQuestionIds: matchingQuestions.map((q) => q.id),
     categoryCounts,
     blindtestV2GenreCounts,
+    orderMusicGenreCounts,
     difficultyCounts,
   };
   room.cachedQuestionStatsKey = statsKey;
@@ -868,6 +880,7 @@ function cloneRoomSettings(settings: RoomSettings): RoomSettings {
     selectedCategories: [...settings.selectedCategories],
     selectedDifficulties: settings.selectedDifficulties ? [...settings.selectedDifficulties] : undefined,
     blindtestV2Genres: settings.blindtestV2Genres ? [...settings.blindtestV2Genres] : undefined,
+    orderMusicGenres: settings.orderMusicGenres ? [...settings.orderMusicGenres] : undefined,
   };
 }
 
@@ -1171,6 +1184,7 @@ function buildRoomState(
         payload.ravusQuestionsCount = stats.ravusQuestionsCount;
         payload.categoryCounts = stats.categoryCounts;
         payload.blindtestV2GenreCounts = stats.blindtestV2GenreCounts;
+        payload.orderMusicGenreCounts = stats.orderMusicGenreCounts;
         payload.difficultyCounts = stats.difficultyCounts;
       }
       if (!room.lastBroadcastSettings) {
@@ -1180,7 +1194,11 @@ function buildRoomState(
           useCustomBankOnly: room.useCustomBankOnly,
           availableQuestionsCount: stats.matchingCount,
           ravusQuestionsCount: stats.ravusQuestionsCount,
-          catCountsSig: JSON.stringify([stats.categoryCounts, stats.blindtestV2GenreCounts]),
+          catCountsSig: JSON.stringify([
+            stats.categoryCounts,
+            stats.blindtestV2GenreCounts,
+            stats.orderMusicGenreCounts,
+          ]),
           diffCountsSig: JSON.stringify(stats.difficultyCounts),
         };
       }
@@ -1349,6 +1367,7 @@ async function startServer() {
   const seededLanguages = await seedDefaultGuessLanguageQuestionsIfNeeded();
   const seededMath = await seedDefaultMathQuestionsIfNeeded();
   const seededMap = await seedDefaultMapQuestionsIfNeeded();
+  const seededHistoryOrder = await seedDefaultHistoryOrderQuestionsIfNeeded();
   const backfilledIds = await ensurePostgresQuestionIds();
   const pgLoaded = await loadQuestionsFromPostgres();
   postgresQuestions = ensureUniqueShortIds(pgLoaded.questions);
@@ -1364,6 +1383,9 @@ async function startServer() {
   }
   if (seededMap) {
     console.log('[postgres] Seeded default "Carte du monde" questions');
+  }
+  if (seededHistoryOrder) {
+    console.log('[postgres] Seeded default "Replace l\'Histoire" questions');
   }
   if (backfilledIds > 0) {
     console.log(`[postgres] Assigned permanent IDs to ${backfilledIds} questions`);
@@ -1488,6 +1510,7 @@ async function startServer() {
       ravusQuestionsCount: stats.ravusQuestionsCount,
       categoryCounts: stats.categoryCounts,
       blindtestV2GenreCounts: stats.blindtestV2GenreCounts,
+      orderMusicGenreCounts: stats.orderMusicGenreCounts,
       difficultyCounts: stats.difficultyCounts,
     });
   }
@@ -2797,6 +2820,10 @@ async function startServer() {
       patch.blindtestV2Genres = next.blindtestV2Genres ? [...next.blindtestV2Genres] : undefined;
       changed = true;
     }
+    if (!arraysEqual(prev.orderMusicGenres, next.orderMusicGenres)) {
+      patch.orderMusicGenres = next.orderMusicGenres ? [...next.orderMusicGenres] : undefined;
+      changed = true;
+    }
     if (prev.blindtestV2AnswerMode !== next.blindtestV2AnswerMode) {
       patch.blindtestV2AnswerMode = next.blindtestV2AnswerMode;
       changed = true;
@@ -2822,7 +2849,11 @@ async function startServer() {
     const settingsPatch = diffRoomSettings(room.lastBroadcastSettings, room.settings);
     const prevMeta = room.lastBroadcastSettingsMeta;
     const nextCatCountsSig = includeCounts
-      ? JSON.stringify([stats.categoryCounts, stats.blindtestV2GenreCounts])
+      ? JSON.stringify([
+          stats.categoryCounts,
+          stats.blindtestV2GenreCounts,
+          stats.orderMusicGenreCounts,
+        ])
       : (prevMeta?.catCountsSig ?? '');
     const nextDiffCountsSig = includeCounts
       ? JSON.stringify(stats.difficultyCounts)
@@ -2860,6 +2891,7 @@ async function startServer() {
     if (includeCounts && (!prevMeta || prevMeta.catCountsSig !== nextCatCountsSig)) {
       hostPayload.categoryCounts = stats.categoryCounts;
       hostPayload.blindtestV2GenreCounts = stats.blindtestV2GenreCounts;
+      hostPayload.orderMusicGenreCounts = stats.orderMusicGenreCounts;
       hasHostOnlyChanges = true;
     }
     if (includeCounts && (!prevMeta || prevMeta.diffCountsSig !== nextDiffCountsSig)) {
@@ -4089,7 +4121,7 @@ async function startServer() {
     const isMediaQ = activeQ.mediaType === 'audio' || activeQ.mediaType === 'video';
     const effectiveSec =
       activeQ.answerMode === 'order'
-        ? Math.max(10, Math.min(180, Math.round(room.settings.orderTimeSec ?? 60)))
+        ? Math.max(10, Math.min(180, Math.round(room.settings.orderTimeSec ?? 30)))
         : activeQ.answerMode === 'map'
           ? Math.max(20, room.settings.timePerQuestion)
           : isMediaQ
@@ -4346,8 +4378,10 @@ async function startServer() {
     const playerResults = allResults.slice(0, 15);
     const fastestResponder = computeFastestResponder(allResults);
 
+    const revealDurationMs =
+      question.answerMode === 'order' ? AUTO_REVEAL_ORDER_MS : AUTO_REVEAL_MS;
     const autoAdvanceAt =
-      room.settings.advanceMode === 'auto' ? Date.now() + AUTO_REVEAL_MS : null;
+      room.settings.advanceMode === 'auto' ? Date.now() + revealDurationMs : null;
 
     const correctAnswerDisplay =
       question.correctAnswerDisplay ||
@@ -4424,7 +4458,7 @@ async function startServer() {
     if (room.settings.advanceMode === 'auto') {
       room.autoAdvanceTimer = setTimeout(() => {
         startQuestion(room, room.currentQuestionIndex + 1);
-      }, AUTO_REVEAL_MS);
+      }, revealDurationMs);
     }
   }
 
@@ -4477,7 +4511,7 @@ async function startServer() {
         questionCount: 10,
         timePerQuestion: 15,
         mediaTimeSec: 20,
-        orderTimeSec: 60,
+        orderTimeSec: 30,
         speedBonus: true,
         advanceMode: 'auto',
         freeTextTolerance: 'permissive',
@@ -4486,6 +4520,7 @@ async function startServer() {
         blindtestV2Genres: [...ALL_BLINDTEST_V2_GENRE_IDS],
         blindtestV2AnswerMode: 'mixed',
         blindtestV2GuessTarget: 'artist',
+        orderMusicGenres: [...ALL_BLINDTEST_V2_GENRE_IDS],
         ravusMode: false,
       },
       players,
@@ -4559,19 +4594,23 @@ async function startServer() {
     }
 
     if (wantOrderMusic) {
-      const onlyOrderMusic =
-        room.settings.selectedCategories.length === 1 &&
-        room.settings.selectedCategories[0] === ORDER_MUSIC_CATEGORY;
-      const orderTargetCount = onlyOrderMusic
-        ? Math.min(40, room.settings.questionCount + 6)
-        : Math.min(24, Math.max(Math.ceil(room.settings.questionCount * 0.6), 10));
+      const orderGenres = room.settings.orderMusicGenres ?? ALL_BLINDTEST_V2_GENRE_IDS;
+      if (orderGenres.length > 0) {
+        const onlyOrderMusic =
+          room.settings.selectedCategories.length === 1 &&
+          room.settings.selectedCategories[0] === ORDER_MUSIC_CATEGORY;
+        const orderTargetCount = onlyOrderMusic
+          ? Math.min(40, room.settings.questionCount + 6)
+          : Math.min(24, Math.max(Math.ceil(room.settings.questionCount * 0.6), 10));
 
-      const generatedOrder = await buildOrderMusicQuestionsForGame({
-        count: orderTargetCount,
-        difficulties: diffs,
-        excludedRavusIds,
-      });
-      combined.push(...generatedOrder);
+        const generatedOrder = await buildOrderMusicQuestionsForGame({
+          genreIds: orderGenres,
+          count: orderTargetCount,
+          difficulties: diffs,
+          excludedRavusIds,
+        });
+        combined.push(...generatedOrder);
+      }
     }
 
     if (combined.length > 0) {
@@ -4880,7 +4919,7 @@ async function startServer() {
             questionCount: 10,
             timePerQuestion: 15,
             mediaTimeSec: 25,
-            orderTimeSec: 60,
+            orderTimeSec: 30,
             speedBonus: true,
             advanceMode: 'auto',
             freeTextTolerance: 'permissive',
@@ -4889,6 +4928,7 @@ async function startServer() {
             blindtestV2Genres: [...ALL_BLINDTEST_V2_GENRE_IDS],
             blindtestV2AnswerMode: 'mixed',
             blindtestV2GuessTarget: 'artist',
+            orderMusicGenres: [...ALL_BLINDTEST_V2_GENRE_IDS],
             ravusMode: false,
           },
           players: new Map(),
@@ -4988,7 +5028,7 @@ async function startServer() {
             questionCount: 10,
             timePerQuestion: 25,
             mediaTimeSec: 30,
-            orderTimeSec: 60,
+            orderTimeSec: 30,
             speedBonus: true,
             advanceMode: 'manual',
             freeTextTolerance: 'permissive',
@@ -4997,6 +5037,7 @@ async function startServer() {
             blindtestV2Genres: [...ALL_BLINDTEST_V2_GENRE_IDS],
             blindtestV2AnswerMode: 'mixed',
             blindtestV2GuessTarget: 'artist',
+            orderMusicGenres: [...ALL_BLINDTEST_V2_GENRE_IDS],
             hideStreamerChoice: true,
             ravusMode: false,
           },
@@ -5391,6 +5432,16 @@ async function startServer() {
           ),
         );
       }
+      if (Array.isArray(partial.orderMusicGenres)) {
+        const validGenreSet = new Set(ALL_BLINDTEST_V2_GENRE_IDS);
+        room.settings.orderMusicGenres = Array.from(
+          new Set(
+            partial.orderMusicGenres.filter(
+              (g): g is string => typeof g === 'string' && validGenreSet.has(g),
+            ),
+          ),
+        );
+      }
       if (
         partial.blindtestV2AnswerMode === 'mixed' ||
         partial.blindtestV2AnswerMode === 'qcm' ||
@@ -5416,6 +5467,7 @@ async function startServer() {
         Array.isArray(partial.selectedCategories) ||
         Array.isArray(partial.selectedDifficulties) ||
         Array.isArray(partial.blindtestV2Genres) ||
+        Array.isArray(partial.orderMusicGenres) ||
         typeof partial.ravusMode === 'boolean';
 
       broadcastSettingsUpdate(room, affectsCounts);
@@ -5717,12 +5769,19 @@ async function startServer() {
             room.settings.selectedCategories.length === 1 &&
             room.settings.selectedCategories[0] === 'Blindtest V2 (Bêta)';
           const noGenres = (room.settings.blindtestV2Genres ?? ALL_BLINDTEST_V2_GENRE_IDS).length === 0;
+          const onlyOrderMusic =
+            room.settings.selectedCategories.length === 1 &&
+            room.settings.selectedCategories[0] === ORDER_MUSIC_CATEGORY;
+          const noOrderGenres =
+            (room.settings.orderMusicGenres ?? ALL_BLINDTEST_V2_GENRE_IDS).length === 0;
           cb?.({
             ok: false,
             error:
               onlyBt && noGenres
                 ? 'Sélectionnez au moins un genre musical dans Blindtest V2 (Bêta).'
-                : 'Sélectionnez au moins une catégorie et une difficulté contenant des questions.',
+                : onlyOrderMusic && noOrderGenres
+                  ? "Sélectionnez au moins un genre musical dans Range dans l'ordre (Musique)."
+                  : 'Sélectionnez au moins une catégorie et une difficulté contenant des questions.',
           });
           return;
         }
