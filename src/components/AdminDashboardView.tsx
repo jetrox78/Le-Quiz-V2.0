@@ -27,6 +27,7 @@ import {
   Search,
   Trash2,
   Trophy,
+  Undo2,
   Users,
   X,
   Zap,
@@ -346,6 +347,9 @@ export function AdminDashboardView() {
   const [showTestGames, setShowTestGames] = useState(true);
   const [expandedHistoryId, setExpandedHistoryId] = useState<string | null>(null);
   const [confirmDeleteHistoryId, setConfirmDeleteHistoryId] = useState<string | null>(null);
+  const [confirmRevertRavusId, setConfirmRevertRavusId] = useState<string | null>(null);
+  const [revertingRavusId, setRevertingRavusId] = useState<string | null>(null);
+  const [historyActionError, setHistoryActionError] = useState<string | null>(null);
 
   const adminFetch = useCallback(
     async (url: string, init: RequestInit = {}) => {
@@ -892,6 +896,7 @@ export function AdminDashboardView() {
 
   const handleDeleteHistory = async (id: string) => {
     setConfirmDeleteHistoryId(null);
+    setHistoryActionError(null);
     try {
       const res = await adminFetch(`/api/admin/history/${encodeURIComponent(id)}`, {
         method: 'DELETE',
@@ -902,6 +907,40 @@ export function AdminDashboardView() {
       }
     } catch {
       // ignore
+    }
+  };
+
+  const handleRevertHistoryRavus = async (id: string) => {
+    setRevertingRavusId(id);
+    setHistoryActionError(null);
+    try {
+      const res = await adminFetch(`/api/admin/history/${encodeURIComponent(id)}/revert-ravus`, {
+        method: 'POST',
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        revertedAt?: number;
+        error?: string;
+      };
+      if (!res.ok || !data.ok) {
+        setHistoryActionError(
+          data.error || 'Impossible d’annuler les ajouts Mode Ravus pour cette partie.',
+        );
+        return;
+      }
+      const revertedAt = data.revertedAt ?? Date.now();
+      setHistoryItems((prev) =>
+        prev.map((item) =>
+          item.id === id ? { ...item, autoRavusRevertedAt: revertedAt } : item,
+        ),
+      );
+      setConfirmRevertRavusId(null);
+      void loadOverview();
+      void loadQuestions();
+    } catch {
+      setHistoryActionError('Erreur réseau lors de l’annulation des ajouts Mode Ravus.');
+    } finally {
+      setRevertingRavusId(null);
     }
   };
 
@@ -2320,6 +2359,12 @@ export function AdminDashboardView() {
                 </div>
               </div>
 
+              {historyActionError && (
+                <div className="rounded-xl border border-rose-500/35 bg-rose-500/10 px-4 py-2.5 text-xs text-rose-200">
+                  {historyActionError}
+                </div>
+              )}
+
               {historyLoading && historyItems.length === 0 ? (
                 <div className="rounded-2xl border border-white/10 bg-[#0E1320]/90 p-10 text-center text-sm text-slate-400">
                   Chargement de l’historique...
@@ -2333,6 +2378,8 @@ export function AdminDashboardView() {
                   {filteredHistory.map((item) => {
                     const isExpanded = expandedHistoryId === item.id;
                     const winner = item.players[0];
+                    const autoRavusCount = item.autoRavusQuestionIds?.length ?? 0;
+                    const canRevertRavus = autoRavusCount > 0 && !item.autoRavusRevertedAt;
 
                     return (
                       <div key={item.id} className="p-4 sm:p-5">
@@ -2347,6 +2394,19 @@ export function AdminDashboardView() {
                               {item.isTestGame && (
                                 <span className="text-xs font-normal text-amber-300">
                                   · Partie test
+                                </span>
+                              )}
+                              {autoRavusCount > 0 && (
+                                <span
+                                  className={`text-xs ${
+                                    item.autoRavusRevertedAt
+                                      ? 'font-normal text-slate-500'
+                                      : 'font-medium text-[#C49BFF]'
+                                  }`}
+                                >
+                                  {item.autoRavusRevertedAt
+                                    ? '· Ajouts Ravus annulés'
+                                    : `· +${autoRavusCount} Mode Ravus`}
                                 </span>
                               )}
                             </div>
@@ -2385,6 +2445,43 @@ export function AdminDashboardView() {
                               </span>
                             )}
 
+                            {canRevertRavus &&
+                              (confirmRevertRavusId === item.id ? (
+                                <div className="inline-flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    disabled={revertingRavusId === item.id}
+                                    onClick={() => void handleRevertHistoryRavus(item.id)}
+                                    className="min-h-[36px] rounded-lg bg-[#9146FF] px-2.5 py-1.5 text-xs font-bold text-white hover:bg-[#A56EFF] disabled:opacity-60 cursor-pointer"
+                                  >
+                                    {revertingRavusId === item.id
+                                      ? 'Annulation...'
+                                      : `Retirer (${autoRavusCount})`}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={revertingRavusId === item.id}
+                                    onClick={() => setConfirmRevertRavusId(null)}
+                                    className="min-h-[36px] rounded-lg border border-white/12 px-2.5 py-1.5 text-xs text-slate-300 cursor-pointer"
+                                  >
+                                    Annuler
+                                  </button>
+                                </div>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setConfirmDeleteHistoryId(null);
+                                    setConfirmRevertRavusId(item.id);
+                                  }}
+                                  title="Retirer du Mode Ravus les questions ajoutées automatiquement par cette partie"
+                                  className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-[#9146FF]/40 bg-[#9146FF]/12 px-3 py-1.5 text-xs font-semibold text-[#DDD6FE] hover:border-[#9146FF]/70 hover:bg-[#9146FF]/22 transition-colors cursor-pointer"
+                                >
+                                  <Undo2 className="h-3.5 w-3.5" />
+                                  <span>Annuler ajouts Ravus</span>
+                                </button>
+                              ))}
+
                             <button
                               type="button"
                               onClick={() =>
@@ -2420,7 +2517,10 @@ export function AdminDashboardView() {
                             ) : (
                               <button
                                 type="button"
-                                onClick={() => setConfirmDeleteHistoryId(item.id)}
+                                onClick={() => {
+                                  setConfirmRevertRavusId(null);
+                                  setConfirmDeleteHistoryId(item.id);
+                                }}
                                 aria-label="Supprimer cette partie de l'historique"
                                 className="inline-flex min-h-[36px] items-center rounded-lg border border-white/12 px-2.5 py-1.5 text-xs text-slate-400 hover:border-rose-500/50 hover:text-rose-300 cursor-pointer"
                               >
@@ -2446,6 +2546,21 @@ export function AdminDashboardView() {
                                     <span className="text-slate-200">
                                       {item.categories.join(', ')}
                                     </span>
+                                  </p>
+                                )}
+
+                                {autoRavusCount > 0 && (
+                                  <p className="text-xs text-slate-400">
+                                    Mode Ravus auto :{' '}
+                                    {item.autoRavusRevertedAt ? (
+                                      <span className="text-slate-300">
+                                        {autoRavusCount} question{autoRavusCount > 1 ? 's' : ''} retirée{autoRavusCount > 1 ? 's' : ''} le {formatDateTime(item.autoRavusRevertedAt)}.
+                                      </span>
+                                    ) : (
+                                      <span className="text-[#C49BFF]">
+                                        {autoRavusCount} question{autoRavusCount > 1 ? 's' : ''} ajoutée{autoRavusCount > 1 ? 's' : ''} automatiquement (hors questions passées).
+                                      </span>
+                                    )}
                                   </p>
                                 )}
 

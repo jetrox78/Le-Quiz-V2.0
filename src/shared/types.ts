@@ -773,5 +773,7 @@ export interface GameHistoryRecord {
   endedAt: number;
   players: GameHistoryPlayerEntry[];
   totalParticipants: number;
+  autoRavusQuestionIds?: string[];
+  autoRavusRevertedAt?: number;
 }
 

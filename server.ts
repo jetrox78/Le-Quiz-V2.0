@@ -56,11 +56,13 @@ import {
   ensurePostgresQuestionIds,
   getAdminAuthStatus,
   getDeezerRavusIdSet,
+  getGameHistoryRecordById,
   initAdminSchema,
   initDeezerRavusIds,
   isValidAdminToken,
   listChannelWinnerHistory,
   listGameHistoryRecords,
+  markGameHistoryAutoRavusReverted,
   recordLoginFailure,
   revokeAdminToken,
   saveGameHistoryRecord,
@@ -363,6 +365,8 @@ interface InternalRoom {
   gameStartedAt?: number;
   playedQuestionsCount?: number;
   historySaved?: boolean;
+  autoRavusEligible?: boolean;
+  autoRavusQuestionIds?: string[];
   winnerHistory?: StreamerWinnerEntry[];
   twitchSimLobbyTimer?: ReturnType<typeof setInterval>;
   testAutoStartTimer?: ReturnType<typeof setTimeout>;
@@ -423,6 +427,7 @@ interface InternalRoom {
   createdAt: number;
 }
 
+const AUTO_RAVUS_MIN_PLAYERS = 80;
 const rooms = new Map<string, InternalRoom>();
 
 function generateRoomCode(): string {
@@ -1633,6 +1638,73 @@ async function startServer() {
     broadcastQuestionStatsToLobbies();
   }
 
+  let ravusWriteQueue: Promise<unknown> = Promise.resolve();
+
+  function enqueueRavusMutation<T>(task: () => Promise<T>): Promise<T> {
+    const next = ravusWriteQueue.then(task, task);
+    ravusWriteQueue = next.then(
+      () => undefined,
+      () => undefined,
+    );
+    return next;
+  }
+
+  function isQuestionEligibleForAutoRavus(room: InternalRoom, question: QuizQuestion): boolean {
+    if (!question.id || question.isRavus) return false;
+    if (room.customQuestions.some((cq) => cq.id === question.id)) return false;
+    if (isDeezerCatalogQuestionId(question.id)) {
+      return !getDeezerRavusIdSet().has(question.id);
+    }
+    const baseBank = postgresStatus.configured ? postgresQuestions : runtimeFallbackQuestions;
+    const match = baseBank.find((q) => q.id === question.id);
+    return Boolean(match && !match.isRavus);
+  }
+
+  async function persistRavusFlagsByIds(
+    questionIds: string[],
+    isRavus: boolean,
+  ): Promise<{ ok: true } | { ok: false; error: string }> {
+    const uniqueIds = Array.from(
+      new Set(questionIds.filter((id): id is string => typeof id === 'string' && id.trim().length > 0)),
+    );
+    if (uniqueIds.length === 0) return { ok: true };
+
+    const deezerIds: string[] = [];
+    const staticIds: string[] = [];
+    for (const id of uniqueIds) {
+      if (isDeezerCatalogQuestionId(id)) {
+        deezerIds.push(id);
+      } else {
+        staticIds.push(id);
+      }
+    }
+
+    if (staticIds.length > 0 && postgresStatus.configured) {
+      const bulkRes = await adminBulkToggleQuestionsRavusInPostgres(staticIds, isRavus);
+      if (!bulkRes.ok) {
+        return { ok: false, error: bulkRes.error };
+      }
+    }
+
+    if (deezerIds.length > 0) {
+      await bulkSetDeezerRavusFlags(deezerIds, isRavus);
+    }
+
+    if (staticIds.length > 0) {
+      if (!postgresStatus.configured) {
+        const staticSet = new Set(staticIds);
+        runtimeFallbackQuestions = runtimeFallbackQuestions.map((q) =>
+          staticSet.has(q.id) ? { ...q, isRavus: isRavus || undefined } : q,
+        );
+      }
+      await reloadQuestionBankAndBroadcastLobbies();
+    } else if (deezerIds.length > 0) {
+      broadcastQuestionStatsToLobbies();
+    }
+
+    return { ok: true };
+  }
+
   let cachedCombinedBankKey = '';
   let cachedCombinedBank: QuizQuestion[] = [];
   let cachedCombinedShortIdMap = new Map<string, string>();
@@ -2158,17 +2230,101 @@ async function startServer() {
   });
 
   app.get('/api/admin/history', requireAdminAuth, async (_req, res) => {
+    await ravusWriteQueue;
     const items = await listGameHistoryRecords(200);
     res.json({ items });
   });
 
+  app.post('/api/admin/history/:id/revert-ravus', requireAdminAuth, async (req, res) => {
+    if (!checkAdminOrigin(req, res)) return;
+    let historyId = '';
+    try {
+      historyId = decodeURIComponent(req.params.id || '').trim();
+    } catch {
+      res.status(400).json({ error: 'Identifiant invalide.' });
+      return;
+    }
+    if (!historyId || historyId.length > 128) {
+      res.status(400).json({ error: 'Identifiant manquant ou invalide.' });
+      return;
+    }
+
+    try {
+      const outcome = await enqueueRavusMutation(async () => {
+        const record = await getGameHistoryRecordById(historyId);
+        if (!record) {
+          return {
+            status: 404 as const,
+            body: { error: 'Partie introuvable dans l’historique.' },
+          };
+        }
+        const ids = Array.isArray(record.autoRavusQuestionIds)
+          ? Array.from(
+              new Set(
+                record.autoRavusQuestionIds.filter(
+                  (id): id is string => typeof id === 'string' && id.trim().length > 0,
+                ),
+              ),
+            )
+          : [];
+        if (ids.length === 0) {
+          return {
+            status: 400 as const,
+            body: {
+              error:
+                'Aucune question n’a été ajoutée automatiquement au Mode Ravus pour cette partie.',
+            },
+          };
+        }
+        if (record.autoRavusRevertedAt) {
+          return {
+            status: 200 as const,
+            body: {
+              ok: true,
+              alreadyReverted: true,
+              revertedCount: 0,
+              revertedAt: record.autoRavusRevertedAt,
+            },
+          };
+        }
+
+        const result = await persistRavusFlagsByIds(ids, false);
+        if (!result.ok) {
+          return { status: 500 as const, body: { error: result.error } };
+        }
+
+        const revertedAt = Date.now();
+        await markGameHistoryAutoRavusReverted(historyId, revertedAt);
+        return {
+          status: 200 as const,
+          body: {
+            ok: true,
+            revertedCount: ids.length,
+            revertedAt,
+          },
+        };
+      });
+      res.status(outcome.status).json(outcome.body);
+    } catch (err) {
+      console.error('[admin] Revert auto-ravus error:', err);
+      res.status(500).json({ error: 'Erreur lors de l’annulation des ajouts Mode Ravus.' });
+    }
+  });
+
   app.delete('/api/admin/history/:id', requireAdminAuth, async (req, res) => {
     if (!checkAdminOrigin(req, res)) return;
-    const historyId = decodeURIComponent(req.params.id || '').trim();
+    let historyId = '';
+    try {
+      historyId = decodeURIComponent(req.params.id || '').trim();
+    } catch {
+      res.status(400).json({ error: 'Identifiant invalide.' });
+      return;
+    }
     if (!historyId) {
       res.status(400).json({ error: 'Identifiant manquant.' });
       return;
     }
+    await ravusWriteQueue;
     const deleted = await deleteGameHistoryRecord(historyId);
     if (!deleted) {
       res.status(404).json({ error: 'Entrée introuvable.' });
@@ -3986,12 +4142,20 @@ async function startServer() {
       new Set(room.deck.map((q) => q.category).filter(Boolean)),
     );
 
-    void saveGameHistoryRecord({
+    const isTestGame = Boolean(room.isTestRoom || room.isTwitchTestSim || room.isNormalTestBots);
+    const autoRavusIds =
+      room.autoRavusEligible && !isTestGame && Array.isArray(room.autoRavusQuestionIds)
+        ? Array.from(new Set(room.autoRavusQuestionIds))
+        : [];
+    room.autoRavusQuestionIds = [];
+    room.autoRavusEligible = false;
+
+    const baseRecord = {
       id: room.gameRunId,
       roomCode: room.code,
       mode: room.mode,
       streamerChannel: room.streamerChannel,
-      isTestGame: Boolean(room.isTestRoom || room.isTwitchTestSim || room.isNormalTestBots),
+      isTestGame,
       questionCount: room.deck.length,
       playedQuestionsCount: room.playedQuestionsCount ?? 0,
       categories: playedCategories,
@@ -4000,11 +4164,58 @@ async function startServer() {
       endedAt,
       players,
       totalParticipants,
-    });
+    };
+
+    if (autoRavusIds.length > 0) {
+      void enqueueRavusMutation(async () => {
+        try {
+          const deezerRavus = getDeezerRavusIdSet();
+          const baseBank = postgresStatus.configured ? postgresQuestions : runtimeFallbackQuestions;
+          const staticById = new Map(baseBank.map((q) => [q.id, q]));
+          const stillEligibleIds = autoRavusIds.filter((id) => {
+            if (isDeezerCatalogQuestionId(id)) return !deezerRavus.has(id);
+            const match = staticById.get(id);
+            return Boolean(match && !match.isRavus);
+          });
+          if (stillEligibleIds.length === 0) {
+            await saveGameHistoryRecord(baseRecord);
+            return;
+          }
+          const applied = await persistRavusFlagsByIds(stillEligibleIds, true);
+          if (!applied.ok) {
+            console.error(
+              `[ravus] Auto-Ravus failed for run ${baseRecord.id} (${stillEligibleIds.length} questions): ${applied.error}`,
+            );
+            await saveGameHistoryRecord(baseRecord);
+            return;
+          }
+          await saveGameHistoryRecord({
+            ...baseRecord,
+            autoRavusQuestionIds: stillEligibleIds,
+          });
+        } catch (err) {
+          console.error(`[ravus] Auto-Ravus error for run ${baseRecord.id}:`, err);
+          await saveGameHistoryRecord(baseRecord);
+        }
+      });
+    } else {
+      void saveGameHistoryRecord(baseRecord);
+    }
   }
 
   function startCountdown(room: InternalRoom) {
     clearRoomTimers(room);
+    const isTestGame = Boolean(room.isTestRoom || room.isTwitchTestSim || room.isNormalTestBots);
+    let launchPlayerCount = 0;
+    for (const p of room.players.values()) {
+      if (!p.isBot && (p.connected || p.isTwitchViewer)) {
+        launchPlayerCount += 1;
+      }
+    }
+    room.autoRavusEligible = Boolean(
+      room.settings.ravusMode && !isTestGame && launchPlayerCount >= AUTO_RAVUS_MIN_PLAYERS,
+    );
+    room.autoRavusQuestionIds = [];
     room.phase = 'COUNTDOWN';
     room.gameRunId = generateId('run');
     room.gameStartedAt = Date.now();
@@ -4194,6 +4405,15 @@ async function startServer() {
 
     room.phase = 'REVEAL';
     room.playedQuestionsCount = (room.playedQuestionsCount ?? 0) + 1;
+    if (
+      room.autoRavusEligible &&
+      isQuestionEligibleForAutoRavus(room, question)
+    ) {
+      const tracked = (room.autoRavusQuestionIds ??= []);
+      if (!tracked.includes(question.id)) {
+        tracked.push(question.id);
+      }
+    }
 
     const now = Date.now();
     const totalMs = Math.max(1000, (room.questionEndsAt ?? now) - (room.questionStartedAt ?? now));
@@ -4764,6 +4984,7 @@ async function startServer() {
           (p) => p.isTwitchViewer || p.isBot || !p.connected,
         );
         if (stillEmpty) {
+          persistGameHistory(room);
           clearRoomTimers(room);
           clearRoomNetworkTimers(room);
           room.twitchClient?.close();
@@ -5763,6 +5984,7 @@ async function startServer() {
 
       room.isStarting = true;
       try {
+        await ravusWriteQueue;
         await prepareSessionBlindtestForRoom(room);
         if (room.phase !== 'LOBBY') {
           cb?.({ ok: false, error: 'La partie a déjà démarré.' });
@@ -6232,6 +6454,8 @@ async function startServer() {
       if (!player?.isHost) return;
 
       persistGameHistory(room);
+      room.autoRavusEligible = false;
+      room.autoRavusQuestionIds = [];
       clearRoomTimers(room);
       room.phase = 'LOBBY';
       room.deck = [];

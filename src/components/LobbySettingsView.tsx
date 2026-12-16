@@ -2048,7 +2048,7 @@ export function LobbySettingsView({
                   </span>
                 </div>
                 <p className="mt-0.5 text-xs text-slate-300">
-                  Exclut toutes les questions marquées Mode Ravus du tirage de la partie.
+                  Exclut les questions déjà marquées Mode Ravus et y ajoute automatiquement les questions jouées dès 80 joueurs au lancement (hors questions passées).
                 </p>
               </div>
             </div>

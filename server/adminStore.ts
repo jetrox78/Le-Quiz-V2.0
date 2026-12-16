@@ -135,8 +135,18 @@ export async function initAdminSchema(): Promise<void> {
         started_at BIGINT NOT NULL,
         ended_at BIGINT NOT NULL,
         players JSONB NOT NULL DEFAULT '[]'::jsonb,
-        total_participants INTEGER NOT NULL DEFAULT 0
+        total_participants INTEGER NOT NULL DEFAULT 0,
+        auto_ravus_question_ids JSONB NOT NULL DEFAULT '[]'::jsonb,
+        auto_ravus_reverted_at BIGINT
       )
+    `);
+    await pool.query(`
+      ALTER TABLE public.quiz_admin_history
+      ADD COLUMN IF NOT EXISTS auto_ravus_question_ids JSONB NOT NULL DEFAULT '[]'::jsonb
+    `);
+    await pool.query(`
+      ALTER TABLE public.quiz_admin_history
+      ADD COLUMN IF NOT EXISTS auto_ravus_reverted_at BIGINT
     `);
     await pool.query(`
       CREATE INDEX IF NOT EXISTS idx_quiz_admin_history_ended_at
@@ -2047,8 +2057,79 @@ export async function adminDeleteQuestionInPostgres(
   }
 }
 
+interface RawHistoryRow {
+  id: string;
+  room_code: string;
+  mode: string;
+  streamer_channel: string | null;
+  is_test_game: boolean;
+  question_count: number;
+  played_questions_count: number;
+  categories: unknown;
+  difficulties: unknown;
+  started_at: string;
+  ended_at: string;
+  players: unknown;
+  total_participants: number;
+  auto_ravus_question_ids: unknown;
+  auto_ravus_reverted_at: string | null;
+}
+
+function mapRawHistoryRow(r: RawHistoryRow): GameHistoryRecord {
+  const autoRavusIds = Array.isArray(r.auto_ravus_question_ids)
+    ? r.auto_ravus_question_ids.filter(
+        (id): id is string => typeof id === 'string' && id.trim().length > 0,
+      )
+    : [];
+  const revertedAt =
+    r.auto_ravus_reverted_at !== null && r.auto_ravus_reverted_at !== undefined
+      ? Number(r.auto_ravus_reverted_at)
+      : undefined;
+  return {
+    id: r.id,
+    roomCode: r.room_code,
+    mode: r.mode === 'streamer' ? 'streamer' : 'normal',
+    streamerChannel: r.streamer_channel ?? undefined,
+    isTestGame: r.is_test_game,
+    questionCount: Number(r.question_count),
+    playedQuestionsCount: Number(r.played_questions_count),
+    categories: Array.isArray(r.categories) ? (r.categories as string[]) : [],
+    difficulties: Array.isArray(r.difficulties)
+      ? (r.difficulties as QuestionDifficulty[])
+      : [...ALL_DIFFICULTIES],
+    startedAt: Number(r.started_at),
+    endedAt: Number(r.ended_at),
+    players: Array.isArray(r.players) ? (r.players as GameHistoryRecord['players']) : [],
+    totalParticipants: Number(r.total_participants),
+    ...(autoRavusIds.length > 0 ? { autoRavusQuestionIds: autoRavusIds } : {}),
+    ...(revertedAt !== undefined && Number.isFinite(revertedAt)
+      ? { autoRavusRevertedAt: revertedAt }
+      : {}),
+  };
+}
+
+function cloneHistoryRecord(record: GameHistoryRecord): GameHistoryRecord {
+  const autoRavusIds = Array.isArray(record.autoRavusQuestionIds)
+    ? Array.from(
+        new Set(
+          record.autoRavusQuestionIds.filter(
+            (id): id is string => typeof id === 'string' && id.trim().length > 0,
+          ),
+        ),
+      )
+    : [];
+  return {
+    ...record,
+    categories: [...record.categories],
+    difficulties: [...record.difficulties],
+    players: [...record.players],
+    ...(autoRavusIds.length > 0 ? { autoRavusQuestionIds: autoRavusIds } : { autoRavusQuestionIds: undefined }),
+  };
+}
+
 export async function saveGameHistoryRecord(record: GameHistoryRecord): Promise<void> {
-  fallbackHistory.unshift(record);
+  const stored = cloneHistoryRecord(record);
+  fallbackHistory.unshift(stored);
   if (fallbackHistory.length > 300) {
     fallbackHistory.length = 300;
   }
@@ -2062,23 +2143,26 @@ export async function saveGameHistoryRecord(record: GameHistoryRecord): Promise<
       `INSERT INTO public.quiz_admin_history (
         id, room_code, mode, streamer_channel, is_test_game,
         question_count, played_questions_count, categories, difficulties,
-        started_at, ended_at, players, total_participants
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9::jsonb, $10, $11, $12::jsonb, $13)
+        started_at, ended_at, players, total_participants,
+        auto_ravus_question_ids, auto_ravus_reverted_at
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9::jsonb, $10, $11, $12::jsonb, $13, $14::jsonb, $15)
       ON CONFLICT (id) DO NOTHING`,
       [
-        record.id,
-        record.roomCode,
-        record.mode,
-        record.streamerChannel ?? null,
-        Boolean(record.isTestGame),
-        record.questionCount,
-        record.playedQuestionsCount,
-        JSON.stringify(record.categories),
-        JSON.stringify(record.difficulties),
-        record.startedAt,
-        record.endedAt,
-        JSON.stringify(record.players),
-        record.totalParticipants,
+        stored.id,
+        stored.roomCode,
+        stored.mode,
+        stored.streamerChannel ?? null,
+        Boolean(stored.isTestGame),
+        stored.questionCount,
+        stored.playedQuestionsCount,
+        JSON.stringify(stored.categories),
+        JSON.stringify(stored.difficulties),
+        stored.startedAt,
+        stored.endedAt,
+        JSON.stringify(stored.players),
+        stored.totalParticipants,
+        JSON.stringify(stored.autoRavusQuestionIds ?? []),
+        stored.autoRavusRevertedAt ?? null,
       ],
     );
   } catch (err) {
@@ -2090,56 +2174,79 @@ export async function listGameHistoryRecords(limit = 150): Promise<GameHistoryRe
   const safeLimit = Math.max(1, Math.min(300, Math.trunc(limit)));
   const pool = getPool();
   if (!pool) {
-    return fallbackHistory.slice(0, safeLimit);
+    return fallbackHistory.slice(0, safeLimit).map(cloneHistoryRecord);
   }
 
   try {
     await initAdminSchema();
-    const res = await pool.query<{
-      id: string;
-      room_code: string;
-      mode: string;
-      streamer_channel: string | null;
-      is_test_game: boolean;
-      question_count: number;
-      played_questions_count: number;
-      categories: unknown;
-      difficulties: unknown;
-      started_at: string;
-      ended_at: string;
-      players: unknown;
-      total_participants: number;
-    }>(
+    const res = await pool.query<RawHistoryRow>(
       `SELECT id, room_code, mode, streamer_channel, is_test_game,
               question_count, played_questions_count, categories, difficulties,
-              started_at, ended_at, players, total_participants
+              started_at, ended_at, players, total_participants,
+              auto_ravus_question_ids, auto_ravus_reverted_at
        FROM public.quiz_admin_history
        ORDER BY ended_at DESC
        LIMIT $1`,
       [safeLimit],
     );
 
-    return res.rows.map((r) => ({
-      id: r.id,
-      roomCode: r.room_code,
-      mode: r.mode === 'streamer' ? 'streamer' : 'normal',
-      streamerChannel: r.streamer_channel ?? undefined,
-      isTestGame: r.is_test_game,
-      questionCount: Number(r.question_count),
-      playedQuestionsCount: Number(r.played_questions_count),
-      categories: Array.isArray(r.categories) ? (r.categories as string[]) : [],
-      difficulties: Array.isArray(r.difficulties)
-        ? (r.difficulties as QuestionDifficulty[])
-        : [...ALL_DIFFICULTIES],
-      startedAt: Number(r.started_at),
-      endedAt: Number(r.ended_at),
-      players: Array.isArray(r.players) ? (r.players as GameHistoryRecord['players']) : [],
-      totalParticipants: Number(r.total_participants),
-    }));
+    return res.rows.map(mapRawHistoryRow);
   } catch (err) {
     console.error('[admin] Failed to load game history:', err);
-    return fallbackHistory.slice(0, safeLimit);
+    return fallbackHistory.slice(0, safeLimit).map(cloneHistoryRecord);
   }
+}
+
+export async function getGameHistoryRecordById(id: string): Promise<GameHistoryRecord | null> {
+  const pool = getPool();
+  if (!pool) {
+    const found = fallbackHistory.find((h) => h.id === id);
+    return found ? cloneHistoryRecord(found) : null;
+  }
+
+  await initAdminSchema();
+  const res = await pool.query<RawHistoryRow>(
+    `SELECT id, room_code, mode, streamer_channel, is_test_game,
+            question_count, played_questions_count, categories, difficulties,
+            started_at, ended_at, players, total_participants,
+            auto_ravus_question_ids, auto_ravus_reverted_at
+     FROM public.quiz_admin_history
+     WHERE id = $1
+     LIMIT 1`,
+    [id],
+  );
+  return res.rows[0] ? mapRawHistoryRow(res.rows[0]) : null;
+}
+
+export async function markGameHistoryAutoRavusReverted(
+  id: string,
+  revertedAt: number,
+): Promise<boolean> {
+  const pool = getPool();
+  if (!pool) {
+    const fallbackEntry = fallbackHistory.find((h) => h.id === id);
+    if (!fallbackEntry || fallbackEntry.autoRavusRevertedAt) {
+      return false;
+    }
+    fallbackEntry.autoRavusRevertedAt = revertedAt;
+    return true;
+  }
+
+  await initAdminSchema();
+  const res = await pool.query(
+    `UPDATE public.quiz_admin_history
+     SET auto_ravus_reverted_at = $2
+     WHERE id = $1 AND auto_ravus_reverted_at IS NULL`,
+    [id, revertedAt],
+  );
+  const updated = (res.rowCount ?? 0) > 0;
+  if (updated) {
+    const fallbackEntry = fallbackHistory.find((h) => h.id === id);
+    if (fallbackEntry && !fallbackEntry.autoRavusRevertedAt) {
+      fallbackEntry.autoRavusRevertedAt = revertedAt;
+    }
+  }
+  return updated;
 }
 
 export async function deleteGameHistoryRecord(id: string): Promise<boolean> {
