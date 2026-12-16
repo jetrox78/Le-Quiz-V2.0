@@ -53,9 +53,14 @@
     }
 
     .lequiz-new-cat-sweep,
-    .lequiz-new-star-twinkle {
+    .lequiz-new-star-twinkle,
+    .lequiz-map-arc-glint {
       animation: none;
       will-change: auto;
+    }
+
+    .lequiz-map-arc-glint {
+      display: none;
     }
   }
 
@@ -385,6 +390,84 @@
   animation: lequiz-new-star-twinkle 4.8s cubic-bezier(0.34, 1.56, 0.64, 1) infinite;
 }
 
+/* World map reveal trajectory — pure SVG/CSS, zero blur filters */
+@keyframes lequiz-map-ring-out {
+  0% {
+    transform: scale(0.45);
+    opacity: 0.85;
+  }
+  100% {
+    transform: scale(2.75);
+    opacity: 0;
+  }
+}
+
+.lequiz-map-ring-out {
+  transform-box: view-box;
+  transform-origin: 0 0;
+  animation: lequiz-map-ring-out 620ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@keyframes lequiz-map-pop {
+  0% {
+    transform: scale(0.55) translateY(3px);
+    opacity: 0;
+  }
+  65% {
+    transform: scale(1.08) translateY(-0.5px);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1) translateY(0);
+    opacity: 1;
+  }
+}
+
+.lequiz-map-pop {
+  transform-box: view-box;
+  transform-origin: 0 0;
+  animation: lequiz-map-pop 340ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes lequiz-map-arc-glint {
+  0% {
+    stroke-dashoffset: 46;
+    opacity: 0;
+  }
+  5% {
+    opacity: 0.92;
+  }
+  36% {
+    opacity: 0.92;
+  }
+  44% {
+    stroke-dashoffset: -1005;
+    opacity: 0;
+  }
+  100% {
+    stroke-dashoffset: -1005;
+    opacity: 0;
+  }
+}
+
+.lequiz-map-arc-glint {
+  stroke-dasharray: 46 1080;
+  animation: lequiz-map-arc-glint 4.4s cubic-bezier(0.32, 0, 0.22, 1) 0.55s infinite;
+}
+
+@keyframes lequiz-map-hover-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.lequiz-map-hover-fade {
+  animation: lequiz-map-hover-fade 140ms ease-out both;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .lequiz-vinyl-spin,
   .lequiz-cat-sheen,
@@ -394,8 +477,23 @@
   .lequiz-voice-arc-1,
   .lequiz-voice-arc-2,
   .lequiz-new-cat-sweep,
-  .lequiz-new-star-twinkle {
+  .lequiz-new-star-twinkle,
+  .lequiz-map-ring-out,
+  .lequiz-map-pop,
+  .lequiz-map-arc-glint,
+  .lequiz-map-hover-fade {
     animation: none !important;
+  }
+
+  .lequiz-map-ring-out,
+  .lequiz-map-arc-glint {
+    display: none !important;
+  }
+
+  .lequiz-map-pop,
+  .lequiz-map-hover-fade {
+    opacity: 1 !important;
+    transform: none !important;
   }
 }
 

@@ -1523,8 +1523,16 @@ async function startServer() {
   const app = express();
   app.set('trust proxy', 1);
 
-  const LEGACY_REDIRECT_HOSTS = new Set(['lequizz.online', 'www.lequizz.online']);
+  const LEGACY_REDIRECT_HOSTS = new Set([
+    'lequizz.online',
+    'www.lequizz.online',
+    'le-quiz.onrender.com',
+  ]);
   app.use((req, res, next) => {
+    if (req.path === '/api/health' || req.path === '/api/version') {
+      next();
+      return;
+    }
     const rawHostHeader = String(req.get('x-forwarded-host') || req.get('host') || '');
     const primaryHost = rawHostHeader.split(',')[0]?.trim().toLowerCase().replace(/:\d+$/, '') ?? '';
     if (LEGACY_REDIRECT_HOSTS.has(primaryHost)) {
@@ -4600,8 +4608,8 @@ async function startServer() {
           room.settings.selectedCategories.length === 1 &&
           room.settings.selectedCategories[0] === ORDER_MUSIC_CATEGORY;
         const orderTargetCount = onlyOrderMusic
-          ? Math.min(40, room.settings.questionCount + 6)
-          : Math.min(24, Math.max(Math.ceil(room.settings.questionCount * 0.6), 10));
+          ? Math.min(80, room.settings.questionCount + 6)
+          : Math.min(36, Math.max(Math.ceil(room.settings.questionCount * 0.6), 12));
 
         const generatedOrder = await buildOrderMusicQuestionsForGame({
           genreIds: orderGenres,

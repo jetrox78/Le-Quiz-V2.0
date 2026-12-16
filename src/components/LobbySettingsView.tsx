@@ -801,6 +801,7 @@ export function LobbySettingsView({
             const count = getCategoryDisplayCount(cat);
             const isBlindtestV2 = cat === BLINDTEST_V2_CAT;
             const isOrderMusic = cat === ORDER_MUSIC_CATEGORY;
+            const hasConfigButton = (isBlindtestV2 || isOrderMusic) && !room.useCustomBankOnly;
             const isBeta = isBetaCategory(cat);
             const isNew = isNewCategory(cat);
             const newStaggerIdx = NEW_CATEGORY_STAGGER_INDEX.get(cat) ?? 0;
@@ -836,7 +837,9 @@ export function LobbySettingsView({
                     toggleCategory(cat);
                   }
                 }}
-                className={`group relative flex min-h-[46px] items-center justify-between gap-2 overflow-hidden rounded-xl border px-2.5 py-1.5 transition-[transform,background-color,border-color] duration-150 ease-[cubic-bezier(0.16,1,0.3,1)] ${
+                className={`group relative flex min-h-[46px] items-center justify-between gap-2 overflow-hidden rounded-xl border px-2.5 ${
+                  hasConfigButton ? 'py-2' : 'py-1.5'
+                } transition-[transform,background-color,border-color] duration-150 ease-[cubic-bezier(0.16,1,0.3,1)] ${
                   isDisabledForMode
                     ? 'border-white/[0.04] bg-[#080B13]/40 opacity-40 cursor-not-allowed'
                     : enabled
@@ -877,116 +880,203 @@ export function LobbySettingsView({
                   />
                 )}
 
-                <div className="relative z-10 flex min-w-0 flex-1 items-center gap-2.5">
-                  {/* Recessed Illustration Socket */}
-                  <span
-                    aria-hidden="true"
-                    className={`relative flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-lg border transition-[transform,opacity,filter,background-color,border-color] duration-150 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:scale-105 group-hover:-rotate-3 ${
-                      enabled
-                        ? isStreamerMode
-                          ? 'lequiz-emoji-pop border-[#9146FF]/40 bg-[#1B1331]'
-                          : 'lequiz-emoji-pop border-amber-400/30 bg-[#171B2A]'
-                        : isNew
-                          ? 'border-emerald-400/20 bg-[#070A11] opacity-75 grayscale-[20%] group-hover:opacity-100 group-hover:grayscale-0'
-                          : 'border-white/[0.06] bg-[#070A11] opacity-50 grayscale-[55%] group-hover:opacity-90 group-hover:grayscale-0'
-                    }`}
-                  >
-                    <CategoryIllustration
-                      category={cat}
-                      className={cat === 'RAVUS' || cat === 'Meme' ? 'h-full w-full' : 'h-6 w-6'}
-                    />
-                  </span>
-
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-1.5 min-w-0">
-                      <span
-                        className={`truncate text-[13px] leading-tight transition-colors duration-150 ${
-                          enabled
-                            ? 'font-semibold text-white'
-                            : isNew
-                              ? 'font-semibold text-slate-200 group-hover:text-white'
-                              : 'font-medium text-slate-400 group-hover:text-slate-200'
-                        }`}
-                      >
-                        {displayLabel}
-                      </span>
-                      {isNew && (
-                        <span
-                          className={`inline-flex shrink-0 items-center gap-1 rounded-[5px] border px-1.5 py-[1px] font-mono text-[8.5px] font-extrabold uppercase tracking-[0.04em] transition-colors duration-150 ${
-                            isDisabledForMode
-                              ? 'border-white/10 bg-white/[0.03] text-slate-500'
-                              : enabled
-                                ? 'border-emerald-400/45 bg-emerald-400/15 text-emerald-300'
-                                : 'border-emerald-400/30 bg-emerald-400/10 text-emerald-300/90 group-hover:border-emerald-400/50 group-hover:text-emerald-200'
-                          }`}
-                        >
-                          <NewSparkleIcon
-                            className={`h-2 w-2 shrink-0 transition-transform duration-300 ease-[cubic-bezier(0.34,1.56,0.64,1)] group-hover:rotate-90 group-hover:scale-125 ${
-                              !isDisabledForMode && !prefersReducedMotion
-                                ? 'lequiz-new-star-twinkle'
-                                : ''
-                            }`}
-                          />
-                          <span>Nouveau</span>
-                        </span>
-                      )}
-                      {isBeta && !subtitleLabel && (
-                        <span className="shrink-0 font-mono text-[10px] text-slate-500">
-                          Bêta
-                        </span>
-                      )}
-                    </div>
-                    {subtitleLabel && (
-                      <p className="mt-0.5 truncate font-mono text-[10px] tabular-nums text-slate-400">
-                        {subtitleLabel}
-                      </p>
-                    )}
-                  </div>
-                </div>
-
-                <div className="relative z-10 flex shrink-0 items-center gap-2">
-                  {(isBlindtestV2 || isOrderMusic) && !room.useCustomBankOnly && (
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        if (isBlindtestV2) {
-                          setEditingOrderMusic(false);
-                          setEditingBlindtestV2(true);
-                        } else {
-                          setEditingBlindtestV2(false);
-                          setEditingOrderMusic(true);
-                        }
-                      }}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' || e.key === ' ') {
-                          e.stopPropagation();
-                        }
-                      }}
-                      className={`inline-flex min-h-[36px] items-center gap-1 rounded-md border px-2.5 text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer active:scale-95 sm:h-7 sm:min-h-0 sm:px-1.5 sm:text-[10.5px] ${
-                        isStreamerMode
-                          ? 'border-[#9146FF]/40 bg-[#9146FF]/15 text-[#DDD6FE] hover:bg-[#9146FF]/28'
-                          : 'border-white/15 bg-white/[0.06] text-slate-100 hover:border-amber-400/50 hover:text-white'
+                {hasConfigButton ? (
+                  <div className="relative z-10 flex min-w-0 flex-1 items-center gap-2.5">
+                    {/* Recessed Illustration Socket */}
+                    <span
+                      aria-hidden="true"
+                      className={`relative flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-lg border transition-[transform,opacity,filter,background-color,border-color] duration-150 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:scale-105 group-hover:-rotate-3 ${
+                        enabled
+                          ? isStreamerMode
+                            ? 'lequiz-emoji-pop border-[#9146FF]/40 bg-[#1B1331]'
+                            : 'lequiz-emoji-pop border-amber-400/30 bg-[#171B2A]'
+                          : isNew
+                            ? 'border-emerald-400/20 bg-[#070A11] opacity-75 grayscale-[20%] group-hover:opacity-100 group-hover:grayscale-0'
+                            : 'border-white/[0.06] bg-[#070A11] opacity-50 grayscale-[55%] group-hover:opacity-90 group-hover:grayscale-0'
                       }`}
                     >
-                      <SlidersHorizontal className="h-3 w-3 shrink-0" />
-                      <span>Régler</span>
-                    </button>
-                  )}
+                      <CategoryIllustration category={cat} className="h-6 w-6" />
+                    </span>
 
-                  <span
-                    className={`min-w-[2.4ch] text-right font-mono text-[11px] tabular-nums transition-colors duration-150 ${
-                      enabled ? 'text-slate-300' : 'text-slate-600 group-hover:text-slate-400'
-                    }`}
-                  >
-                    {count}
-                  </span>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1.5 gap-y-0.5 pt-[1px]">
+                          <span
+                            title={displayLabel}
+                            className={`text-[13px] leading-tight transition-colors duration-150 ${
+                              enabled
+                                ? 'font-semibold text-white'
+                                : isNew
+                                  ? 'font-semibold text-slate-200 group-hover:text-white'
+                                  : 'font-medium text-slate-400 group-hover:text-slate-200'
+                            }`}
+                          >
+                            {displayLabel}
+                          </span>
+                          {isNew && (
+                            <span
+                              className={`inline-flex shrink-0 items-center gap-1 rounded-[5px] border px-1.5 py-[1px] font-mono text-[8.5px] font-extrabold uppercase tracking-[0.04em] transition-colors duration-150 ${
+                                isDisabledForMode
+                                  ? 'border-white/10 bg-white/[0.03] text-slate-500'
+                                  : enabled
+                                    ? 'border-emerald-400/45 bg-emerald-400/15 text-emerald-300'
+                                    : 'border-emerald-400/30 bg-emerald-400/10 text-emerald-300/90 group-hover:border-emerald-400/50 group-hover:text-emerald-200'
+                              }`}
+                            >
+                              <NewSparkleIcon
+                                className={`h-2 w-2 shrink-0 transition-transform duration-300 ease-[cubic-bezier(0.34,1.56,0.64,1)] group-hover:rotate-90 group-hover:scale-125 ${
+                                  !isDisabledForMode && !prefersReducedMotion
+                                    ? 'lequiz-new-star-twinkle'
+                                    : ''
+                                }`}
+                              />
+                              <span>Nouveau</span>
+                            </span>
+                          )}
+                        </div>
 
-                  <CategoryCheck
-                    checked={enabled}
-                    isStreamerMode={isStreamerMode}
-                  />
-                </div>
+                        <div className="flex shrink-0 items-center gap-2">
+                          <span
+                            className={`min-w-[2.4ch] text-right font-mono text-[11px] tabular-nums transition-colors duration-150 ${
+                              enabled ? 'text-slate-300' : 'text-slate-600 group-hover:text-slate-400'
+                            }`}
+                          >
+                            {count}
+                          </span>
+                          <CategoryCheck checked={enabled} isStreamerMode={isStreamerMode} />
+                        </div>
+                      </div>
+
+                      <div className="mt-1.5 flex items-center justify-between gap-2">
+                        {subtitleLabel ? (
+                          <p
+                            title={subtitleLabel}
+                            className="min-w-0 truncate font-mono text-[10px] tabular-nums text-slate-400"
+                          >
+                            {subtitleLabel}
+                          </p>
+                        ) : (
+                          <span />
+                        )}
+
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            if (isBlindtestV2) {
+                              setEditingOrderMusic(false);
+                              setEditingBlindtestV2(true);
+                            } else {
+                              setEditingBlindtestV2(false);
+                              setEditingOrderMusic(true);
+                            }
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.stopPropagation();
+                            }
+                          }}
+                          className={`inline-flex h-7 items-center gap-1 rounded-md border px-2 text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer active:scale-95 sm:h-6 sm:text-[10.5px] ${
+                            isStreamerMode
+                              ? 'border-[#9146FF]/40 bg-[#9146FF]/15 text-[#DDD6FE] hover:bg-[#9146FF]/28'
+                              : 'border-white/15 bg-white/[0.06] text-slate-100 hover:border-amber-400/50 hover:text-white'
+                          }`}
+                        >
+                          <SlidersHorizontal className="h-3 w-3 shrink-0" />
+                          <span>Régler</span>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                ) : (
+                  <>
+                    <div className="relative z-10 flex min-w-0 flex-1 items-center gap-2.5">
+                      {/* Recessed Illustration Socket */}
+                      <span
+                        aria-hidden="true"
+                        className={`relative flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-lg border transition-[transform,opacity,filter,background-color,border-color] duration-150 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:scale-105 group-hover:-rotate-3 ${
+                          enabled
+                            ? isStreamerMode
+                              ? 'lequiz-emoji-pop border-[#9146FF]/40 bg-[#1B1331]'
+                              : 'lequiz-emoji-pop border-amber-400/30 bg-[#171B2A]'
+                            : isNew
+                              ? 'border-emerald-400/20 bg-[#070A11] opacity-75 grayscale-[20%] group-hover:opacity-100 group-hover:grayscale-0'
+                              : 'border-white/[0.06] bg-[#070A11] opacity-50 grayscale-[55%] group-hover:opacity-90 group-hover:grayscale-0'
+                        }`}
+                      >
+                        <CategoryIllustration
+                          category={cat}
+                          className={cat === 'RAVUS' || cat === 'Meme' ? 'h-full w-full' : 'h-6 w-6'}
+                        />
+                      </span>
+
+                      <div className="min-w-0 flex-1">
+                        <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                          <span
+                            title={displayLabel}
+                            className={`truncate text-[13px] leading-tight transition-colors duration-150 ${
+                              enabled
+                                ? 'font-semibold text-white'
+                                : isNew
+                                  ? 'font-semibold text-slate-200 group-hover:text-white'
+                                  : 'font-medium text-slate-400 group-hover:text-slate-200'
+                            }`}
+                          >
+                            {displayLabel}
+                          </span>
+                          {isNew && (
+                            <span
+                              className={`inline-flex shrink-0 items-center gap-1 rounded-[5px] border px-1.5 py-[1px] font-mono text-[8.5px] font-extrabold uppercase tracking-[0.04em] transition-colors duration-150 ${
+                                isDisabledForMode
+                                  ? 'border-white/10 bg-white/[0.03] text-slate-500'
+                                  : enabled
+                                    ? 'border-emerald-400/45 bg-emerald-400/15 text-emerald-300'
+                                    : 'border-emerald-400/30 bg-emerald-400/10 text-emerald-300/90 group-hover:border-emerald-400/50 group-hover:text-emerald-200'
+                              }`}
+                            >
+                              <NewSparkleIcon
+                                className={`h-2 w-2 shrink-0 transition-transform duration-300 ease-[cubic-bezier(0.34,1.56,0.64,1)] group-hover:rotate-90 group-hover:scale-125 ${
+                                  !isDisabledForMode && !prefersReducedMotion
+                                    ? 'lequiz-new-star-twinkle'
+                                    : ''
+                                }`}
+                              />
+                              <span>Nouveau</span>
+                            </span>
+                          )}
+                          {isBeta && !subtitleLabel && (
+                            <span className="shrink-0 font-mono text-[10px] text-slate-500">
+                              Bêta
+                            </span>
+                          )}
+                        </div>
+                        {subtitleLabel && (
+                          <p
+                            title={subtitleLabel}
+                            className="mt-0.5 truncate font-mono text-[10px] tabular-nums text-slate-400"
+                          >
+                            {subtitleLabel}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="relative z-10 flex shrink-0 items-center gap-2">
+                      <span
+                        className={`min-w-[2.4ch] text-right font-mono text-[11px] tabular-nums transition-colors duration-150 ${
+                          enabled ? 'text-slate-300' : 'text-slate-600 group-hover:text-slate-400'
+                        }`}
+                      >
+                        {count}
+                      </span>
+
+                      <CategoryCheck
+                        checked={enabled}
+                        isStreamerMode={isStreamerMode}
+                      />
+                    </div>
+                  </>
+                )}
               </div>
             );
           })}
@@ -1474,7 +1564,7 @@ export function LobbySettingsView({
                   </motion.div>
                 ) : (
                   <div
-                    className={`grid grid-cols-1 gap-x-8 gap-y-6 ${
+                    className={`grid grid-cols-1 gap-x-5 gap-y-6 xl:gap-x-8 ${
                       balancedColumns.length === 1
                         ? 'max-w-md'
                         : balancedColumns.length === 2

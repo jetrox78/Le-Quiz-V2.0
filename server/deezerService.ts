@@ -5,6 +5,7 @@ import {
   ALL_DIFFICULTIES,
   BLINDTEST_V2_GENRES,
   ORDER_MUSIC_CATEGORY,
+  getDefaultOrderMusicRoundsForGenre,
 } from '../src/shared/types.ts';
 import type {
   BlindtestV2AnswerMode,
@@ -35,10 +36,16 @@ interface CachedGenrePool {
   expiresAt: number;
 }
 
+interface CachedPlaylistTracks {
+  tracks: RawDeezerTrack[];
+  expiresAt: number;
+}
+
 interface GenrePlaylistSource {
   playlistIds: string[];
   fallbackQuery: string;
   targetTopCount: number;
+  maxPerArtist?: number;
   allowInstrumental?: boolean;
   preferTitleGuess?: boolean;
 }
@@ -50,96 +57,154 @@ const PREVIEW_CACHE_MAX_SIZE = 2500;
 const PREVIEW_CACHE_PRUNE_TARGET = 1800;
 const GENRE_POOL_CACHE_TTL_MS = 30 * 60 * 1000;
 const DEFAULT_ESTIMATED_GENRE_COUNT = 50;
+const MIN_RELIABLE_TRACK_RANK = 120_000;
+const DEFAULT_MAX_TRACKS_PER_ARTIST = 4;
 const DEEZER_API_BASE = 'https://api.deezer.com';
 
 const BLINDTEST_V2_SOURCES: Record<string, GenrePlaylistSource> = {
   // International
   intl_70s: {
-    playlistIds: ['15902830623', '11379645844'],
+    playlistIds: ['1470022445', '15902830623', '11379645844'],
     fallbackQuery: '70s greatest hits disco funk',
-    targetTopCount: 60,
+    targetTopCount: 65,
   },
   intl_80s: {
-    playlistIds: ['16070083103'],
+    playlistIds: ['867825522', '16070083103'],
     fallbackQuery: '80s greatest hits',
-    targetTopCount: 60,
+    targetTopCount: 75,
   },
   intl_90s: {
-    playlistIds: ['16003895063'],
+    playlistIds: ['878989033', '16003895063'],
     fallbackQuery: '90s greatest hits',
-    targetTopCount: 60,
+    targetTopCount: 75,
   },
   intl_2000s: {
-    playlistIds: ['16082337223'],
+    playlistIds: ['248297032', '1977689462', '16082337223'],
     fallbackQuery: '2000s greatest hits',
-    targetTopCount: 60,
+    targetTopCount: 75,
   },
   intl_2010s: {
-    playlistIds: ['10926593862', '8987657362'],
+    playlistIds: ['8282573142', '10926593862', '8987657362'],
     fallbackQuery: '2010s greatest hits pop',
-    targetTopCount: 60,
+    targetTopCount: 75,
+  },
+  intl_classiques: {
+    playlistIds: [
+      '1470022445',
+      '867825522',
+      '878989033',
+      '248297032',
+      '1306931615',
+      '8282573142',
+    ],
+    fallbackQuery: 'greatest hits classics all time',
+    targetTopCount: 90,
+    maxPerArtist: 3,
+  },
+  intl_soiree: {
+    playlistIds: ['1913763402', '2322259622', '1977689462', '715215865'],
+    fallbackQuery: 'party hits classics dancefloor',
+    targetTopCount: 75,
+    maxPerArtist: 3,
   },
   intl_pop: {
     playlistIds: ['16061010043'],
     fallbackQuery: 'greatest pop hits',
-    targetTopCount: 60,
+    targetTopCount: 75,
   },
   intl_rap_us: {
-    playlistIds: ['12575067583'],
+    playlistIds: ['1724212365', '4676818664', '12575067583'],
     fallbackQuery: 'rap us classics',
-    targetTopCount: 60,
+    targetTopCount: 75,
   },
   intl_rock: {
-    playlistIds: ['4722338804'],
+    playlistIds: ['1306931615', '4722338804'],
     fallbackQuery: 'classic rock hits',
-    targetTopCount: 60,
+    targetTopCount: 75,
+  },
+  intl_rnb: {
+    playlistIds: ['1314725125', '5014738124', '2021626162', '1699545511'],
+    fallbackQuery: 'rnb classics 90s 2000s',
+    targetTopCount: 65,
   },
   intl_electro: {
-    playlistIds: ['11093771822'],
+    playlistIds: ['3801761042', '687945565', '11093771822'],
     fallbackQuery: 'electro dance hits',
-    targetTopCount: 60,
+    targetTopCount: 65,
   },
 
   // Français
+  fr_60s: {
+    playlistIds: ['944752975', '16048980623'],
+    fallbackQuery: 'chanson francaise annees 60',
+    targetTopCount: 75,
+  },
   fr_70s: {
-    playlistIds: ['16048980843', '4745105464'],
+    playlistIds: ['821019291', '16048980843', '4745105464'],
     fallbackQuery: 'chanson francaise annees 70',
-    targetTopCount: 60,
+    targetTopCount: 75,
   },
   fr_80s: {
-    playlistIds: ['13444312463'],
+    playlistIds: ['791349661', '13444312463'],
     fallbackQuery: 'tubes francais annees 80',
-    targetTopCount: 60,
+    targetTopCount: 90,
   },
   fr_90s: {
-    playlistIds: ['16074489543', '6002098584'],
+    playlistIds: ['1051470831', '16074489543', '6002098584'],
     fallbackQuery: 'tubes francais annees 90',
-    targetTopCount: 60,
+    targetTopCount: 90,
   },
   fr_2000s: {
-    playlistIds: ['16035730283'],
+    playlistIds: ['713806955', '16035730283'],
     fallbackQuery: 'hits francais annees 2000',
-    targetTopCount: 60,
+    targetTopCount: 90,
   },
   fr_2010s: {
-    playlistIds: ['16038222143'],
+    playlistIds: ['1162725851', '16038222143'],
     fallbackQuery: 'hits francais 2010',
-    targetTopCount: 60,
+    targetTopCount: 90,
+  },
+  fr_2020s: {
+    playlistIds: ['1139670951', '9563400362', '12450119263'],
+    fallbackQuery: 'hits francais 2020',
+    targetTopCount: 75,
+  },
+  fr_classiques: {
+    playlistIds: ['700895155', '1420459465', '791349661', '1051470831', '713806955'],
+    fallbackQuery: 'grands classiques chanson francaise',
+    targetTopCount: 100,
+    maxPerArtist: 3,
+  },
+  fr_soiree: {
+    playlistIds: ['1099042391', '3279741842', '791349661', '713806955'],
+    fallbackQuery: 'tubes soiree francaise classiques',
+    targetTopCount: 90,
+    maxPerArtist: 3,
   },
   fr_variete: {
-    playlistIds: ['15937071503'],
+    playlistIds: ['1420459465', '700895155', '788022051', '15937071503'],
     fallbackQuery: 'variete francaise classiques',
-    targetTopCount: 60,
+    targetTopCount: 90,
   },
   fr_rap: {
-    playlistIds: ['2897264566'],
+    playlistIds: ['1182010551', '4676814864', '5175061384', '2897264566'],
     fallbackQuery: 'classiques rap francais',
-    targetTopCount: 60,
+    targetTopCount: 90,
+  },
+  fr_rap_classiques: {
+    playlistIds: ['1182010551', '4676814864', '2897264566'],
+    fallbackQuery: 'classiques rap francais 90 2000',
+    targetTopCount: 75,
+  },
+  fr_rnb: {
+    playlistIds: ['741472455', '11203545044', '10039276362'],
+    fallbackQuery: 'rnb francais 2000 classiques',
+    targetTopCount: 75,
   },
   fr_pop_rock: {
-    playlistIds: ['10264369442'],
+    playlistIds: ['10264369442', '10936755542', '14564489'],
     fallbackQuery: 'classiques pop rock francais',
-    targetTopCount: 60,
+    targetTopCount: 75,
   },
 };
 
@@ -156,6 +221,8 @@ const globalDeezer = globalThis as typeof globalThis & {
   __deezerPreviewInFlight?: Map<string, Promise<CachedPreviewEntry | null>>;
   __deezerGenrePoolCache?: Map<string, CachedGenrePool>;
   __deezerGenreInFlight?: Map<string, Promise<GenreTrackEntry[]>>;
+  __deezerPlaylistTracksCache?: Map<string, CachedPlaylistTracks>;
+  __deezerPlaylistInFlight?: Map<string, Promise<RawDeezerTrack[]>>;
   __deezerWarmupPromise?: Promise<void> | null;
 };
 
@@ -177,6 +244,16 @@ const genrePoolCache = (globalDeezer.__deezerGenrePoolCache ??= new Map<
 const genreInFlight = (globalDeezer.__deezerGenreInFlight ??= new Map<
   string,
   Promise<GenreTrackEntry[]>
+>());
+
+const playlistTracksCache = (globalDeezer.__deezerPlaylistTracksCache ??= new Map<
+  string,
+  CachedPlaylistTracks
+>());
+
+const playlistInFlight = (globalDeezer.__deezerPlaylistInFlight ??= new Map<
+  string,
+  Promise<RawDeezerTrack[]>
 >());
 
 function computePreviewExpiresAt(previewUrl: string, now = Date.now()): number {
@@ -338,21 +415,61 @@ function shuffleArray<T>(items: T[]): T[] {
 }
 
 async function fetchJsonTrackList(url: string): Promise<RawDeezerTrack[]> {
-  const response = await fetch(url, {
-    headers: { Accept: 'application/json' },
-    signal: AbortSignal.timeout(9000),
-  });
-  if (!response.ok) {
-    throw new Error(`Deezer API HTTP ${response.status}`);
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const response = await fetch(url, {
+      headers: { Accept: 'application/json' },
+      signal: AbortSignal.timeout(9000),
+    });
+    if (!response.ok) {
+      throw new Error(`Deezer API HTTP ${response.status}`);
+    }
+    const json = (await response.json()) as {
+      data?: RawDeezerTrack[];
+      error?: { code?: number; message?: string };
+    };
+    if (json.error?.code === 4 && attempt < 2) {
+      await new Promise<void>((resolve) => setTimeout(resolve, attempt === 0 ? 450 : 1000));
+      continue;
+    }
+    if (json.error) {
+      throw new Error(json.error.message || 'Erreur API Deezer');
+    }
+    return Array.isArray(json.data) ? json.data : [];
   }
-  const json = (await response.json()) as {
-    data?: RawDeezerTrack[];
-    error?: { message?: string };
-  };
-  if (json.error) {
-    throw new Error(json.error.message || 'Erreur API Deezer');
+  return [];
+}
+
+async function fetchPlaylistTracksCached(playlistId: string): Promise<RawDeezerTrack[]> {
+  const now = Date.now();
+  const cached = playlistTracksCache.get(playlistId);
+  if (cached && cached.expiresAt > now) {
+    return cached.tracks;
   }
-  return Array.isArray(json.data) ? json.data : [];
+
+  const existingFlight = playlistInFlight.get(playlistId);
+  if (existingFlight) {
+    return existingFlight;
+  }
+
+  const run = (async () => {
+    try {
+      const tracks = await fetchJsonTrackList(
+        `${DEEZER_API_BASE}/playlist/${playlistId}/tracks?limit=200`,
+      );
+      if (tracks.length > 0) {
+        playlistTracksCache.set(playlistId, {
+          tracks,
+          expiresAt: Date.now() + GENRE_POOL_CACHE_TTL_MS,
+        });
+      }
+      return tracks;
+    } finally {
+      playlistInFlight.delete(playlistId);
+    }
+  })();
+
+  playlistInFlight.set(playlistId, run);
+  return run;
 }
 
 async function loadGenreTopPoolFromDeezer(genreId: string): Promise<GenreTrackEntry[]> {
@@ -361,17 +478,21 @@ async function loadGenreTopPoolFromDeezer(genreId: string): Promise<GenreTrackEn
 
   const collected: Array<DeezerTrackDto & { rank: number }> = [];
 
-  for (const playlistId of source.playlistIds) {
-    try {
-      const rawList = await fetchJsonTrackList(
-        `${DEEZER_API_BASE}/playlist/${playlistId}/tracks?limit=200`,
-      );
-      for (const raw of rawList) {
-        const mapped = mapRawTrack(raw);
-        if (mapped) collected.push(mapped);
+  const playlistResults = await Promise.all(
+    source.playlistIds.map(async (playlistId) => {
+      try {
+        return await fetchPlaylistTracksCached(playlistId);
+      } catch (err) {
+        console.warn(`[deezer] playlist ${playlistId} (${genreId}) failed:`, err);
+        return [] as RawDeezerTrack[];
       }
-    } catch (err) {
-      console.warn(`[deezer] playlist ${playlistId} (${genreId}) failed:`, err);
+    }),
+  );
+
+  for (const rawList of playlistResults) {
+    for (const raw of rawList) {
+      const mapped = mapRawTrack(raw);
+      if (mapped) collected.push(mapped);
     }
   }
 
@@ -398,10 +519,10 @@ async function loadGenreTopPoolFromDeezer(genreId: string): Promise<GenreTrackEn
         !noiseRe.test(t.artist) &&
         !noiseRe.test(t.album),
     )
-    .sort((a, b) => b.rank - a.rank);
+    .sort((a, b) => b.rank - a.rank || a.id - b.id);
 
-  const deduped: Array<DeezerTrackDto & { rank: number; cleanTitle: string; cleanArtist: string }> =
-    [];
+  type CleanedTrack = DeezerTrackDto & { rank: number; cleanTitle: string; cleanArtist: string };
+  const uniqueTracks: CleanedTrack[] = [];
   const seenKeys = new Set<string>();
   const seenIds = new Set<number>();
 
@@ -414,9 +535,38 @@ async function loadGenreTopPoolFromDeezer(genreId: string): Promise<GenreTrackEn
 
     seenIds.add(t.id);
     seenKeys.add(key);
-    deduped.push({ ...t, cleanTitle, cleanArtist });
+    uniqueTracks.push({ ...t, cleanTitle, cleanArtist });
+  }
 
-    if (deduped.length >= source.targetTopCount) break;
+  // Drop compilation/re-upload editions with bogus low Deezer ranks when enough reliable tracks exist
+  const minReliableNeeded = Math.min(source.targetTopCount, 30);
+  const reliableTracks = uniqueTracks.filter((t) => t.rank >= MIN_RELIABLE_TRACK_RANK);
+  const rankPool = reliableTracks.length >= minReliableNeeded ? reliableTracks : uniqueTracks;
+
+  // Enforce a soft per-artist cap so one artist cannot dominate a genre pool
+  const maxPerArtist = source.maxPerArtist ?? DEFAULT_MAX_TRACKS_PER_ARTIST;
+  const deduped: CleanedTrack[] = [];
+  const overflow: CleanedTrack[] = [];
+  const artistCounts = new Map<string, number>();
+
+  for (const t of rankPool) {
+    const artistKey = normalizeDedupKey(t.cleanArtist);
+    const count = artistCounts.get(artistKey) ?? 0;
+    if (count < maxPerArtist) {
+      artistCounts.set(artistKey, count + 1);
+      deduped.push(t);
+      if (deduped.length >= source.targetTopCount) break;
+    } else {
+      overflow.push(t);
+    }
+  }
+
+  if (deduped.length < source.targetTopCount && overflow.length > 0) {
+    for (const t of overflow) {
+      deduped.push(t);
+      if (deduped.length >= source.targetTopCount) break;
+    }
+    deduped.sort((a, b) => b.rank - a.rank || a.id - b.id);
   }
 
   const total = deduped.length;
@@ -489,7 +639,7 @@ export async function warmBlindtestV2Cache(onComplete?: () => void): Promise<voi
         return;
       }
 
-      const batchSize = 3;
+      const batchSize = 2;
       const failedGenres: string[] = [];
       for (let i = 0; i < missingOrExpired.length; i += batchSize) {
         const batch = missingOrExpired.slice(i, i + batchSize);
@@ -499,6 +649,9 @@ export async function warmBlindtestV2Cache(onComplete?: () => void): Promise<voi
             failedGenres.push(id);
           }
         });
+        if (i + batchSize < missingOrExpired.length) {
+          await new Promise<void>((resolve) => setTimeout(resolve, 250));
+        }
       }
 
       if (failedGenres.length > 0) {
@@ -543,11 +696,7 @@ export function getDeezerCacheSignature(): string {
   }).join('|');
 }
 
-const ORDER_MUSIC_ROUNDS_PER_GENRE = 6;
 const ORDER_MUSIC_ROUND_DIFFICULTIES: QuestionDifficulty[] = [
-  'facile',
-  'moyen',
-  'difficile',
   'facile',
   'moyen',
   'difficile',
@@ -658,9 +807,10 @@ function buildDeterministicOrderRoundsForGenre(
   const rounds: QuizQuestion[] = [];
   const seenSignatures = new Set<string>();
 
-  for (let r = 0; r < ORDER_MUSIC_ROUNDS_PER_GENRE; r += 1) {
+  const targetRounds = getDefaultOrderMusicRoundsForGenre(genreId);
+  for (let r = 0; r < targetRounds; r += 1) {
     let sorted5: GenreTrackEntry[] | null = null;
-    for (let attempt = 0; attempt < 4; attempt += 1) {
+    for (let attempt = 0; attempt < 8; attempt += 1) {
       const candidate = pickFiveTracksDeterministic(
         sortedPool,
         usageCounts,
@@ -668,7 +818,7 @@ function buildDeterministicOrderRoundsForGenre(
       );
       if (!candidate) continue;
       const sig = candidate.map((t) => t.id).join(',');
-      if (!seenSignatures.has(sig) || attempt === 3) {
+      if (!seenSignatures.has(sig)) {
         seenSignatures.add(sig);
         sorted5 = candidate;
         break;
@@ -1148,29 +1298,6 @@ export function getOrderMusicAvailableStats(
     difficile: 0,
   };
 
-  if (genrePoolCache.size === 0) {
-    let totalRounds = 0;
-    for (const genreId of ALL_BLINDTEST_V2_GENRE_IDS) {
-      if (excludedRavusIds?.has(`deezer-order-${genreId}`)) {
-        genreCounts[genreId] = 0;
-        continue;
-      }
-      genreCounts[genreId] = ORDER_MUSIC_ROUNDS_PER_GENRE;
-      if (selectedSet.has(genreId)) {
-        totalRounds += ORDER_MUSIC_ROUNDS_PER_GENRE;
-      }
-    }
-    const perDiff = Math.floor(totalRounds / 3);
-    difficultyCounts.facile = perDiff;
-    difficultyCounts.moyen = perDiff;
-    difficultyCounts.difficile = totalRounds - perDiff * 2;
-    const matchingRounds = ALL_DIFFICULTIES.reduce(
-      (sum, d) => sum + (diffSet.has(d) ? difficultyCounts[d] : 0),
-      0,
-    );
-    return { genreCounts, totalRounds, matchingRounds, difficultyCounts };
-  }
-
   let totalRounds = 0;
   let matchingRounds = 0;
 
@@ -1179,8 +1306,30 @@ export function getOrderMusicAvailableStats(
       genreCounts[genreId] = 0;
       continue;
     }
+    const isSelected = selectedSet.has(genreId);
     const cached = genrePoolCache.get(genreId);
-    if (!cached || cached.tracks.length < 5) {
+
+    if (!cached) {
+      const countForGenre = getDefaultOrderMusicRoundsForGenre(genreId);
+      let validForGenre = 0;
+      for (let r = 0; r < countForGenre; r += 1) {
+        if (excludedRavusIds?.has(`deezer-order-${genreId}-r${r + 1}`)) continue;
+        validForGenre += 1;
+        if (isSelected) {
+          totalRounds += 1;
+          const d =
+            ORDER_MUSIC_ROUND_DIFFICULTIES[r % ORDER_MUSIC_ROUND_DIFFICULTIES.length] ?? 'moyen';
+          difficultyCounts[d] += 1;
+          if (diffSet.has(d)) {
+            matchingRounds += 1;
+          }
+        }
+      }
+      genreCounts[genreId] = validForGenre;
+      continue;
+    }
+
+    if (cached.tracks.length < 5) {
       genreCounts[genreId] = 0;
       continue;
     }
@@ -1191,7 +1340,6 @@ export function getOrderMusicAvailableStats(
       excludedRavusIds,
     );
     let validForGenre = 0;
-    const isSelected = selectedSet.has(genreId);
 
     for (const round of rounds) {
       if (round.isRavus) continue;

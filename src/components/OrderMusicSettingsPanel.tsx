@@ -12,6 +12,7 @@ import { useState } from 'react';
 import {
   BLINDTEST_V2_GENRE_GROUPS,
   BLINDTEST_V2_GENRES,
+  getDefaultOrderMusicRoundsForGenre,
 } from '../shared/types.ts';
 import type { BlindtestV2GenreGroup } from '../shared/types.ts';
 
@@ -39,17 +40,26 @@ const GENRE_SPINE_CODES: Record<string, string> = {
   intl_90s: '90s',
   intl_2000s: '00s',
   intl_2010s: '10s',
+  intl_classiques: 'CLSC',
+  intl_soiree: 'PRTY',
   intl_pop: 'POP',
   intl_rap_us: 'RAP',
   intl_rock: 'RCK',
+  intl_rnb: 'RNB',
   intl_electro: 'ELC',
+  fr_60s: 'FR60',
   fr_70s: 'FR70',
   fr_80s: 'FR80',
   fr_90s: 'FR90',
   fr_2000s: 'FR00',
   fr_2010s: 'FR10',
+  fr_2020s: 'FR20',
+  fr_classiques: 'CLFR',
+  fr_soiree: 'SOIR',
   fr_variete: 'VAR',
   fr_rap: 'FRAP',
+  fr_rap_classiques: 'RP90',
+  fr_rnb: 'RNBF',
   fr_pop_rock: 'FRCK',
 };
 
@@ -412,7 +422,7 @@ export function OrderMusicSettingsPanel({
           const allInGroup = activeInGroup === groupIds.length;
           const isExclusive = allInGroup && selectedGenres.size === groupIds.length;
           const groupRoundCount = group.genres.reduce(
-            (sum, g) => sum + (genreCounts?.[g.id] ?? 6),
+            (sum, g) => sum + (genreCounts?.[g.id] ?? getDefaultOrderMusicRoundsForGenre(g.id)),
             0,
           );
 
@@ -488,7 +498,8 @@ export function OrderMusicSettingsPanel({
               <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
                 {group.genres.map((genre, idx) => {
                   const active = selectedGenres.has(genre.id);
-                  const roundCount = genreCounts?.[genre.id] ?? 6;
+                  const roundCount =
+                    genreCounts?.[genre.id] ?? getDefaultOrderMusicRoundsForGenre(genre.id);
                   const code = GENRE_SPINE_CODES[genre.id] ?? 'MIX';
 
                   return (

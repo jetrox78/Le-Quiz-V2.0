@@ -214,6 +214,20 @@ export const BLINDTEST_V2_GENRE_GROUPS: BlindtestV2GenreGroup[] = [
         description: 'Hits internationaux 2010s',
       },
       {
+        id: 'intl_classiques',
+        groupId: 'international',
+        label: 'Grands classiques',
+        emoji: '🏆',
+        description: 'Hits mondiaux cultes',
+      },
+      {
+        id: 'intl_soiree',
+        groupId: 'international',
+        label: 'Tubes de Soirée',
+        emoji: '🎉',
+        description: 'Classiques party & dancefloor',
+      },
+      {
         id: 'intl_pop',
         groupId: 'international',
         label: 'Pop / Hits',
@@ -235,6 +249,13 @@ export const BLINDTEST_V2_GENRE_GROUPS: BlindtestV2GenreGroup[] = [
         description: 'Grands classiques rock',
       },
       {
+        id: 'intl_rnb',
+        groupId: 'international',
+        label: 'R&B / Soul',
+        emoji: '✨',
+        description: 'Classiques R&B 90s & 2000s',
+      },
+      {
         id: 'intl_electro',
         groupId: 'international',
         label: 'Électro / Dance',
@@ -249,6 +270,13 @@ export const BLINDTEST_V2_GENRE_GROUPS: BlindtestV2GenreGroup[] = [
     emoji: '🇫🇷',
     description: '100% titres francophones par décennie et par style',
     genres: [
+      {
+        id: 'fr_60s',
+        groupId: 'francais',
+        label: 'Années 60 FR',
+        emoji: '🎼',
+        description: 'Légendes de la chanson 60s',
+      },
       {
         id: 'fr_70s',
         groupId: 'francais',
@@ -285,6 +313,27 @@ export const BLINDTEST_V2_GENRE_GROUPS: BlindtestV2GenreGroup[] = [
         description: 'Grands succès FR 2010s',
       },
       {
+        id: 'fr_2020s',
+        groupId: 'francais',
+        label: 'Années 2020 FR',
+        emoji: '💥',
+        description: 'Gros tubes FR récents',
+      },
+      {
+        id: 'fr_classiques',
+        groupId: 'francais',
+        label: 'Grands classiques FR',
+        emoji: '🏆',
+        description: 'Immenses tubes cultes FR',
+      },
+      {
+        id: 'fr_soiree',
+        groupId: 'francais',
+        label: 'Tubes de Soirée FR',
+        emoji: '🎉',
+        description: 'Incontournables FR à chanter',
+      },
+      {
         id: 'fr_variete',
         groupId: 'francais',
         label: 'Variété Française',
@@ -297,6 +346,20 @@ export const BLINDTEST_V2_GENRE_GROUPS: BlindtestV2GenreGroup[] = [
         label: 'Rap Français',
         emoji: '🎤',
         description: 'Classiques & hits rap FR',
+      },
+      {
+        id: 'fr_rap_classiques',
+        groupId: 'francais',
+        label: 'Rap FR 90–2000',
+        emoji: '👑',
+        description: 'Classiques old school rap FR',
+      },
+      {
+        id: 'fr_rnb',
+        groupId: 'francais',
+        label: 'R&B Français',
+        emoji: '💎',
+        description: 'Classiques R&B & urbain FR',
       },
       {
         id: 'fr_pop_rock',
@@ -314,6 +377,39 @@ export const BLINDTEST_V2_GENRES: BlindtestV2GenreMeta[] = BLINDTEST_V2_GENRE_GR
 );
 
 export const ALL_BLINDTEST_V2_GENRE_IDS: string[] = BLINDTEST_V2_GENRES.map((g) => g.id);
+
+export const ORDER_MUSIC_DEFAULT_ROUNDS_BY_GENRE: Record<string, number> = {
+  intl_70s: 9,
+  intl_80s: 12,
+  intl_90s: 12,
+  intl_2000s: 12,
+  intl_2010s: 12,
+  intl_classiques: 15,
+  intl_soiree: 12,
+  intl_pop: 12,
+  intl_rap_us: 12,
+  intl_rock: 12,
+  intl_rnb: 9,
+  intl_electro: 9,
+  fr_60s: 12,
+  fr_70s: 12,
+  fr_80s: 15,
+  fr_90s: 15,
+  fr_2000s: 15,
+  fr_2010s: 15,
+  fr_2020s: 12,
+  fr_classiques: 18,
+  fr_soiree: 15,
+  fr_variete: 15,
+  fr_rap: 15,
+  fr_rap_classiques: 12,
+  fr_rnb: 12,
+  fr_pop_rock: 12,
+};
+
+export function getDefaultOrderMusicRoundsForGenre(genreId: string): number {
+  return ORDER_MUSIC_DEFAULT_ROUNDS_BY_GENRE[genreId] ?? 9;
+}
 
 export type OrderItemKind = 'music' | 'country' | 'generic' | 'math' | 'history';
 

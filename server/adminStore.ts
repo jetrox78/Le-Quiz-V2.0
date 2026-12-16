@@ -1247,7 +1247,7 @@ export async function seedDefaultMathQuestionsIfNeeded(): Promise<boolean> {
 export async function seedDefaultHistoryOrderQuestionsIfNeeded(): Promise<boolean> {
   const pool = getPool();
   if (!pool) return false;
-  const SEED_KEY = 'seeded_history_order_v1';
+  const SEED_KEY = 'seeded_history_order_v3';
   try {
     await initAdminSchema();
     const flagRes = await pool.query<{ value: string }>(
@@ -1273,13 +1273,14 @@ export async function seedDefaultHistoryOrderQuestionsIfNeeded(): Promise<boolea
       const existingArr = Array.isArray(parsedContent['questions'])
         ? [...parsedContent['questions']]
         : [];
-      const existingIds = new Set<string>();
+      const existingIndexById = new Map<string, number>();
       const seenShortIds = new Set<string>();
-      for (const entry of existingArr) {
+      for (let i = 0; i < existingArr.length; i++) {
+        const entry = existingArr[i];
         if (entry && typeof entry === 'object') {
           const rec = entry as Record<string, unknown>;
           if (typeof rec['id'] === 'string') {
-            existingIds.add(rec['id'].trim());
+            existingIndexById.set(rec['id'].trim(), i);
           }
           const sid = normalizeShortId(rec['shortId']);
           if (sid) seenShortIds.add(sid);
@@ -1287,31 +1288,46 @@ export async function seedDefaultHistoryOrderQuestionsIfNeeded(): Promise<boolea
       }
 
       const toInsert: Record<string, unknown>[] = [];
+      let updatedExistingCount = 0;
       for (const q of HISTORY_ORDER_QUESTIONS) {
-        if (existingIds.has(q.id)) continue;
-        const shortId = allocateUniqueShortId(q.id, seenShortIds);
-        toInsert.push(
-          buildRawQuizContentItem(
+        const inputPayload = {
+          prompt: q.prompt,
+          category: q.category,
+          difficulty: q.difficulty ?? 'moyen',
+          answerMode: 'order' as const,
+          mediaType: 'none' as const,
+          orderItems: q.orderItems,
+          correctOrderIds: q.correctOrderIds,
+          orderGenreLabel: q.orderGenreLabel,
+          correctAnswerDisplay: q.correctAnswerDisplay,
+          explanation: q.explanation,
+        };
+        const existingIdx = existingIndexById.get(q.id);
+        if (existingIdx !== undefined) {
+          const existingRaw = existingArr[existingIdx] as Record<string, unknown>;
+          const preservedShortId = normalizeShortId(existingRaw['shortId']);
+          const existingPayload =
+            existingRaw['payload'] && typeof existingRaw['payload'] === 'object'
+              ? (existingRaw['payload'] as Record<string, unknown>)
+              : undefined;
+          const preservedRavus =
+            existingRaw['isRavus'] === true || existingPayload?.['isRavus'] === true
+              ? true
+              : undefined;
+          existingArr[existingIdx] = buildRawQuizContentItem(
             q.id,
-            {
-              prompt: q.prompt,
-              category: q.category,
-              difficulty: q.difficulty ?? 'moyen',
-              answerMode: 'order',
-              mediaType: 'none',
-              orderItems: q.orderItems,
-              correctOrderIds: q.correctOrderIds,
-              orderGenreLabel: q.orderGenreLabel,
-              correctAnswerDisplay: q.correctAnswerDisplay,
-              explanation: q.explanation,
-            },
-            undefined,
-            shortId,
-          ),
-        );
+            { ...inputPayload, ...(preservedRavus ? { isRavus: true } : {}) },
+            existingRaw,
+            preservedShortId ?? undefined,
+          );
+          updatedExistingCount++;
+          continue;
+        }
+        const shortId = allocateUniqueShortId(q.id, seenShortIds);
+        toInsert.push(buildRawQuizContentItem(q.id, inputPayload, undefined, shortId));
       }
 
-      if (toInsert.length > 0) {
+      if (toInsert.length > 0 || updatedExistingCount > 0) {
         const nextContent = {
           ...parsedContent,
           questions: [...toInsert, ...existingArr],
@@ -1330,7 +1346,7 @@ export async function seedDefaultHistoryOrderQuestionsIfNeeded(): Promise<boolea
         [SEED_KEY, '1', Date.now()],
       );
       await client.query('COMMIT');
-      return toInsert.length > 0;
+      return toInsert.length > 0 || updatedExistingCount > 0;
     } catch (err) {
       await client.query('ROLLBACK').catch(() => undefined);
       console.error('[admin] Failed to seed default history order questions:', err);

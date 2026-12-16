@@ -1,11 +1,12 @@
 import { Check, Compass, LocateFixed, MapPin, Minus, Plus, Route, Send, ZoomIn } from 'lucide-react';
-import { geoBounds, geoContains, geoGraticule10, geoInterpolate, geoNaturalEarth1, geoPath } from 'd3-geo';
+import { geoBounds, geoContains, geoGraticule10, geoNaturalEarth1, geoPath } from 'd3-geo';
 import type { Feature, FeatureCollection, Geometry, MultiPolygon, Polygon, Position } from 'geojson';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { feature } from 'topojson-client';
 import type { GeometryCollection, Topology } from 'topojson-specification';
 import { getFrenchCountryName } from '../shared/countryNamesFr.ts';
 import type { MapPinCoords, PlayerRoundResult, RoomPhase } from '../shared/types.ts';
+import { isLowPowerDevice } from '../utils/perfMode.ts';
 
 interface CountryShape {
   id: string;
@@ -17,12 +18,13 @@ interface CountryShape {
 
 interface WorldAtlasData {
   spherePath: string;
+  sphereBounds: [[number, number], [number, number]];
   graticulePath: string;
   countries: CountryShape[];
   byId: Map<string, CountryShape>;
   project: (lngLat: [number, number]) => [number, number] | null;
   invert: (xy: [number, number]) => [number, number] | null;
-  renderGeodesicLine: (from: [number, number], to: [number, number]) => string;
+  getSphereXSpan: (y: number) => [number, number] | null;
 }
 
 const MAP_W = 960;
@@ -59,7 +61,20 @@ function loadWorldAtlas(): Promise<WorldAtlasData> {
         fc,
       );
       const pathGen = geoPath(projection);
-      const spherePath = pathGen({ type: 'Sphere' }) || '';
+      const sphereObj = { type: 'Sphere' as const };
+      const spherePath = pathGen(sphereObj) || '';
+      const rawSphereBounds = pathGen.bounds(sphereObj);
+      const sphereBounds: [[number, number], [number, number]] = [
+        [
+          Number.isFinite(rawSphereBounds[0][0]) ? rawSphereBounds[0][0] : 14,
+          Number.isFinite(rawSphereBounds[0][1]) ? rawSphereBounds[0][1] : 14,
+        ],
+        [
+          Number.isFinite(rawSphereBounds[1][0]) ? rawSphereBounds[1][0] : MAP_W - 14,
+          Number.isFinite(rawSphereBounds[1][1]) ? rawSphereBounds[1][1] : MAP_H - 14,
+        ],
+      ];
+      const sphereCx = (sphereBounds[0][0] + sphereBounds[1][0]) / 2;
       const graticulePath = pathGen(geoGraticule10()) || '';
 
       const countries: CountryShape[] = [];
@@ -81,6 +96,7 @@ function loadWorldAtlas(): Promise<WorldAtlasData> {
 
       const atlas: WorldAtlasData = {
         spherePath,
+        sphereBounds,
         graticulePath,
         countries,
         byId,
@@ -93,15 +109,17 @@ function loadWorldAtlas(): Promise<WorldAtlasData> {
           const res = projection.invert(xy);
           return res ? [res[0], res[1]] : null;
         },
-        renderGeodesicLine: (from, to) =>
-          pathGen({
-            type: 'Feature',
-            properties: {},
-            geometry: {
-              type: 'LineString',
-              coordinates: [from, to],
-            },
-          }) || '',
+        getSphereXSpan: (y) => {
+          if (!projection.invert) return null;
+          if (y < sphereBounds[0][1] || y > sphereBounds[1][1]) return null;
+          const centerLL = projection.invert([sphereCx, y]);
+          if (!centerLL || !Number.isFinite(centerLL[1])) return null;
+          const lat = Math.max(-89.9, Math.min(89.9, centerLL[1]));
+          const left = projection([-180, lat]);
+          const right = projection([180, lat]);
+          if (!left || !right) return null;
+          return left[0] <= right[0] ? [left[0], right[0]] : [right[0], left[0]];
+        },
       };
       cachedAtlasSync = atlas;
       return atlas;
@@ -178,6 +196,7 @@ function computeRevealTrajectoryTransform(
   countryId: string | undefined,
   pin: MapPinCoords | null,
   isCorrect: boolean,
+  arc?: MapArcGeometry | null,
 ): ViewTransform {
   if (isCorrect || !pin) {
     return computeTargetCountryTransform(atlas, countryId);
@@ -194,27 +213,43 @@ function computeRevealTrajectoryTransform(
     !Number.isFinite(x0) ||
     !Number.isFinite(y0) ||
     !Number.isFinite(x1) ||
-    !Number.isFinite(y1) ||
-    x1 - x0 > MAP_W * 0.72
+    !Number.isFinite(y1)
   ) {
     return { k: 1, tx: 0, ty: 0 };
   }
 
-  const ux0 = Math.min(x0, pinSvg[0]);
-  const ux1 = Math.max(x1, pinSvg[0]);
-  const uy0 = Math.min(y0, pinSvg[1]);
-  const uy1 = Math.max(y1, pinSvg[1]);
-  const bw = Math.max(24, ux1 - ux0);
-  const bh = Math.max(24, uy1 - uy0);
+  // For antimeridian-crossing countries (e.g. Russia, Fiji), frame the actual arc when compact
+  const wrapsGlobe = x1 - x0 > MAP_W * 0.72;
+  if (wrapsGlobe && !arc) {
+    return { k: 1, tx: 0, ty: 0 };
+  }
 
-  if (bw > MAP_W * 0.76 || bh > MAP_H * 0.78) {
+  let ux0 = wrapsGlobe ? Math.min(pinSvg[0], arc!.to[0]) : Math.min(x0, pinSvg[0]);
+  let ux1 = wrapsGlobe ? Math.max(pinSvg[0], arc!.to[0]) : Math.max(x1, pinSvg[0]);
+  let uy0 = wrapsGlobe ? Math.min(pinSvg[1], arc!.to[1]) : Math.min(y0, pinSvg[1]);
+  let uy1 = wrapsGlobe ? Math.max(pinSvg[1], arc!.to[1]) : Math.max(y1, pinSvg[1]);
+
+  if (arc) {
+    ux0 = Math.min(ux0, arc.apex[0] - 18, arc.to[0]);
+    ux1 = Math.max(ux1, arc.apex[0] + 18, arc.to[0]);
+    uy0 = Math.min(uy0, arc.apex[1] - 20, arc.to[1]);
+    uy1 = Math.max(uy1, arc.apex[1] + 12, arc.to[1]);
+  }
+
+  const bw = Math.max(28, ux1 - ux0);
+  const bh = Math.max(28, uy1 - uy0);
+
+  if (bw > MAP_W * 0.74 || bh > MAP_H * 0.76) {
     return { k: 1, tx: 0, ty: 0 };
   }
 
   const cx = (ux0 + ux1) / 2;
-  const cy = (uy0 + uy1) / 2 - 5;
-  const desiredScale = Math.min((MAP_W * 0.62) / bw, (MAP_H * 0.58) / bh);
-  const k = Math.max(1, Math.min(6.5, desiredScale));
+  const cy = (uy0 + uy1) / 2 - 4;
+  const desiredScale = Math.min((MAP_W * 0.64) / bw, (MAP_H * 0.58) / bh);
+  if (desiredScale < 1.15) {
+    return { k: 1, tx: 0, ty: 0 };
+  }
+  const k = Math.min(6.5, desiredScale);
   return clampTransform(k, MAP_W / 2 - cx * k, MAP_H / 2 - cy * k);
 }
 
@@ -339,6 +374,313 @@ function closestPointOnFeature(
   };
 }
 
+/**
+ * For antimeridian-crossing countries (e.g. Russia, Fiji), picks the visually closest
+ * point on the projected 2D border so the drawn curve stays on the same side of the map
+ * when a pin sits right next to an edge polygon, while skipping ±180° jump segments.
+ */
+function closestProjectedPointOnFeature(
+  feat: Feature<Geometry>,
+  pinSvg: [number, number],
+  project: (lngLat: [number, number]) => [number, number] | null,
+): { svg: [number, number]; lngLat: [number, number] } | null {
+  const geom = feat.geometry;
+  if (!geom) return null;
+  const ringsList: Position[][] = [];
+  if (geom.type === 'Polygon') {
+    for (const ring of (geom as Polygon).coordinates) ringsList.push(ring);
+  } else if (geom.type === 'MultiPolygon') {
+    for (const poly of (geom as MultiPolygon).coordinates) {
+      for (const ring of poly) ringsList.push(ring);
+    }
+  } else {
+    return null;
+  }
+
+  const [px, py] = pinSvg;
+  let bestDistSq = Infinity;
+  let bestSvg: [number, number] | null = null;
+  let bestLngLat: [number, number] | null = null;
+
+  for (const ring of ringsList) {
+    const nPts = ring.length;
+    if (nPts === 0) continue;
+    for (let i = 0; i < nPts; i++) {
+      const aLL = ring[i];
+      const bLL = ring[(i + 1) % nPts];
+      const a = project([aLL[0], aLL[1]]);
+      const b = project([bLL[0], bLL[1]]);
+      if (!a || !b) continue;
+      // Skip segments that leap across the ±180° seam
+      if (Math.abs(a[0] - b[0]) > MAP_W * 0.45) {
+        const dA = (px - a[0]) ** 2 + (py - a[1]) ** 2;
+        if (dA < bestDistSq) {
+          bestDistSq = dA;
+          bestSvg = a;
+          bestLngLat = [aLL[0], aLL[1]];
+        }
+        continue;
+      }
+      const abx = b[0] - a[0];
+      const aby = b[1] - a[1];
+      const lenSq = abx * abx + aby * aby;
+      const t = lenSq > 1e-8 ? Math.max(0, Math.min(1, ((px - a[0]) * abx + (py - a[1]) * aby) / lenSq)) : 0;
+      const qx = a[0] + abx * t;
+      const qy = a[1] + aby * t;
+      const dSq = (px - qx) ** 2 + (py - qy) ** 2;
+      if (dSq < bestDistSq) {
+        bestDistSq = dSq;
+        bestSvg = [qx, qy];
+        bestLngLat = [aLL[0] + (bLL[0] - aLL[0]) * t, aLL[1] + (bLL[1] - aLL[1]) * t];
+      }
+    }
+  }
+
+  return bestSvg && bestLngLat ? { svg: bestSvg, lngLat: bestLngLat } : null;
+}
+
+interface ArcSample {
+  t: number;
+  s: number;
+  x: number;
+  y: number;
+}
+
+interface MapArcGeometry {
+  from: [number, number];
+  to: [number, number];
+  ctrl: [number, number];
+  pathD: string;
+  shadowPathD: string;
+  apex: [number, number];
+  outwardNormal: [number, number];
+  startAngleDeg: number;
+  endAngleDeg: number;
+  chordDist: number;
+  length: number;
+  samples: ArcSample[];
+  milestones: Array<{ p: number; x: number; y: number }>;
+}
+
+function evalQuad(
+  p0: [number, number],
+  p1: [number, number],
+  p2: [number, number],
+  t: number,
+): [number, number] {
+  const mt = 1 - t;
+  return [
+    mt * mt * p0[0] + 2 * mt * t * p1[0] + t * t * p2[0],
+    mt * mt * p0[1] + 2 * mt * t * p1[1] + t * t * p2[1],
+  ];
+}
+
+function fmtSvg(n: number): string {
+  return n.toFixed(1);
+}
+
+function isPointInsidePaddedSphere(
+  atlas: WorldAtlasData,
+  x: number,
+  y: number,
+  padX: number,
+  padY: number,
+): boolean {
+  const [[, minY], [, maxY]] = atlas.sphereBounds;
+  if (y < minY + padY || y > maxY - padY) return false;
+  const span = atlas.getSphereXSpan(y);
+  if (!span) return false;
+  return x >= span[0] + padX && x <= span[1] - padX;
+}
+
+function maxSafeArchLift(
+  atlas: WorldAtlasData,
+  from: [number, number],
+  to: [number, number],
+  normal: [number, number],
+  desiredLift: number,
+  padX: number,
+  padY: number,
+): number {
+  const mx = (from[0] + to[0]) / 2;
+  const my = (from[1] + to[1]) / 2;
+
+  const fits = (lift: number): boolean => {
+    const ctrl: [number, number] = [mx + normal[0] * lift * 2, my + normal[1] * lift * 2];
+    for (let i = 1; i <= 7; i++) {
+      const t = i / 8;
+      // Relax padding smoothly near endpoints if a pin sits right along the map border
+      const edgeWeight = Math.min(1, Math.min(t, 1 - t) * 4);
+      const pt = evalQuad(from, ctrl, to, t);
+      if (!isPointInsidePaddedSphere(atlas, pt[0], pt[1], padX * edgeWeight, padY * edgeWeight)) {
+        return false;
+      }
+    }
+    return true;
+  };
+
+  if (fits(desiredLift)) return desiredLift;
+  let lo = 0;
+  let hi = desiredLift;
+  for (let iter = 0; iter < 8; iter++) {
+    const mid = (lo + hi) / 2;
+    if (fits(mid)) lo = mid;
+    else hi = mid;
+  }
+  return lo;
+}
+
+function sampleArcAtFraction(
+  arc: MapArcGeometry,
+  fraction: number,
+): { x: number; y: number; angleDeg: number } {
+  const f = Math.max(0, Math.min(1, fraction));
+  const targetS = f * arc.length;
+  const { samples, from, ctrl, to } = arc;
+
+  let lo = 0;
+  let hi = samples.length - 1;
+  while (lo + 1 < hi) {
+    const mid = (lo + hi) >> 1;
+    if (samples[mid].s <= targetS) lo = mid;
+    else hi = mid;
+  }
+  const a = samples[lo];
+  const b = samples[hi];
+  const seg = b.s - a.s;
+  const alpha = seg > 1e-6 ? (targetS - a.s) / seg : 0;
+  const t = a.t + (b.t - a.t) * alpha;
+  const [x, y] = evalQuad(from, ctrl, to, t);
+  const dxdt = 2 * (1 - t) * (ctrl[0] - from[0]) + 2 * t * (to[0] - ctrl[0]);
+  const dydt = 2 * (1 - t) * (ctrl[1] - from[1]) + 2 * t * (to[1] - ctrl[1]);
+  const angleDeg =
+    Math.hypot(dxdt, dydt) > 1e-6
+      ? Math.atan2(dydt, dxdt) * RAD_TO_DEG
+      : arc.endAngleDeg;
+  return { x, y, angleDeg };
+}
+
+/**
+ * Builds a single continuous quadratic Bézier trajectory strictly inside the flat
+ * projected NaturalEarth1 map (never wrapping across the ±180° antimeridian),
+ * paired with a subtle flattened ground shadow for a lifted paper-atlas feel.
+ */
+function buildInMapTrajectory(
+  atlas: WorldAtlasData,
+  from: [number, number],
+  to: [number, number],
+): MapArcGeometry | null {
+  const dx = to[0] - from[0];
+  const dy = to[1] - from[1];
+  const chordDist = Math.hypot(dx, dy);
+  if (!Number.isFinite(chordDist) || chordDist < 1.5) return null;
+
+  const invD = 1 / chordDist;
+  // Two unit normals perpendicular to the chord
+  const nA: [number, number] = [dy * invD, -dx * invD];
+  const nB: [number, number] = [-dy * invD, dx * invD];
+
+  const mx = (from[0] + to[0]) / 2;
+  const my = (from[1] + to[1]) / 2;
+  const centerX = (atlas.sphereBounds[0][0] + atlas.sphereBounds[1][0]) / 2;
+  const isNearlyVertical = Math.abs(dx) < Math.abs(dy) * 0.45;
+
+  // Prefer arching upward on horizontal routes, or inward toward the map center on vertical routes
+  let primary: [number, number];
+  let secondary: [number, number];
+  if (isNearlyVertical) {
+    const inwardSign = mx <= centerX ? 1 : -1;
+    if (nA[0] * inwardSign >= nB[0] * inwardSign) {
+      primary = nA;
+      secondary = nB;
+    } else {
+      primary = nB;
+      secondary = nA;
+    }
+  } else if (nA[1] <= nB[1]) {
+    primary = nA;
+    secondary = nB;
+  } else {
+    primary = nB;
+    secondary = nA;
+  }
+
+  const desiredLift =
+    chordDist < 22
+      ? Math.min(9, chordDist * 0.4)
+      : Math.max(11, Math.min(94, chordDist * 0.195));
+
+  const padX = Math.min(20, 6 + chordDist * 0.05);
+  const padY = Math.min(20, 6 + chordDist * 0.05);
+
+  const primaryLift = maxSafeArchLift(atlas, from, to, primary, desiredLift, padX, padY);
+  let chosenNormal = primary;
+  let chosenLift = primaryLift;
+
+  // Flip inward only if the preferred direction is heavily squeezed against the map perimeter
+  if (primaryLift < desiredLift * 0.42) {
+    const secondaryLift = maxSafeArchLift(atlas, from, to, secondary, desiredLift, padX, padY);
+    if (secondaryLift > primaryLift * 1.25) {
+      chosenNormal = secondary;
+      chosenLift = secondaryLift;
+    }
+  }
+
+  const ctrl: [number, number] = [
+    mx + chosenNormal[0] * chosenLift * 2,
+    my + chosenNormal[1] * chosenLift * 2,
+  ];
+
+  // Ground projection stays nearly flat on the parchment, slightly offset south-east
+  const shadowLift = Math.min(10, chosenLift * 0.14);
+  const shadowCtrl: [number, number] = [
+    mx + chosenNormal[0] * shadowLift * 2 + Math.min(4, chordDist * 0.015),
+    my + chosenNormal[1] * shadowLift * 2 + Math.min(8, chosenLift * 0.12),
+  ];
+
+  const SAMPLES = 24;
+  const samples: ArcSample[] = [];
+  let accum = 0;
+  let prev = from;
+  for (let i = 0; i <= SAMPLES; i++) {
+    const t = i / SAMPLES;
+    const pt = evalQuad(from, ctrl, to, t);
+    if (i > 0) accum += Math.hypot(pt[0] - prev[0], pt[1] - prev[1]);
+    samples.push({ t, s: accum, x: pt[0], y: pt[1] });
+    prev = pt;
+  }
+
+  const length = Math.max(accum, chordDist);
+  const apex = evalQuad(from, ctrl, to, 0.5);
+  const startAngleDeg = Math.atan2(ctrl[1] - from[1], ctrl[0] - from[0]) * RAD_TO_DEG;
+  const endAngleDeg = Math.atan2(to[1] - ctrl[1], to[0] - ctrl[0]) * RAD_TO_DEG;
+
+  const arc: MapArcGeometry = {
+    from,
+    to,
+    ctrl,
+    pathD: `M ${fmtSvg(from[0])} ${fmtSvg(from[1])} Q ${fmtSvg(ctrl[0])} ${fmtSvg(ctrl[1])} ${fmtSvg(to[0])} ${fmtSvg(to[1])}`,
+    shadowPathD: `M ${fmtSvg(from[0])} ${fmtSvg(from[1])} Q ${fmtSvg(shadowCtrl[0])} ${fmtSvg(shadowCtrl[1])} ${fmtSvg(to[0])} ${fmtSvg(to[1])}`,
+    apex,
+    outwardNormal: chosenNormal,
+    startAngleDeg,
+    endAngleDeg,
+    chordDist,
+    length,
+    samples,
+    milestones: [],
+  };
+
+  if (length >= 135) {
+    for (const p of [0.25, 0.75]) {
+      const m = sampleArcAtFraction(arc, p);
+      arc.milestones.push({ p, x: m.x, y: m.y });
+    }
+  }
+
+  return arc;
+}
+
 function formatDistanceKm(km: number): string {
   if (km < 1) return '< 1 km';
   const rounded = km < 10 ? Math.round(km * 10) / 10 : Math.round(km);
@@ -353,8 +695,7 @@ interface PinGeoTelemetry {
   distanceLabel: string | null;
   nearestTargetLngLat: [number, number] | null;
   nearestTargetSvg: [number, number] | null;
-  geodesicPathD: string;
-  midpointSvg: [number, number] | null;
+  arc: MapArcGeometry | null;
 }
 
 function analyzePinAgainstAtlas(
@@ -399,21 +740,35 @@ function analyzePinAgainstAtlas(
       distanceLabel: '0 km',
       nearestTargetLngLat: null,
       nearestTargetSvg: null,
-      geodesicPathD: '',
-      midpointSvg: null,
+      arc: null,
     };
   }
 
+  const pinSvg = atlas.project(pinPt);
   const closest = targetShape ? closestPointOnFeature(targetShape.feature, pinPt) : null;
-  const nearestTargetLngLat = closest?.nearestLngLat ?? null;
-  const nearestTargetSvg = nearestTargetLngLat ? atlas.project(nearestTargetLngLat) : null;
-  const geodesicPathD = nearestTargetLngLat
-    ? atlas.renderGeodesicLine(pinPt, nearestTargetLngLat)
-    : '';
-  const midpointLngLat = nearestTargetLngLat
-    ? geoInterpolate(pinPt, nearestTargetLngLat)(0.5)
-    : null;
-  const midpointSvg = midpointLngLat ? atlas.project(midpointLngLat) : null;
+  let nearestTargetLngLat = closest?.nearestLngLat ?? null;
+  let nearestTargetSvg = nearestTargetLngLat ? atlas.project(nearestTargetLngLat) : null;
+
+  // Keep true spherical distanceKm, but anchor antimeridian-crossing countries on their visually closest edge
+  if (
+    targetShape &&
+    pinSvg &&
+    nearestTargetSvg &&
+    targetShape.svgBounds[1][0] - targetShape.svgBounds[0][0] > MAP_W * 0.72
+  ) {
+    const projectedClosest = closestProjectedPointOnFeature(
+      targetShape.feature,
+      pinSvg,
+      atlas.project,
+    );
+    if (projectedClosest) {
+      nearestTargetSvg = projectedClosest.svg;
+      nearestTargetLngLat = projectedClosest.lngLat;
+    }
+  }
+
+  const arc =
+    pinSvg && nearestTargetSvg ? buildInMapTrajectory(atlas, pinSvg, nearestTargetSvg) : null;
 
   return {
     isInsideTarget: false,
@@ -423,10 +778,561 @@ function analyzePinAgainstAtlas(
     distanceLabel: closest ? formatDistanceKm(closest.distanceKm) : null,
     nearestTargetLngLat,
     nearestTargetSvg,
-    geodesicPathD,
-    midpointSvg,
+    arc,
   };
 }
+
+function easeFlight(u: number): number {
+  const s = Math.max(0, Math.min(1, 1 - u));
+  return 1 - s * s * Math.sqrt(s);
+}
+
+function invEaseFlight(p: number): number {
+  const c = Math.max(0, Math.min(1, 1 - p));
+  return 1 - Math.pow(c, 0.4);
+}
+
+function buildDashRevealSpec(arcLength: number, dash: number, gap: number): {
+  dashArray: string;
+  visibleSpan: number;
+  period: number;
+  d: number;
+  g: number;
+} {
+  let d = dash;
+  let g = gap;
+  let period = d + g;
+  const maxSegments = 88;
+  let count = Math.max(1, Math.ceil(arcLength / Math.max(0.2, period)));
+  if (count > maxSegments) {
+    const scale = arcLength / (maxSegments * period);
+    d *= scale;
+    g *= scale;
+    period = d + g;
+    count = maxSegments;
+  }
+  const dStr = d.toFixed(2);
+  const gStr = g.toFixed(2);
+  const parts: string[] = [];
+  for (let i = 0; i < count - 1; i++) {
+    parts.push(dStr, gStr);
+  }
+  const visibleSpan = count * period - g;
+  // Append a single long off-gap (no zero-length round-cap dot) covering the full arc
+  parts.push(dStr, (g + arcLength + period).toFixed(2));
+  return { dashArray: parts.join(' '), visibleSpan, period, d, g };
+}
+
+function computeSmartBadgePosition(
+  arc: MapArcGeometry,
+  view: ViewTransform,
+  badgeW: number,
+  badgeH: number,
+): { bx: number; by: number; stemToX: number; stemToY: number; showStem: boolean } {
+  const invK = 1 / view.k;
+  const axScreen = arc.apex[0] * view.k + view.tx;
+  const ayScreen = arc.apex[1] * view.k + view.ty;
+  const nx = arc.outwardNormal[0];
+  const ny = arc.outwardNormal[1];
+  const offsetPx = 25;
+
+  const overlapsHud = (sx: number, sy: number): boolean => {
+    const left = sx - badgeW / 2;
+    const right = sx + badgeW / 2;
+    const top = sy - badgeH / 2;
+    const bottom = sy + badgeH / 2;
+    if (top < 14 || bottom > MAP_H - 12 || left < 12 || right > MAP_W - 12) return true;
+    // Top-left zoom + target country pill
+    if (left < 270 && top < 54) return true;
+    // Top-right +, -, recenter buttons
+    if (right > MAP_W - 68 && top < 176) return true;
+    return false;
+  };
+
+  let candX = axScreen + nx * offsetPx;
+  let candY = ayScreen + ny * offsetPx;
+  if (overlapsHud(candX, candY)) {
+    const altX = axScreen - nx * offsetPx;
+    const altY = ayScreen - ny * offsetPx;
+    if (!overlapsHud(altX, altY) || altY > candY) {
+      candX = altX;
+      candY = altY;
+    }
+  }
+
+  const clampedX = Math.max(badgeW / 2 + 12, Math.min(MAP_W - badgeW / 2 - 12, candX));
+  const clampedY = Math.max(badgeH / 2 + 14, Math.min(MAP_H - badgeH / 2 - 12, candY));
+  const drift = Math.hypot(clampedX - candX, clampedY - candY);
+
+  return {
+    bx: (clampedX - view.tx) * invK,
+    by: (clampedY - view.ty) * invK,
+    stemToX: (axScreen - clampedX),
+    stemToY: (ayScreen - clampedY),
+    showStem: drift < 18 && Math.hypot(axScreen - clampedX, ayScreen - clampedY) >= 14,
+  };
+}
+
+const MapTrajectoryOverlay = React.memo(function MapTrajectoryOverlay({
+  arc,
+  nearestTargetSvg,
+  distanceLabel,
+  clipPathId,
+  view,
+  animKey,
+  reducedMotion,
+  lowPower,
+}: {
+  arc: MapArcGeometry | null;
+  nearestTargetSvg: [number, number] | null;
+  distanceLabel: string | null;
+  clipPathId: string;
+  view: ViewTransform;
+  animKey: string;
+  reducedMotion: boolean;
+  lowPower: boolean;
+}) {
+  const shadowRef = useRef<SVGPathElement | null>(null);
+  const casingRef = useRef<SVGPathElement | null>(null);
+  const spineRef = useRef<SVGPathElement | null>(null);
+  const dashRef = useRef<SVGPathElement | null>(null);
+  const dartRef = useRef<SVGGElement | null>(null);
+  const viewKRef = useRef(view.k);
+  viewKRef.current = view.k;
+
+  const [settled, setSettled] = useState(reducedMotion || !arc);
+  const invK = 1 / view.k;
+  const screenLen = arc ? arc.length * view.k : 0;
+
+  // Compute draw duration once per trajectory so CSS milestones stay locked to the dart flight
+  const drawTiming = useMemo(() => {
+    if (!arc || reducedMotion) {
+      return { delayMs: 0, durMs: 0, arrivalMs: 0, midMs: 0 };
+    }
+    const approxScreen = arc.length * Math.max(1, viewKRef.current);
+    const durMs = lowPower
+      ? Math.round(Math.max(460, Math.min(680, 420 + approxScreen * 0.42)))
+      : Math.round(Math.max(540, Math.min(920, 480 + approxScreen * 0.62)));
+    const delayMs = 70;
+    const midMs = delayMs + Math.round(durMs * invEaseFlight(0.5));
+    const arrivalMs = delayMs + Math.round(durMs * invEaseFlight(0.94));
+    return { delayMs, durMs, arrivalMs, midMs };
+  }, [animKey, arc, reducedMotion, lowPower]);
+
+  // Single imperative rAF per reveal (zero React re-renders during flight, 0% CPU once settled)
+  useEffect(() => {
+    if (!arc || reducedMotion) {
+      setSettled(true);
+      return;
+    }
+
+    setSettled(false);
+    let rafId = 0;
+    let cancelled = false;
+    let startTime = 0;
+    let cachedK = -1;
+    let dashSpec = buildDashRevealSpec(arc.length, 7.6 / viewKRef.current, 4.9 / viewKRef.current);
+    const { delayMs, durMs } = drawTiming;
+
+    const applyProgress = (p: number) => {
+      const k = viewKRef.current;
+      const curInv = 1 / k;
+      const unitOffset = ((1 - p) * 1000).toFixed(2);
+      const visOpacity = p > 0.004 ? '1' : '0';
+
+      if (shadowRef.current) {
+        shadowRef.current.setAttribute('stroke-dashoffset', unitOffset);
+        shadowRef.current.style.opacity = visOpacity;
+      }
+      if (casingRef.current) {
+        casingRef.current.setAttribute('stroke-dashoffset', unitOffset);
+        casingRef.current.style.opacity = visOpacity;
+      }
+      if (spineRef.current) {
+        spineRef.current.setAttribute('stroke-dashoffset', unitOffset);
+        spineRef.current.style.opacity = visOpacity;
+      }
+
+      if (dashRef.current) {
+        if (Math.abs(k - cachedK) > 0.02) {
+          cachedK = k;
+          dashSpec = buildDashRevealSpec(arc.length, 7.6 * curInv, 4.9 * curInv);
+          dashRef.current.setAttribute('stroke-dasharray', dashSpec.dashArray);
+        }
+        const offset = dashSpec.visibleSpan - p * arc.length;
+        dashRef.current.setAttribute('stroke-dashoffset', offset.toFixed(2));
+        dashRef.current.style.opacity = visOpacity;
+      }
+
+      if (dartRef.current) {
+        if (arc.length * k < 30 || p < 0.006) {
+          dartRef.current.style.opacity = '0';
+        } else {
+          // Stop the dart tip neatly against the edge of the emerald target ring
+          const tipBackoffFrac = Math.min(0.22, (11.5 * curInv) / arc.length);
+          const sampleFrac = p * (1 - tipBackoffFrac * p);
+          const pt = sampleArcAtFraction(arc, sampleFrac);
+          // Subtle altitude swell near the apex of the arch
+          const liftScale = 1 + 0.16 * Math.sin(p * Math.PI) * Math.min(1, (arc.length * k) / 140);
+          const s = curInv * liftScale;
+          dartRef.current.setAttribute(
+            'transform',
+            `translate(${pt.x.toFixed(2)}, ${pt.y.toFixed(2)}) rotate(${pt.angleDeg.toFixed(1)}) scale(${s.toFixed(4)})`,
+          );
+          const fadeIn = Math.min(1, p * 12);
+          dartRef.current.style.opacity = fadeIn.toFixed(2);
+        }
+      }
+    };
+
+    applyProgress(0);
+
+    const tick = (now: number) => {
+      if (cancelled) return;
+      if (!startTime) startTime = now;
+      const elapsed = now - startTime - delayMs;
+      if (elapsed <= 0) {
+        rafId = requestAnimationFrame(tick);
+        return;
+      }
+      const u = Math.min(1, elapsed / durMs);
+      applyProgress(easeFlight(u));
+      if (u < 1) {
+        rafId = requestAnimationFrame(tick);
+      } else {
+        setSettled(true);
+      }
+    };
+
+    rafId = requestAnimationFrame(tick);
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(rafId);
+    };
+  }, [animKey, arc, reducedMotion, drawTiming]);
+
+  const restingDart = useMemo(() => {
+    if (!arc || screenLen < 30) return null;
+    const tipBackoffFrac = Math.min(0.22, (11.5 * invK) / arc.length);
+    return sampleArcAtFraction(arc, Math.max(0, 1 - tipBackoffFrac));
+  }, [arc, screenLen, invK]);
+
+  const restingDashOffset = useMemo(() => {
+    if (!arc) return 0;
+    const spec = buildDashRevealSpec(arc.length, 7.6 * invK, 4.9 * invK);
+    const raw = spec.visibleSpan - arc.length;
+    return ((raw % spec.period) + spec.period) % spec.period;
+  }, [arc, invK]);
+
+  const dashD = (7.6 * invK).toFixed(2);
+  const dashG = (4.9 * invK).toFixed(2);
+  const showMilestones = Boolean(arc && arc.milestones.length > 0 && screenLen >= 165);
+  const showGlint = Boolean(arc && settled && !reducedMotion && !lowPower && screenLen >= 88);
+  const showBadge = Boolean(arc && distanceLabel && screenLen >= 62);
+  const badgeW = distanceLabel ? Math.max(84, distanceLabel.length * 8.6 + 34) : 0;
+  const badgeH = 26;
+  const badgePos =
+    showBadge && arc ? computeSmartBadgePosition(arc, view, badgeW, badgeH) : null;
+
+  return (
+    <g key={animKey} pointerEvents="none">
+      {/* One-shot departure compass ring at the player's pin */}
+      {arc && !reducedMotion && (
+        <g transform={`translate(${fmtSvg(arc.from[0])}, ${fmtSvg(arc.from[1])}) scale(${invK})`}>
+          <circle
+            cx={0}
+            cy={0}
+            r={6.5}
+            fill="none"
+            stroke="#B91C1C"
+            strokeWidth={1.6}
+            className="lequiz-map-ring-out"
+            style={{ animationDelay: `${drawTiming.delayMs}ms`, animationDuration: '520ms' }}
+          />
+        </g>
+      )}
+
+      {/* Clipped Elevated Trajectory Curve + Paper Shadow */}
+      {arc && (
+        <g clipPath={`url(#${clipPathId})`}>
+          {/* Flat ground projection shadow on parchment (no blur filter) */}
+          <path
+            ref={shadowRef}
+            d={arc.shadowPathD}
+            pathLength={1000}
+            fill="none"
+            stroke="#3B2F23"
+            strokeOpacity={0.2}
+            strokeWidth={2.3 * invK}
+            strokeLinecap="round"
+            strokeDasharray={settled ? undefined : '1000'}
+            strokeDashoffset={settled ? 0 : 1000}
+            style={{ opacity: settled ? 1 : 0 }}
+          />
+          {/* Crisp parchment halo casing for contrast over borders and tinted countries */}
+          <path
+            ref={casingRef}
+            d={arc.pathD}
+            pathLength={1000}
+            fill="none"
+            stroke="#FFFDF7"
+            strokeOpacity={0.9}
+            strokeWidth={4.8 * invK}
+            strokeLinecap="round"
+            strokeDasharray={settled ? undefined : '1000'}
+            strokeDashoffset={settled ? 0 : 1000}
+            style={{ opacity: settled ? 1 : 0 }}
+          />
+          {/* Faint continuous ink spine anchoring the dashes */}
+          <path
+            ref={spineRef}
+            d={arc.pathD}
+            pathLength={1000}
+            fill="none"
+            stroke="#9F1239"
+            strokeOpacity={0.2}
+            strokeWidth={1.7 * invK}
+            strokeLinecap="round"
+            strokeDasharray={settled ? undefined : '1000'}
+            strokeDashoffset={settled ? 0 : 1000}
+            style={{ opacity: settled ? 1 : 0 }}
+          />
+          {/* Primary cartographic crimson dashed ink route */}
+          <path
+            ref={dashRef}
+            d={arc.pathD}
+            fill="none"
+            stroke="#B91C1C"
+            strokeWidth={2.25 * invK}
+            strokeLinecap="round"
+            strokeDasharray={settled ? `${dashD} ${dashG}` : undefined}
+            strokeDashoffset={settled ? restingDashOffset : undefined}
+            style={settled ? { opacity: 1 } : { opacity: 0 }}
+          />
+          {/* Subtle periodic brass courier glint (desktop resting state only) */}
+          {showGlint && (
+            <path
+              d={arc.pathD}
+              pathLength={1000}
+              fill="none"
+              stroke="#F59E0B"
+              strokeWidth={2.5 * invK}
+              strokeLinecap="round"
+              className="lequiz-map-arc-glint"
+            />
+          )}
+        </g>
+      )}
+
+      {/* Engraved brass/crimson milestone diamonds at 25% and 75% on longer routes */}
+      {arc &&
+        showMilestones &&
+        arc.milestones.map((m) => {
+          const popDelay = reducedMotion
+            ? 0
+            : drawTiming.delayMs + Math.round(drawTiming.durMs * invEaseFlight(m.p));
+          return (
+            <g
+              key={m.p}
+              transform={`translate(${fmtSvg(m.x)}, ${fmtSvg(m.y)}) scale(${invK})`}
+            >
+              <g
+                className={reducedMotion ? undefined : 'lequiz-map-pop'}
+                style={reducedMotion ? undefined : { animationDelay: `${popDelay}ms` }}
+              >
+                <polygon
+                  points="0,-3.2 3.2,0 0,3.2 -3.2,0"
+                  fill="#FFFDF7"
+                  stroke="#991B1B"
+                  strokeWidth={1.35}
+                />
+              </g>
+            </g>
+          );
+        })}
+
+      {/* Target Border Anchor, Crosshair Ticks & One-Shot Arrival Ripples */}
+      {nearestTargetSvg && (
+        <g
+          transform={`translate(${fmtSvg(nearestTargetSvg[0])}, ${fmtSvg(nearestTargetSvg[1])}) scale(${invK})`}
+        >
+          {!reducedMotion && (
+            <>
+              <circle
+                cx={0}
+                cy={0}
+                r={5.8}
+                fill="none"
+                stroke="#10B981"
+                strokeWidth={1.9}
+                className="lequiz-map-ring-out"
+                style={{ animationDelay: `${drawTiming.arrivalMs}ms` }}
+              />
+              {!lowPower && (
+                <circle
+                  cx={0}
+                  cy={0}
+                  r={5.2}
+                  fill="none"
+                  stroke="#D97706"
+                  strokeWidth={1.2}
+                  className="lequiz-map-ring-out"
+                  style={{
+                    animationDelay: `${drawTiming.arrivalMs + 130}ms`,
+                    animationDuration: '700ms',
+                  }}
+                />
+              )}
+            </>
+          )}
+          <g
+            className={reducedMotion ? undefined : 'lequiz-map-pop'}
+            style={
+              reducedMotion
+                ? undefined
+                : { animationDelay: `${Math.max(0, drawTiming.arrivalMs - 30)}ms` }
+            }
+          >
+            {/* Precision engraved border ticks */}
+            <g stroke="#065F46" strokeOpacity={0.75} strokeWidth={1.2} strokeLinecap="round">
+              <line x1={0} y1={-8.8} x2={0} y2={-6.4} />
+              <line x1={0} y1={6.4} x2={0} y2={8.8} />
+              <line x1={-8.8} y1={0} x2={-6.4} y2={0} />
+              <line x1={6.4} y1={0} x2={8.8} y2={0} />
+            </g>
+            <circle cx={0} cy={0} r={4.8} fill="#10B981" stroke="#FFFDF7" strokeWidth={1.8} />
+            <circle cx={0} cy={0} r={1.35} fill="#064E3B" />
+          </g>
+        </g>
+      )}
+
+      {/* Traveling Folded Compass-Dart (settles as directional arrowhead at target) */}
+      {arc && (
+        <g
+          ref={dartRef}
+          transform={
+            settled && restingDart
+              ? `translate(${restingDart.x.toFixed(2)}, ${restingDart.y.toFixed(2)}) rotate(${restingDart.angleDeg.toFixed(1)}) scale(${invK.toFixed(4)})`
+              : undefined
+          }
+          style={{ opacity: settled && restingDart ? 1 : 0 }}
+        >
+          {/* Crisp flat ink offset shadow */}
+          <path
+            d="M 7.2 1.3 L -5.6 5.4 L -2.6 1.3 L -5.6 -2.8 Z"
+            fill="#24190F"
+            fillOpacity={0.28}
+          />
+          {/* Upper lit crimson wing */}
+          <path
+            d="M 7.8 0 L -5.8 -4.7 L -2.7 0 Z"
+            fill="#DC2626"
+            stroke="#FFFDF7"
+            strokeWidth={1.05}
+            strokeLinejoin="round"
+          />
+          {/* Lower shaded crimson wing */}
+          <path
+            d="M 7.8 0 L -2.7 0 L -5.8 4.7 Z"
+            fill="#881337"
+            stroke="#FFFDF7"
+            strokeWidth={1.05}
+            strokeLinejoin="round"
+          />
+          {/* Brass rivet center */}
+          <circle cx={-0.3} cy={0} r={1.25} fill="#FDE68A" />
+        </g>
+      )}
+
+      {/* Engraved Distance Cartouche Plaque */}
+      {showBadge && distanceLabel && badgePos && (
+        <g transform={`translate(${fmtSvg(badgePos.bx)}, ${fmtSvg(badgePos.by)}) scale(${invK})`}>
+          <g
+            className={reducedMotion ? undefined : 'lequiz-map-pop'}
+            style={reducedMotion ? undefined : { animationDelay: `${drawTiming.midMs}ms` }}
+          >
+            {badgePos.showStem && (
+              <>
+                <line
+                  x1={0}
+                  y1={0}
+                  x2={badgePos.stemToX}
+                  y2={badgePos.stemToY}
+                  stroke="#FFFDF7"
+                  strokeOpacity={0.85}
+                  strokeWidth={2.4}
+                  strokeLinecap="round"
+                />
+                <line
+                  x1={0}
+                  y1={0}
+                  x2={badgePos.stemToX}
+                  y2={badgePos.stemToY}
+                  stroke="#B45309"
+                  strokeWidth={1.15}
+                  strokeDasharray="2 2"
+                  strokeLinecap="round"
+                />
+                <circle
+                  cx={badgePos.stemToX}
+                  cy={badgePos.stemToY}
+                  r={2.2}
+                  fill="#F59E0B"
+                  stroke="#FFFDF7"
+                  strokeWidth={1}
+                />
+              </>
+            )}
+            {/* Flat neutral offset card shadow */}
+            <rect
+              x={-badgeW / 2 + 1.5}
+              y={-badgeH / 2 + 2}
+              width={badgeW}
+              height={badgeH}
+              rx={5}
+              fill="#140E09"
+              fillOpacity={0.34}
+            />
+            {/* Main matte sepia-ink plaque */}
+            <rect
+              x={-badgeW / 2}
+              y={-badgeH / 2}
+              width={badgeW}
+              height={badgeH}
+              rx={5}
+              fill="#17110B"
+              fillOpacity={0.96}
+              stroke="#E5A328"
+              strokeWidth={1.3}
+            />
+            {/* Flanking brass compass pips */}
+            <polygon
+              points={`${-badgeW / 2 + 8.5},0 ${-badgeW / 2 + 11},-2.5 ${-badgeW / 2 + 13.5},0 ${-badgeW / 2 + 11},2.5`}
+              fill="#F59E0B"
+            />
+            <polygon
+              points={`${badgeW / 2 - 13.5},0 ${badgeW / 2 - 11},-2.5 ${badgeW / 2 - 8.5},0 ${badgeW / 2 - 11},2.5`}
+              fill="#F59E0B"
+            />
+            <text
+              x={0}
+              y={4.5}
+              textAnchor="middle"
+              fontSize="12.5"
+              fontWeight="700"
+              letterSpacing="0.01em"
+              fill="#FEF3C7"
+              fontFamily="var(--font-mono), ui-monospace, monospace"
+              style={{ fontVariantNumeric: 'tabular-nums' }}
+            >
+              {distanceLabel}
+            </text>
+          </g>
+        </g>
+      )}
+    </g>
+  );
+});
 
 function formatCoords(pin: MapPinCoords): string {
   const latDir = pin.lat >= 0 ? 'N' : 'S';
@@ -607,22 +1513,57 @@ export const WorldMapPinStage = React.memo(function WorldMapPinStage({
     return atlas.project([activePin.lng, activePin.lat]);
   }, [atlas, activePin]);
 
-  // Auto-focus reveal camera once when entering REVEAL (frames pin + target if missed)
+  const [reducedMotion, setReducedMotion] = useState(() =>
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      : false,
+  );
+  const lowPower = useMemo(() => isLowPowerDevice(), []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const onChange = (e: MediaQueryListEvent) => setReducedMotion(e.matches);
+    setReducedMotion(mq.matches);
+    mq.addEventListener?.('change', onChange);
+    return () => mq.removeEventListener?.('change', onChange);
+  }, []);
+
+  // Auto-focus reveal camera once when entering REVEAL (frames pin + target + arc apex if missed)
   useEffect(() => {
     if (phase !== 'REVEAL' || !atlas || !revealTargetCountryId) return;
     const frameKey = `${questionId}:${revealTargetCountryId}:${activePin ? `${activePin.lat},${activePin.lng}` : 'none'}:${myRevealResult?.isCorrect ? '1' : '0'}`;
     if (revealAutoFramedKeyRef.current === frameKey) return;
     revealAutoFramedKeyRef.current = frameKey;
     setLoupeState(null);
+    const previewArc =
+      activePin && !myRevealResult?.isCorrect
+        ? analyzePinAgainstAtlas(
+            atlas,
+            activePin,
+            normalizeGeoId(revealTargetCountryId),
+            revealTargetCountryName,
+            false,
+          ).arc
+        : null;
     setView(
       computeRevealTrajectoryTransform(
         atlas,
         revealTargetCountryId,
         activePin,
         Boolean(myRevealResult?.isCorrect),
+        previewArc,
       ),
     );
-  }, [phase, atlas, questionId, revealTargetCountryId, activePin, myRevealResult?.isCorrect]);
+  }, [
+    phase,
+    atlas,
+    questionId,
+    revealTargetCountryId,
+    revealTargetCountryName,
+    activePin,
+    myRevealResult?.isCorrect,
+  ]);
 
   // Debounced map draft sync so pin auto-submits if timer expires
   useEffect(() => {
@@ -955,16 +1896,10 @@ export const WorldMapPinStage = React.memo(function WorldMapPinStage({
     );
   }, [phase, atlas, hoveredRevealResult, targetNormId, revealTargetCountryName]);
 
-  const showMapMidpointBadge = useMemo(() => {
-    if (!revealPinTelemetry?.midpointSvg || !activePinSvg || !revealPinTelemetry.nearestTargetSvg) {
-      return false;
-    }
-    const screenDist = Math.hypot(
-      (activePinSvg[0] - revealPinTelemetry.nearestTargetSvg[0]) * view.k,
-      (activePinSvg[1] - revealPinTelemetry.nearestTargetSvg[1]) * view.k,
-    );
-    return screenDist >= 82;
-  }, [revealPinTelemetry, activePinSvg, view.k]);
+  const revealArcAnimKey = useMemo(() => {
+    if (!activePin || !revealPinTelemetry || revealPinTelemetry.isInsideTarget) return '';
+    return `${questionId}:${targetNormId}:${activePin.lat},${activePin.lng}`;
+  }, [questionId, targetNormId, activePin, revealPinTelemetry]);
 
   const otherRevealPins = useMemo(() => {
     if (phase !== 'REVEAL' || !atlas || !revealPlayerResults) return [];
@@ -1119,83 +2054,52 @@ export const WorldMapPinStage = React.memo(function WorldMapPinStage({
                 <line x1={0} y1={MAP_H / 2} x2={MAP_W} y2={MAP_H / 2} stroke="#5B4935" strokeWidth={1} vectorEffect="non-scaling-stroke" />
               </g>
 
-              {/* Geodesic Distance Line between Pin and Nearest Target Border (Reveal Mode) */}
+              {/* Subtle In-Map Trajectory for Hovered Opponent Pin (Reveal Mode) */}
+              {phase === 'REVEAL' &&
+                hoveredPinTelemetry &&
+                !hoveredPinTelemetry.isInsideTarget &&
+                hoveredPinTelemetry.arc && (
+                  <g
+                    key={`hover-arc-${hoveredRevealResult?.playerId ?? 'p'}`}
+                    pointerEvents="none"
+                    className="lequiz-map-hover-fade"
+                    clipPath={`url(#world-sphere-clip-${questionId})`}
+                  >
+                    <path
+                      d={hoveredPinTelemetry.arc.pathD}
+                      fill="none"
+                      stroke="#FFFDF7"
+                      strokeOpacity={0.72}
+                      strokeWidth={3 / view.k}
+                      strokeLinecap="round"
+                    />
+                    <path
+                      d={hoveredPinTelemetry.arc.pathD}
+                      fill="none"
+                      stroke="#6B4F3B"
+                      strokeOpacity={0.78}
+                      strokeWidth={1.45 / view.k}
+                      strokeDasharray={`${4.5 / view.k} ${3.8 / view.k}`}
+                      strokeLinecap="round"
+                    />
+                  </g>
+                )}
+
+              {/* Animated In-Map Trajectory between Player Pin and Nearest Target Border */}
               {phase === 'REVEAL' &&
                 revealPinTelemetry &&
                 !revealPinTelemetry.isInsideTarget &&
-                revealPinTelemetry.geodesicPathD && (
-                  <g pointerEvents="none">
-                    <g clipPath={`url(#world-sphere-clip-${questionId})`}>
-                      <path
-                        d={revealPinTelemetry.geodesicPathD}
-                        fill="none"
-                        stroke="#FFFDF7"
-                        strokeOpacity={0.78}
-                        strokeWidth={3.2}
-                        strokeLinecap="round"
-                        vectorEffect="non-scaling-stroke"
-                      />
-                      <path
-                        d={revealPinTelemetry.geodesicPathD}
-                        fill="none"
-                        stroke="#B91C1C"
-                        strokeWidth={1.8}
-                        strokeDasharray="5 4"
-                        strokeLinecap="round"
-                        vectorEffect="non-scaling-stroke"
-                      />
-                    </g>
-                    {revealPinTelemetry.nearestTargetSvg && (
-                      <g
-                        transform={`translate(${revealPinTelemetry.nearestTargetSvg[0]}, ${revealPinTelemetry.nearestTargetSvg[1]}) scale(${1 / view.k})`}
-                      >
-                        <circle
-                          cx={0}
-                          cy={0}
-                          r={4.2}
-                          fill="#10B981"
-                          stroke="#FFFDF7"
-                          strokeWidth={1.6}
-                        />
-                      </g>
-                    )}
-                    {showMapMidpointBadge &&
-                      revealPinTelemetry.midpointSvg &&
-                      revealPinTelemetry.distanceLabel && (() => {
-                        const text =
-                          revealPinTelemetry.distanceLabel.length <= 10
-                            ? revealPinTelemetry.distanceLabel
-                            : revealPinTelemetry.distanceLabel;
-                        const badgeW = Math.max(72, text.length * 9.5 + 20);
-                        return (
-                          <g
-                            transform={`translate(${revealPinTelemetry.midpointSvg[0]}, ${revealPinTelemetry.midpointSvg[1]}) scale(${1 / view.k})`}
-                          >
-                            <rect
-                              x={-badgeW / 2}
-                              y={-14}
-                              width={badgeW}
-                              height={26}
-                              rx={5}
-                              fill="rgba(16, 13, 10, 0.94)"
-                              stroke="#F59E0B"
-                              strokeWidth={1.3}
-                            />
-                            <text
-                              x={0}
-                              y={3.5}
-                              textAnchor="middle"
-                              fontSize="14.5"
-                              fontWeight="800"
-                              fill="#FEF3C7"
-                              fontFamily="var(--font-sans), system-ui, sans-serif"
-                            >
-                              {text}
-                            </text>
-                          </g>
-                        );
-                      })()}
-                  </g>
+                (revealPinTelemetry.arc || revealPinTelemetry.nearestTargetSvg) && (
+                  <MapTrajectoryOverlay
+                    arc={revealPinTelemetry.arc}
+                    nearestTargetSvg={revealPinTelemetry.nearestTargetSvg}
+                    distanceLabel={revealPinTelemetry.distanceLabel}
+                    clipPathId={`world-sphere-clip-${questionId}`}
+                    view={view}
+                    animKey={revealArcAnimKey}
+                    reducedMotion={reducedMotion}
+                    lowPower={lowPower}
+                  />
                 )}
 
               {/* Other Players' Pins (Reveal Mode) */}
@@ -1526,6 +2430,7 @@ export const WorldMapPinStage = React.memo(function WorldMapPinStage({
                       revealTargetCountryId,
                       activePin,
                       false,
+                      revealPinTelemetry.arc,
                     ),
                   )
                 }
