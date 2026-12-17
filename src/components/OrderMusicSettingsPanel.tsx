@@ -1,11 +1,14 @@
 import {
   ArrowLeft,
+  AudioLines,
   BarChart3,
+  Calendar,
   Check,
   Clock,
   Globe2,
   ListOrdered,
   Shuffle,
+  TrendingUp,
 } from 'lucide-react';
 import { motion, useReducedMotion } from 'motion/react';
 import { useState } from 'react';
@@ -14,13 +17,14 @@ import {
   BLINDTEST_V2_GENRES,
   getDefaultOrderMusicRoundsForGenre,
 } from '../shared/types.ts';
-import type { BlindtestV2GenreGroup } from '../shared/types.ts';
+import type { BlindtestV2GenreGroup, OrderMusicCriterion } from '../shared/types.ts';
 
 interface OrderMusicSettingsPanelProps {
   isHost: boolean;
   isStreamerMode: boolean;
   orderMusicActive: boolean;
   selectedGenres: Set<string>;
+  orderCriterion: OrderMusicCriterion;
   orderTimeSec: number;
   optimisticRoundCount: number;
   genreCounts?: Record<string, number>;
@@ -31,6 +35,7 @@ interface OrderMusicSettingsPanelProps {
   onFocusGroup: (group: BlindtestV2GenreGroup) => void;
   onActivateAll: () => void;
   onDeactivateAll: () => void;
+  onChangeOrderCriterion: (criterion: OrderMusicCriterion) => void;
   onChangeOrderTimeSec: (seconds: number) => void;
 }
 
@@ -81,12 +86,14 @@ const QUICK_ORDER_TIMERS = [15, 20, 30, 45, 60, 90];
 function ChartRackVisualizer({
   isActive,
   isStreamerMode,
+  orderCriterion,
   selectedCount,
   totalCount,
   prefersReducedMotion,
 }: {
   isActive: boolean;
   isStreamerMode: boolean;
+  orderCriterion: OrderMusicCriterion;
   selectedCount: number;
   totalCount: number;
   prefersReducedMotion: boolean;
@@ -118,7 +125,13 @@ function ChartRackVisualizer({
     >
       <div className="flex items-center justify-between">
         <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-slate-400">
-          {isActive ? 'TOP 5 DEEZER' : 'EN PAUSE'}
+          {!isActive
+            ? 'EN PAUSE'
+            : orderCriterion === 'year'
+              ? 'CHRONO 5 ANS'
+              : orderCriterion === 'streams'
+                ? 'TOP 5 VUES'
+                : 'TOP 5 MIX'}
         </span>
         <Shuffle
           className={`h-3 w-3 transition-transform duration-200 ${
@@ -214,6 +227,7 @@ export function OrderMusicSettingsPanel({
   isStreamerMode,
   orderMusicActive,
   selectedGenres,
+  orderCriterion,
   orderTimeSec,
   optimisticRoundCount,
   genreCounts,
@@ -224,6 +238,7 @@ export function OrderMusicSettingsPanel({
   onFocusGroup,
   onActivateAll,
   onDeactivateAll,
+  onChangeOrderCriterion,
   onChangeOrderTimeSec,
 }: OrderMusicSettingsPanelProps) {
   const prefersReducedMotion = Boolean(useReducedMotion());
@@ -293,6 +308,7 @@ export function OrderMusicSettingsPanel({
           <ChartRackVisualizer
             isActive={isReady}
             isStreamerMode={isStreamerMode}
+            orderCriterion={orderCriterion}
             selectedCount={selectedGenres.size}
             totalCount={BLINDTEST_V2_GENRES.length}
             prefersReducedMotion={prefersReducedMotion}
@@ -300,13 +316,17 @@ export function OrderMusicSettingsPanel({
 
           <div className="min-w-0 flex-1 space-y-2">
             <p className="font-mono text-xs font-medium text-slate-400">
-              Classement All-Time · Top Deezer
+              {orderCriterion === 'year'
+                ? 'Chronologie · Années de sortie'
+                : orderCriterion === 'streams'
+                  ? 'Popularité · Vues YouTube'
+                  : 'Mix · Vues YouTube & Années'}
             </p>
             <h2 className="font-display text-xl font-extrabold tracking-tight text-white sm:text-2xl">
               Range dans l’ordre · Musique
             </h2>
             <p className="max-w-lg text-xs leading-relaxed text-slate-300 sm:text-sm">
-              Triez les styles musicaux autorisés pour vos manches de classement à 5 morceaux.
+              Triez les styles musicaux et choisissez le critère de classement pour vos manches à 5 morceaux.
             </p>
             <div className="pt-0.5 font-mono text-xs tabular-nums text-slate-300">
               <strong className={isStreamerMode ? 'text-[#C4B5FD]' : 'text-[#F59E0B]'}>
@@ -319,49 +339,108 @@ export function OrderMusicSettingsPanel({
           </div>
         </div>
 
-        {/* Inline Ranking Timer Control */}
-        <div className="shrink-0 rounded-xl border border-white/[0.08] bg-[#080B13] p-3 sm:min-w-[232px]">
-          <div className="flex items-center justify-between gap-2">
-            <span className="inline-flex items-center gap-1.5 text-xs font-bold text-white">
-              <Clock
-                className={`h-3.5 w-3.5 ${
+        {/* Inline Controls: Criterion + Timer */}
+        <div className="flex shrink-0 flex-col gap-3 sm:min-w-[260px]">
+          <div className="rounded-xl border border-white/[0.08] bg-[#080B13] p-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 text-xs font-bold text-white">
+                <ListOrdered
+                  className={`h-3.5 w-3.5 ${
+                    isStreamerMode ? 'text-[#C4B5FD]' : 'text-[#F59E0B]'
+                  }`}
+                />
+                Critère de tri
+              </span>
+              <span className="font-mono text-[11px] font-semibold text-slate-400">
+                {orderCriterion === 'mixed'
+                  ? 'Alternance'
+                  : orderCriterion === 'streams'
+                    ? 'Popularité'
+                    : 'Chronologie'}
+              </span>
+            </div>
+            <p className="mt-0.5 text-[11px] text-slate-400">
+              {orderCriterion === 'mixed'
+                ? 'Alterne entre vues YouTube et années de sortie'
+                : orderCriterion === 'streams'
+                  ? 'De la plus vue à la moins vue sur YouTube'
+                  : 'De la chanson la plus ancienne à la plus récente'}
+            </p>
+            <div className="mt-2.5 grid grid-cols-3 gap-1.5">
+              {(
+                [
+                  { id: 'mixed', label: 'Mix', icon: AudioLines },
+                  { id: 'streams', label: 'Vues YT', icon: TrendingUp },
+                  { id: 'year', label: 'Année', icon: Calendar },
+                ] as Array<{ id: OrderMusicCriterion; label: string; icon: typeof AudioLines }>
+              ).map((opt) => {
+                const active = orderCriterion === opt.id;
+                const Icon = opt.icon;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    disabled={!isHost}
+                    onClick={() => onChangeOrderCriterion(opt.id)}
+                    className={`inline-flex min-h-[34px] items-center justify-center gap-1.5 rounded-lg border px-2 py-1 text-[11px] font-bold transition-colors whitespace-nowrap ${
+                      active
+                        ? isStreamerMode
+                          ? 'border-[#772CE8] bg-[#772CE8] text-white'
+                          : 'border-[#F59E0B] bg-[#F59E0B] text-[#090D16]'
+                        : 'border-white/10 bg-[#0F1422] text-slate-300 hover:border-white/25 hover:text-white'
+                    } ${isHost ? 'cursor-pointer active:translate-y-px' : 'cursor-default opacity-65'}`}
+                  >
+                    <Icon className="h-3 w-3 shrink-0" />
+                    <span>{opt.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-white/[0.08] bg-[#080B13] p-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 text-xs font-bold text-white">
+                <Clock
+                  className={`h-3.5 w-3.5 ${
+                    isStreamerMode ? 'text-[#C4B5FD]' : 'text-[#F59E0B]'
+                  }`}
+                />
+                Chrono rangement
+              </span>
+              <span
+                className={`font-mono text-xs font-extrabold tabular-nums ${
                   isStreamerMode ? 'text-[#C4B5FD]' : 'text-[#F59E0B]'
                 }`}
-              />
-              Chrono rangement
-            </span>
-            <span
-              className={`font-mono text-xs font-extrabold tabular-nums ${
-                isStreamerMode ? 'text-[#C4B5FD]' : 'text-[#F59E0B]'
-              }`}
-            >
-              {orderTimeSec}s
-            </span>
-          </div>
-          <p className="mt-0.5 text-[11px] text-slate-400">
-            Appliqué à toutes les questions de classement
-          </p>
-          <div className="mt-2.5 grid grid-cols-3 gap-1.5">
-            {QUICK_ORDER_TIMERS.map((sec) => {
-              const active = orderTimeSec === sec;
-              return (
-                <button
-                  key={sec}
-                  type="button"
-                  disabled={!isHost}
-                  onClick={() => onChangeOrderTimeSec(sec)}
-                  className={`relative min-h-[32px] rounded-lg border px-2 py-1 font-mono text-[11px] font-bold tabular-nums transition-colors ${
-                    active
-                      ? isStreamerMode
-                        ? 'border-[#772CE8] bg-[#772CE8] text-white'
-                        : 'border-[#F59E0B] bg-[#F59E0B] text-[#090D16]'
-                      : 'border-white/10 bg-[#0F1422] text-slate-300 hover:border-white/25 hover:text-white'
-                  } ${isHost ? 'cursor-pointer active:translate-y-px' : 'cursor-default opacity-65'}`}
-                >
-                  {sec}s
-                </button>
-              );
-            })}
+              >
+                {orderTimeSec}s
+              </span>
+            </div>
+            <p className="mt-0.5 text-[11px] text-slate-400">
+              Appliqué à toutes les questions de classement
+            </p>
+            <div className="mt-2.5 grid grid-cols-3 gap-1.5">
+              {QUICK_ORDER_TIMERS.map((sec) => {
+                const active = orderTimeSec === sec;
+                return (
+                  <button
+                    key={sec}
+                    type="button"
+                    disabled={!isHost}
+                    onClick={() => onChangeOrderTimeSec(sec)}
+                    className={`relative min-h-[32px] rounded-lg border px-2 py-1 font-mono text-[11px] font-bold tabular-nums transition-colors ${
+                      active
+                        ? isStreamerMode
+                          ? 'border-[#772CE8] bg-[#772CE8] text-white'
+                          : 'border-[#F59E0B] bg-[#F59E0B] text-[#090D16]'
+                        : 'border-white/10 bg-[#0F1422] text-slate-300 hover:border-white/25 hover:text-white'
+                    } ${isHost ? 'cursor-pointer active:translate-y-px' : 'cursor-default opacity-65'}`}
+                  >
+                    {sec}s
+                  </button>
+                );
+              })}
+            </div>
           </div>
         </div>
       </div>
@@ -383,7 +462,7 @@ export function OrderMusicSettingsPanel({
             </p>
           ) : (
             <p className="mt-0.5 text-xs text-slate-400">
-              Activez ou retirez les styles qui composeront vos manches Top 5 Deezer.
+              Activez ou retirez les styles qui composeront vos manches musicales.
             </p>
           )}
         </div>

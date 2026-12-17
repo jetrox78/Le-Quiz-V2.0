@@ -26,7 +26,8 @@ import { useSmoothSortable } from '../utils/useSmoothSortable.ts';
 interface OrderMusicStageProps {
   questionId: string;
   genreLabel?: string;
-  items: Omit<OrderMusicItem, 'rank'>[];
+  orderCriterion?: 'streams' | 'views' | 'year';
+  items: Omit<OrderMusicItem, 'rank' | 'metricValue' | 'metricDisplay'>[];
   phase: RoomPhase;
   hasAnswered: boolean;
   streamerMode?: boolean;
@@ -434,6 +435,7 @@ function OrderMusicRow({
 export const OrderMusicStage = memo(function OrderMusicStage({
   questionId,
   genreLabel,
+  orderCriterion = 'streams',
   items,
   phase,
   hasAnswered,
@@ -444,6 +446,8 @@ export const OrderMusicStage = memo(function OrderMusicStage({
   onUpdateDraft,
   onSubmitOrder,
 }: OrderMusicStageProps) {
+  const isYearMode = orderCriterion === 'year';
+  const isViewsMode = orderCriterion === 'views';
   const prefersReducedMotion = Boolean(useReducedMotion());
   const [isCoarsePointer] = useState(
     () =>
@@ -764,7 +768,11 @@ export const OrderMusicStage = memo(function OrderMusicStage({
           </>
         ) : (
           <span className="font-mono text-xs font-semibold text-slate-300">
-            Top All-Time Deezer
+            {isYearMode
+              ? 'Chronologie · Sortie originale'
+              : isViewsMode
+                ? 'Popularité · Vues YouTube'
+                : 'Top All-Time · Écoutes'}
           </span>
         )}
       </div>
@@ -826,9 +834,27 @@ export const OrderMusicStage = memo(function OrderMusicStage({
     </div>
   );
 
-  // REVEAL VIEW: Progressive step-by-step "Ta réponse" vs "Classement officiel" with playable audio & popularity bars
+  // REVEAL VIEW: Progressive step-by-step "Ta réponse" vs "Classement officiel" with playable audio & popularity/year bars
   if (phase === 'REVEAL' && revealOrderResults && revealOrderResults.length > 0) {
-    const maxRank = Math.max(...revealOrderResults.map((r) => r.rank || 1), 1);
+    const metricVals = revealOrderResults.map((r) => r.metricValue ?? r.rank ?? 0);
+    const maxRank = Math.max(...metricVals, 1);
+    const minYearVal = Math.min(...metricVals.filter((v) => v > 0));
+    const maxYearVal = Math.max(...metricVals.filter((v) => v > 0));
+    const computeBarRatio = (entry: OrderRevealResult, idx: number): number => {
+      const val = entry.metricValue ?? entry.rank ?? 0;
+      if (isYearMode) {
+        if (val > 0 && maxYearVal > minYearVal) {
+          return Math.max(0.18, 0.22 + 0.78 * ((val - minYearVal) / (maxYearVal - minYearVal)));
+        }
+        return Math.max(0.2, 0.2 + idx * 0.2);
+      }
+      if (val > 0 && maxRank > 0) {
+        return Math.max(0.14, Math.min(1, Math.pow(val / maxRank, 0.55)));
+      }
+      return Math.max(0.18, 1 - idx * 0.17);
+    };
+    const formatEntryMetric = (entry: OrderRevealResult): string =>
+      entry.metricDisplay || formatRankScore(entry.metricValue ?? entry.rank);
     const officialById = new Map(revealOrderResults.map((r) => [r.id, r]));
     const totalCount = revealOrderResults.length;
     const allGood = liveCorrectCount === totalCount;
@@ -919,14 +945,26 @@ export const OrderMusicStage = memo(function OrderMusicStage({
                   <Trophy className="h-3.5 w-3.5 shrink-0" />
                   Classement officiel
                 </span>
-                <span className="font-mono text-[11px] text-slate-400">Du + au - écouté</span>
+                <span className="font-mono text-[11px] text-slate-400">
+                  {isYearMode
+                    ? 'De la + ancienne à la + récente'
+                    : isViewsMode
+                      ? 'De la + vue à la - vue'
+                      : 'Du + au - écouté'}
+                </span>
               </div>
             </div>
             <div className="flex items-center justify-between border-b border-white/10 pb-1.5 text-xs md:hidden">
               <span className="font-display text-sm font-bold text-white">
                 Ta réponse & classement
               </span>
-              <span className="font-mono text-[11px] text-slate-400">Du + au - écouté</span>
+              <span className="font-mono text-[11px] text-slate-400">
+                {isYearMode
+                  ? 'De la + ancienne à la + récente'
+                  : isViewsMode
+                    ? 'De la + vue à la - vue'
+                    : 'Du + au - écouté'}
+              </span>
             </div>
 
             {/* Row-by-Row Calm Paired Reveal */}
@@ -944,7 +982,8 @@ export const OrderMusicStage = memo(function OrderMusicStage({
                 const isInspecting = idx === activeIndex;
                 const isExactMatch = myId === officialEntry.id;
 
-                const popRatio = Math.max(0.14, Math.min(1, officialEntry.rank / maxRank));
+                const popRatio = computeBarRatio(officialEntry, idx);
+                const formattedMetric = formatEntryMetric(officialEntry);
                 const isPlayingOfficial = playingId === officialEntry.id;
                 const isPlayingMine = playingId === myId;
                 const originalNum = originalNumberById.get(officialEntry.id);
@@ -1085,7 +1124,7 @@ export const OrderMusicStage = memo(function OrderMusicStage({
                             />
                           </div>
                           <span className="shrink-0 font-mono text-[10px] font-semibold tabular-nums text-emerald-200">
-                            {formatRankScore(officialEntry.rank)}
+                            {formattedMetric}
                           </span>
                         </div>
                       )}
@@ -1184,7 +1223,7 @@ export const OrderMusicStage = memo(function OrderMusicStage({
                                   />
                                 </div>
                                 <span className="shrink-0 font-mono text-[10px] font-semibold tabular-nums text-slate-300">
-                                  {formatRankScore(officialEntry.rank)}
+                                  {formattedMetric}
                                 </span>
                               </div>
                             </div>
@@ -1222,13 +1261,20 @@ export const OrderMusicStage = memo(function OrderMusicStage({
                 <Trophy className="h-3.5 w-3.5 shrink-0" />
                 Classement officiel
               </span>
-              <span className="font-mono text-[11px] text-slate-400">Du + au - écouté</span>
+              <span className="font-mono text-[11px] text-slate-400">
+                {isYearMode
+                  ? 'De la + ancienne à la + récente'
+                  : isViewsMode
+                    ? 'De la + vue à la - vue'
+                    : 'Du + au - écouté'}
+              </span>
             </div>
 
             <div className="space-y-1.5">
               {revealOrderResults.map((entry, idx) => {
                 const isRevealed = idx < revealedCount;
-                const popRatio = Math.max(0.14, Math.min(1, entry.rank / maxRank));
+                const popRatio = computeBarRatio(entry, idx);
+                const formattedMetric = formatEntryMetric(entry);
                 const isPlaying = playingId === entry.id;
                 const originalNum = originalNumberById.get(entry.id);
 
@@ -1303,7 +1349,7 @@ export const OrderMusicStage = memo(function OrderMusicStage({
                             />
                           </div>
                           <span className="shrink-0 font-mono text-[10px] font-semibold tabular-nums text-slate-300">
-                            {formatRankScore(entry.rank)}
+                            {formattedMetric}
                           </span>
                         </div>
                       </div>
@@ -1334,7 +1380,14 @@ export const OrderMusicStage = memo(function OrderMusicStage({
             <span className="font-mono font-bold text-[#D8BFFF]">N°1</span> à{' '}
             <span className="font-mono font-bold text-[#D8BFFF]">N°{items.length}</span>) de
             chaque musique, puis envoyez les {items.length} chiffres dans le chat{' '}
-            <strong className="text-white">de la plus écoutée à la moins écoutée</strong> (ex :{' '}
+            <strong className="text-white">
+              {isYearMode
+                ? 'de la plus ancienne à la plus récente'
+                : isViewsMode
+                  ? 'de la plus vue à la moins vue sur YouTube'
+                  : 'de la plus écoutée à la moins écoutée'}
+            </strong>{' '}
+            (ex :{' '}
             <span className="font-mono font-bold text-[#D8BFFF]">{exampleSeq.compact}</span> ou{' '}
             <span className="font-mono font-bold text-[#D8BFFF]">{exampleSeq.spaced}</span>).{' '}
             <span className="text-[#B8AFCF]">
@@ -1352,7 +1405,11 @@ export const OrderMusicStage = memo(function OrderMusicStage({
           }`}
         >
           <ArrowUp className="h-3.5 w-3.5" />
-          1. Plus écoutée all-time
+          {isYearMode
+            ? '1. Plus ancienne'
+            : isViewsMode
+              ? '1. Plus vue sur YouTube'
+              : '1. Plus écoutée all-time'}
         </span>
         <span className="text-slate-400">
           {isCoarsePointer
@@ -1400,7 +1457,12 @@ export const OrderMusicStage = memo(function OrderMusicStage({
       <div className="flex flex-col gap-3 pt-1 sm:flex-row sm:items-center sm:justify-between">
         <span className="inline-flex items-center gap-1.5 font-mono text-xs font-semibold uppercase tracking-wider text-slate-400">
           <ArrowDown className="h-3.5 w-3.5" />
-          {orderedIds.length}. Moins écoutée all-time
+          {orderedIds.length}.{' '}
+          {isYearMode
+            ? 'Plus récente'
+            : isViewsMode
+              ? 'Moins vue sur YouTube'
+              : 'Moins écoutée all-time'}
         </span>
 
         {phase === 'QUESTION' && !hasAnswered ? (

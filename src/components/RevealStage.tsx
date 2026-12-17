@@ -897,6 +897,7 @@ export const RevealStage = React.memo(function RevealStage({
                 <OrderMusicStage
                   questionId={question.id}
                   genreLabel={question.orderGenreLabel}
+                  orderCriterion={question.orderCriterion}
                   items={question.orderItems}
                   phase="REVEAL"
                   hasAnswered={hasAnswered}

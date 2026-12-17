@@ -154,6 +154,7 @@ export interface DeezerTrackDto {
 
 export type BlindtestV2AnswerMode = 'mixed' | 'qcm' | 'free';
 export type BlindtestV2GuessTarget = 'mixed' | 'title' | 'artist';
+export type OrderMusicCriterion = 'mixed' | 'streams' | 'year';
 
 export interface BlindtestV2GenreMeta {
   id: string;
@@ -468,6 +469,7 @@ export interface QuizQuestion {
   orderItems?: OrderMusicItem[];
   correctOrderIds?: string[];
   orderGenreLabel?: string;
+  orderCriterion?: 'streams' | 'views' | 'year';
   mapTargetCountryId?: string;
   mapTargetCountryName?: string;
   disableTypoTolerance?: boolean;
@@ -492,6 +494,7 @@ export interface RoomSettings {
   blindtestV2AnswerMode?: BlindtestV2AnswerMode;
   blindtestV2GuessTarget?: BlindtestV2GuessTarget;
   orderMusicGenres?: string[];
+  orderMusicCriterion?: OrderMusicCriterion;
   hideStreamerChoice?: boolean;
   ravusMode?: boolean;
 }
@@ -537,6 +540,7 @@ export interface SanitizedQuestion {
   options?: string[];
   orderItems?: Omit<OrderMusicItem, 'rank' | 'metricValue' | 'metricDisplay'>[];
   orderGenreLabel?: string;
+  orderCriterion?: 'streams' | 'views' | 'year';
   author?: string;
 }
 

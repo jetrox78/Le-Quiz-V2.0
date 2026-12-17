@@ -49,6 +49,7 @@ const DEFAULT_FALLBACK_SETTINGS: RoomSettings = {
   selectedCategories: [...ALL_CATEGORIES],
   selectedDifficulties: [...ALL_DIFFICULTIES],
   blindtestV2GuessTarget: 'artist',
+  orderMusicCriterion: 'mixed',
 };
 
 interface LobbyViewProps {

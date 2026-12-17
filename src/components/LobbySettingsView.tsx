@@ -1295,6 +1295,7 @@ export function LobbySettingsView({
                 isStreamerMode={isStreamerMode}
                 orderMusicActive={orderMusicActive}
                 selectedGenres={selectedOrderGenres}
+                orderCriterion={localSettings.orderMusicCriterion ?? 'mixed'}
                 orderTimeSec={localSettings.orderTimeSec ?? 30}
                 optimisticRoundCount={optimisticOrderMusicCount}
                 genreCounts={room.orderMusicGenreCounts}
@@ -1305,6 +1306,7 @@ export function LobbySettingsView({
                 onFocusGroup={focusOrderMusicGroup}
                 onActivateAll={activateAllOrderMusicGenres}
                 onDeactivateAll={deactivateAllOrderMusicGenres}
+                onChangeOrderCriterion={(criterion) => onQueueUpdate({ orderMusicCriterion: criterion })}
                 onChangeOrderTimeSec={(sec) => onQueueUpdate({ orderTimeSec: sec })}
               />
             ) : (

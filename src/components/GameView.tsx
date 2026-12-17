@@ -1078,6 +1078,7 @@ export function GameView({
                   <OrderMusicStage
                     questionId={question.id}
                     genreLabel={question.orderGenreLabel}
+                    orderCriterion={question.orderCriterion}
                     items={question.orderItems}
                     phase={room.phase}
                     hasAnswered={hasAnswered}

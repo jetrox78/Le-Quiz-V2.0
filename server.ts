@@ -573,6 +573,7 @@ function sanitizeQuestion(q: QuizQuestion): SanitizedQuestion {
           )
         : undefined,
     orderGenreLabel: q.answerMode === 'order' ? q.orderGenreLabel : undefined,
+    orderCriterion: q.answerMode === 'order' ? q.orderCriterion : undefined,
     author: q.author,
   };
 }
@@ -4047,6 +4048,10 @@ async function startServer() {
       patch.orderMusicGenres = next.orderMusicGenres ? [...next.orderMusicGenres] : undefined;
       changed = true;
     }
+    if (prev.orderMusicCriterion !== next.orderMusicCriterion) {
+      patch.orderMusicCriterion = next.orderMusicCriterion;
+      changed = true;
+    }
     if (prev.blindtestV2AnswerMode !== next.blindtestV2AnswerMode) {
       patch.blindtestV2AnswerMode = next.blindtestV2AnswerMode;
       changed = true;
@@ -5837,6 +5842,7 @@ async function startServer() {
         blindtestV2AnswerMode: 'mixed',
         blindtestV2GuessTarget: 'artist',
         orderMusicGenres: [...ALL_BLINDTEST_V2_GENRE_IDS],
+        orderMusicCriterion: 'mixed',
         ravusMode: false,
       },
       players,
@@ -5923,6 +5929,7 @@ async function startServer() {
         const generatedOrder = await buildOrderMusicQuestionsForGame({
           genreIds: orderGenres,
           count: orderTargetCount,
+          criterion: room.settings.orderMusicCriterion ?? 'mixed',
           difficulties: diffs,
           excludedRavusIds,
         });
@@ -6255,6 +6262,7 @@ async function startServer() {
             blindtestV2AnswerMode: 'mixed',
             blindtestV2GuessTarget: 'artist',
             orderMusicGenres: [...ALL_BLINDTEST_V2_GENRE_IDS],
+            orderMusicCriterion: 'mixed',
             ravusMode: false,
           },
           players: new Map(),
@@ -6366,6 +6374,7 @@ async function startServer() {
             blindtestV2AnswerMode: 'mixed',
             blindtestV2GuessTarget: 'artist',
             orderMusicGenres: [...ALL_BLINDTEST_V2_GENRE_IDS],
+            orderMusicCriterion: 'mixed',
             hideStreamerChoice: true,
             ravusMode: false,
           },
@@ -6785,6 +6794,13 @@ async function startServer() {
         partial.blindtestV2GuessTarget === 'artist'
       ) {
         room.settings.blindtestV2GuessTarget = partial.blindtestV2GuessTarget;
+      }
+      if (
+        partial.orderMusicCriterion === 'mixed' ||
+        partial.orderMusicCriterion === 'streams' ||
+        partial.orderMusicCriterion === 'year'
+      ) {
+        room.settings.orderMusicCriterion = partial.orderMusicCriterion;
       }
       if (typeof partial.hideStreamerChoice === 'boolean') {
         room.settings.hideStreamerChoice = partial.hideStreamerChoice;
