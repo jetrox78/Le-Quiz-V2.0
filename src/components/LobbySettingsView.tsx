@@ -59,7 +59,11 @@ interface LobbySettingsViewProps {
   starting: boolean;
   startError: string | null;
   onBackToSalon: () => void;
-  onQueueUpdate: (patch: Partial<RoomSettings>) => void;
+  onQueueUpdate: (
+    patchOrUpdater:
+      | Partial<RoomSettings>
+      | ((prev: RoomSettings) => Partial<RoomSettings>),
+  ) => void;
   onStartGame: () => void;
 }
 
@@ -525,43 +529,51 @@ export function LobbySettingsView({
 
   const toggleDifficulty = (diff: QuestionDifficulty) => {
     if (!isHost) return;
-    const next = new Set(selectedDiffs);
-    if (next.has(diff)) next.delete(diff);
-    else next.add(diff);
-    onQueueUpdate({
-      selectedDifficulties: ALL_DIFFICULTIES.filter((d) => next.has(d)),
+    onQueueUpdate((prev) => {
+      const next = new Set<QuestionDifficulty>(prev.selectedDifficulties ?? ALL_DIFFICULTIES);
+      if (next.has(diff)) next.delete(diff);
+      else next.add(diff);
+      return {
+        selectedDifficulties: ALL_DIFFICULTIES.filter((d) => next.has(d)),
+      };
     });
   };
 
   const toggleCategory = (category: string) => {
     if (!isHost || isCatDisabledInMode(category)) return;
-    const next = new Set(selectedSet);
-    if (next.has(category)) next.delete(category);
-    else next.add(category);
-    onQueueUpdate({ selectedCategories: Array.from(next) });
+    onQueueUpdate((prev) => {
+      const next = new Set(prev.selectedCategories);
+      if (next.has(category)) next.delete(category);
+      else next.add(category);
+      return { selectedCategories: Array.from(next) };
+    });
   };
 
   const toggleBlindtestGenre = (genreId: string) => {
     if (!isHost) return;
-    const next = new Set(selectedGenres);
-    if (next.has(genreId)) next.delete(genreId);
-    else next.add(genreId);
-    onQueueUpdate({
-      blindtestV2Genres: ALL_BLINDTEST_V2_GENRE_IDS.filter((id) => next.has(id)),
+    onQueueUpdate((prev) => {
+      const next = new Set(prev.blindtestV2Genres ?? ALL_BLINDTEST_V2_GENRE_IDS);
+      if (next.has(genreId)) next.delete(genreId);
+      else next.add(genreId);
+      return {
+        blindtestV2Genres: ALL_BLINDTEST_V2_GENRE_IDS.filter((id) => next.has(id)),
+      };
     });
   };
 
   const toggleBlindtestGroup = (group: BlindtestV2GenreGroup) => {
     if (!isHost) return;
     const groupIds = group.genres.map((g) => g.id);
-    const allSelected = groupIds.every((id) => selectedGenres.has(id));
-    const next = new Set(selectedGenres);
-    for (const id of groupIds) {
-      if (allSelected) next.delete(id);
-      else next.add(id);
-    }
-    onQueueUpdate({
-      blindtestV2Genres: ALL_BLINDTEST_V2_GENRE_IDS.filter((id) => next.has(id)),
+    onQueueUpdate((prev) => {
+      const next = new Set(prev.blindtestV2Genres ?? ALL_BLINDTEST_V2_GENRE_IDS);
+      const allSelected = groupIds.every((id) => next.has(id));
+      for (const id of groupIds) {
+        if (allSelected) next.delete(id);
+        else next.add(id);
+      }
+      return {
+        blindtestV2Genres: ALL_BLINDTEST_V2_GENRE_IDS.filter((id) => next.has(id)),
+      };
     });
   };
 
@@ -582,25 +594,29 @@ export function LobbySettingsView({
 
   const toggleOrderMusicGenre = (genreId: string) => {
     if (!isHost) return;
-    const next = new Set(selectedOrderGenres);
-    if (next.has(genreId)) next.delete(genreId);
-    else next.add(genreId);
-    onQueueUpdate({
-      orderMusicGenres: ALL_BLINDTEST_V2_GENRE_IDS.filter((id) => next.has(id)),
+    onQueueUpdate((prev) => {
+      const next = new Set(prev.orderMusicGenres ?? ALL_BLINDTEST_V2_GENRE_IDS);
+      if (next.has(genreId)) next.delete(genreId);
+      else next.add(genreId);
+      return {
+        orderMusicGenres: ALL_BLINDTEST_V2_GENRE_IDS.filter((id) => next.has(id)),
+      };
     });
   };
 
   const toggleOrderMusicGroup = (group: BlindtestV2GenreGroup) => {
     if (!isHost) return;
     const groupIds = group.genres.map((g) => g.id);
-    const allSelected = groupIds.every((id) => selectedOrderGenres.has(id));
-    const next = new Set(selectedOrderGenres);
-    for (const id of groupIds) {
-      if (allSelected) next.delete(id);
-      else next.add(id);
-    }
-    onQueueUpdate({
-      orderMusicGenres: ALL_BLINDTEST_V2_GENRE_IDS.filter((id) => next.has(id)),
+    onQueueUpdate((prev) => {
+      const next = new Set(prev.orderMusicGenres ?? ALL_BLINDTEST_V2_GENRE_IDS);
+      const allSelected = groupIds.every((id) => next.has(id));
+      for (const id of groupIds) {
+        if (allSelected) next.delete(id);
+        else next.add(id);
+      }
+      return {
+        orderMusicGenres: ALL_BLINDTEST_V2_GENRE_IDS.filter((id) => next.has(id)),
+      };
     });
   };
 
@@ -623,13 +639,15 @@ export function LobbySettingsView({
     if (!isHost) return;
     const eligible = categories.filter((c) => !isCatDisabledInMode(c));
     if (eligible.length === 0) return;
-    const allSelected = eligible.every((c) => selectedSet.has(c));
-    const next = new Set(selectedSet);
-    for (const c of eligible) {
-      if (allSelected) next.delete(c);
-      else next.add(c);
-    }
-    onQueueUpdate({ selectedCategories: Array.from(next) });
+    onQueueUpdate((prev) => {
+      const next = new Set(prev.selectedCategories);
+      const allSelected = eligible.every((c) => next.has(c));
+      for (const c of eligible) {
+        if (allSelected) next.delete(c);
+        else next.add(c);
+      }
+      return { selectedCategories: Array.from(next) };
+    });
   };
 
   const focusThemeGroup = (categories: string[]) => {

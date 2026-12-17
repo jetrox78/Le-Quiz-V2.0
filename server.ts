@@ -405,6 +405,8 @@ interface InternalRoom {
   };
   settingsBroadcastTimer?: ReturnType<typeof setTimeout>;
   pendingSettingsIncludeCounts?: boolean;
+  lastHostSettingsSeq?: number;
+  lastBroadcastHostSettingsSeq?: number;
   avatarBatchQueue?: Map<string, string>;
   avatarBatchTimer?: ReturnType<typeof setTimeout>;
   avatarRateLimitedUntil?: number;
@@ -852,14 +854,17 @@ function getCachedQuestionStats(room: InternalRoom) {
   let orderMusicGenreCounts: Record<string, number> = {};
 
   if (useAutoDeezer) {
+    const allDiffsSelected = diffs.length === ALL_DIFFICULTIES.length;
     const btSummary = getBlindtestV2StatsSummary(btGenres, diffs, excludedDeezerIds);
     blindtestV2GenreCounts = btSummary.genreCounts;
     const staticBtAllCount = categoryCounts['Blindtest V2 (Bêta)'] ?? 0;
-    const dynamicAllDiffs = getBlindtestV2StatsSummary(
-      btGenres,
-      ALL_DIFFICULTIES,
-      excludedDeezerIds,
-    ).totalSelectedCount;
+    const dynamicAllDiffs = allDiffsSelected
+      ? btSummary.totalSelectedCount
+      : getBlindtestV2StatsSummary(
+          btGenres,
+          ALL_DIFFICULTIES,
+          excludedDeezerIds,
+        ).totalSelectedCount;
     categoryCounts['Blindtest V2 (Bêta)'] = staticBtAllCount + dynamicAllDiffs;
 
     if (selectedSet.has('Blindtest V2 (Bêta)')) {
@@ -871,11 +876,13 @@ function getCachedQuestionStats(room: InternalRoom) {
 
     const orderStats = getOrderMusicAvailableStats(orderGenres, diffs, excludedDeezerIds);
     orderMusicGenreCounts = orderStats.genreCounts;
-    const orderAllDiffsCount = getOrderMusicAvailableStats(
-      orderGenres,
-      ALL_DIFFICULTIES,
-      excludedDeezerIds,
-    ).totalRounds;
+    const orderAllDiffsCount = allDiffsSelected
+      ? orderStats.totalRounds
+      : getOrderMusicAvailableStats(
+          orderGenres,
+          ALL_DIFFICULTIES,
+          excludedDeezerIds,
+        ).totalRounds;
     categoryCounts[ORDER_MUSIC_CATEGORY] = orderAllDiffsCount;
     if (selectedSet.has(ORDER_MUSIC_CATEGORY)) {
       matchingCount += orderStats.matchingRounds;
@@ -1221,6 +1228,13 @@ function buildRoomState(
 
   if (full || isLobby) {
     payload.settings = room.settings;
+    if (
+      room.lastHostSettingsSeq !== undefined &&
+      (room.mode === 'streamer' ||
+        Boolean(options?.forPlayerId && hostPlayer && hostPlayer.id === options.forPlayerId))
+    ) {
+      payload.lastAckSettingsSeq = room.lastHostSettingsSeq;
+    }
     payload.customBankCount = room.customQuestions.length;
     payload.useCustomBankOnly = room.useCustomBankOnly;
     if (stats) {
@@ -4166,9 +4180,18 @@ async function startServer() {
       hasHostOnlyChanges = true;
     }
 
+    const hostSeqChanged =
+      room.lastHostSettingsSeq !== undefined &&
+      room.lastHostSettingsSeq !== room.lastBroadcastHostSettingsSeq;
+    if (hostSeqChanged) {
+      hostPayload.ackSeq = room.lastHostSettingsSeq;
+      hasHostOnlyChanges = true;
+    }
+
     if (!hasSharedChanges && !hasHostOnlyChanges) return;
 
     room.lastBroadcastSettings = cloneRoomSettings(room.settings);
+    room.lastBroadcastHostSettingsSeq = room.lastHostSettingsSeq;
     room.lastBroadcastSettingsMeta = {
       customBankCount: room.customQuestions.length,
       useCustomBankOnly: room.useCustomBankOnly,
@@ -6753,12 +6776,19 @@ async function startServer() {
       },
     );
 
-    socket.on('room:updateSettings', (partial: Partial<RoomSettings>) => {
+    socket.on('room:updateSettings', (partial: Partial<RoomSettings> & { _seq?: number }) => {
       if (!currentRoomCode || !currentPlayerId) return;
       const room = rooms.get(currentRoomCode);
       if (!room || room.phase !== 'LOBBY') return;
       const player = room.players.get(currentPlayerId);
       if (!player?.isHost) return;
+
+      if (typeof partial._seq === 'number' && Number.isFinite(partial._seq)) {
+        const nextSeq = Math.trunc(partial._seq);
+        if (nextSeq > (room.lastHostSettingsSeq ?? 0)) {
+          room.lastHostSettingsSeq = nextSeq;
+        }
+      }
 
       if (typeof partial.questionCount === 'number') {
         room.settings.questionCount = Math.max(1, Math.min(100, Math.round(partial.questionCount)));

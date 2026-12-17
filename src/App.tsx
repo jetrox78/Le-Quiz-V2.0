@@ -658,6 +658,10 @@ function QuizClientApp() {
         return {
           ...prev,
           settings: nextSettings,
+          lastAckSettingsSeq:
+            payload.ackSeq !== undefined
+              ? Math.max(prev.lastAckSettingsSeq ?? 0, payload.ackSeq)
+              : prev.lastAckSettingsSeq,
           customBankCount: payload.customBankCount ?? prev.customBankCount,
           useCustomBankOnly: payload.useCustomBankOnly ?? prev.useCustomBankOnly,
           availableQuestionsCount: payload.availableQuestionsCount ?? prev.availableQuestionsCount,
@@ -1002,7 +1006,7 @@ function QuizClientApp() {
     }
   };
 
-  const handleUpdateSettings = (partial: Partial<RoomSettings>) => {
+  const handleUpdateSettings = (partial: Partial<RoomSettings> & { _seq?: number }) => {
     socketRef.current?.emit('room:updateSettings', partial);
   };
 

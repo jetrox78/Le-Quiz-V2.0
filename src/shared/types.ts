@@ -222,13 +222,6 @@ export const BLINDTEST_V2_GENRE_GROUPS: BlindtestV2GenreGroup[] = [
         description: 'Hits mondiaux cultes',
       },
       {
-        id: 'intl_soiree',
-        groupId: 'international',
-        label: 'Tubes de Soirée',
-        emoji: '🎉',
-        description: 'Classiques party & dancefloor',
-      },
-      {
         id: 'intl_pop',
         groupId: 'international',
         label: 'Pop / Hits',
@@ -328,13 +321,6 @@ export const BLINDTEST_V2_GENRE_GROUPS: BlindtestV2GenreGroup[] = [
         description: 'Immenses tubes cultes FR',
       },
       {
-        id: 'fr_soiree',
-        groupId: 'francais',
-        label: 'Tubes de Soirée FR',
-        emoji: '🎉',
-        description: 'Incontournables FR à chanter',
-      },
-      {
         id: 'fr_variete',
         groupId: 'francais',
         label: 'Variété Française',
@@ -386,7 +372,6 @@ export const ORDER_MUSIC_DEFAULT_ROUNDS_BY_GENRE: Record<string, number> = {
   intl_2000s: 12,
   intl_2010s: 12,
   intl_classiques: 15,
-  intl_soiree: 12,
   intl_pop: 12,
   intl_rap_us: 12,
   intl_rock: 12,
@@ -400,7 +385,6 @@ export const ORDER_MUSIC_DEFAULT_ROUNDS_BY_GENRE: Record<string, number> = {
   fr_2010s: 15,
   fr_2020s: 12,
   fr_classiques: 18,
-  fr_soiree: 15,
   fr_variete: 15,
   fr_rap: 15,
   fr_rap_classiques: 12,
@@ -674,6 +658,7 @@ export interface RoomStatePayload {
   isNormalTestBots?: boolean;
   phase: RoomPhase;
   settings?: RoomSettings;
+  lastAckSettingsSeq?: number;
   players: PlayerInfo[];
   hostPlayerId?: string;
   hostNickname?: string;
@@ -729,6 +714,7 @@ export interface PlayerMePayload {
 export interface RoomSettingsUpdatePayload {
   settings?: RoomSettings;
   settingsPatch?: Partial<RoomSettings>;
+  ackSeq?: number;
   customBankCount?: number;
   useCustomBankOnly?: boolean;
   availableQuestionsCount?: number;

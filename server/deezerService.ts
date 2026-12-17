@@ -20,6 +20,7 @@ import {
   enrichTracksMetadata,
   formatYoutubeViewsFr,
   getCachedTrackMetadata,
+  getMusicMetadataVersion,
   initMusicMetadataStore,
 } from './musicMetadataService.ts';
 
@@ -76,24 +77,24 @@ const BLINDTEST_V2_SOURCES: Record<string, GenrePlaylistSource> = {
     targetTopCount: 65,
   },
   intl_80s: {
-    playlistIds: ['867825522', '16070083103'],
+    playlistIds: ['867825522', '16070083103', '1913763402'],
     fallbackQuery: '80s greatest hits',
-    targetTopCount: 75,
+    targetTopCount: 85,
   },
   intl_90s: {
-    playlistIds: ['878989033', '16003895063'],
+    playlistIds: ['878989033', '16003895063', '2322259622'],
     fallbackQuery: '90s greatest hits',
-    targetTopCount: 75,
+    targetTopCount: 85,
   },
   intl_2000s: {
     playlistIds: ['248297032', '1977689462', '16082337223'],
     fallbackQuery: '2000s greatest hits',
-    targetTopCount: 75,
+    targetTopCount: 85,
   },
   intl_2010s: {
-    playlistIds: ['8282573142', '10926593862', '8987657362'],
+    playlistIds: ['8282573142', '10926593862', '8987657362', '715215865'],
     fallbackQuery: '2010s greatest hits pop',
-    targetTopCount: 75,
+    targetTopCount: 85,
   },
   intl_classiques: {
     playlistIds: [
@@ -103,15 +104,13 @@ const BLINDTEST_V2_SOURCES: Record<string, GenrePlaylistSource> = {
       '248297032',
       '1306931615',
       '8282573142',
+      '1913763402',
+      '2322259622',
+      '1977689462',
+      '715215865',
     ],
     fallbackQuery: 'greatest hits classics all time',
-    targetTopCount: 90,
-    maxPerArtist: 3,
-  },
-  intl_soiree: {
-    playlistIds: ['1913763402', '2322259622', '1977689462', '715215865'],
-    fallbackQuery: 'party hits classics dancefloor',
-    targetTopCount: 75,
+    targetTopCount: 105,
     maxPerArtist: 3,
   },
   intl_pop: {
@@ -177,21 +176,23 @@ const BLINDTEST_V2_SOURCES: Record<string, GenrePlaylistSource> = {
     targetTopCount: 75,
   },
   fr_classiques: {
-    playlistIds: ['700895155', '1420459465', '791349661', '1051470831', '713806955'],
+    playlistIds: [
+      '700895155',
+      '1420459465',
+      '791349661',
+      '1051470831',
+      '713806955',
+      '1099042391',
+      '3279741842',
+    ],
     fallbackQuery: 'grands classiques chanson francaise',
-    targetTopCount: 100,
-    maxPerArtist: 3,
-  },
-  fr_soiree: {
-    playlistIds: ['1099042391', '3279741842', '791349661', '713806955'],
-    fallbackQuery: 'tubes soiree francaise classiques',
-    targetTopCount: 90,
+    targetTopCount: 120,
     maxPerArtist: 3,
   },
   fr_variete: {
-    playlistIds: ['1420459465', '700895155', '788022051', '15937071503'],
+    playlistIds: ['1420459465', '700895155', '788022051', '15937071503', '1099042391'],
     fallbackQuery: 'variete francaise classiques',
-    targetTopCount: 90,
+    targetTopCount: 105,
   },
   fr_rap: {
     playlistIds: ['1182010551', '4676814864', '5175061384', '2897264566'],
@@ -231,6 +232,7 @@ const globalDeezer = globalThis as typeof globalThis & {
   __deezerPlaylistTracksCache?: Map<string, CachedPlaylistTracks>;
   __deezerPlaylistInFlight?: Map<string, Promise<RawDeezerTrack[]>>;
   __deezerWarmupPromise?: Promise<void> | null;
+  __deezerOrderCatalogCache?: Map<string, Map<string, QuizQuestion[]>>;
 };
 
 const previewUrlCache = (globalDeezer.__deezerPreviewCache ??= new Map<
@@ -1054,6 +1056,26 @@ function buildGlobalDeterministicOrderCatalog(opts?: {
   criterion?: OrderMusicCriterion;
 }): Map<string, QuizQuestion[]> {
   const criterion: OrderMusicCriterion = opts?.criterion ?? 'mixed';
+  const canUseCache = !opts?.genrePools && !opts?.shortIdById;
+  let memoKey = '';
+  if (canUseCache) {
+    const ravusKey =
+      opts?.ravusIds && opts.ravusIds.size > 0
+        ? Array.from(opts.ravusIds)
+            .filter((id) => id.startsWith('deezer-'))
+            .sort()
+            .join(',')
+        : '';
+    memoKey = `${getDeezerCacheSignature()}::${getMusicMetadataVersion()}::${criterion}::${ravusKey}`;
+    const cacheMap = (globalDeezer.__deezerOrderCatalogCache ??= new Map<
+      string,
+      Map<string, QuizQuestion[]>
+    >());
+    const hit = cacheMap.get(memoKey);
+    if (hit) {
+      return hit;
+    }
+  }
   const roundsByGenre = new Map<string, QuizQuestion[]>();
 
   // Règle globale par critère : une musique ne doit jamais revenir deux fois
@@ -1240,6 +1262,17 @@ function buildGlobalDeterministicOrderCatalog(opts?: {
         isRavus: state.genreLegacyRavus || Boolean(opts?.ravusIds?.has(id)) || undefined,
       });
     }
+  }
+
+  if (canUseCache && memoKey) {
+    const cacheMap = (globalDeezer.__deezerOrderCatalogCache ??= new Map<
+      string,
+      Map<string, QuizQuestion[]>
+    >());
+    if (cacheMap.size >= 8) {
+      cacheMap.clear();
+    }
+    cacheMap.set(memoKey, roundsByGenre);
   }
 
   return roundsByGenre;

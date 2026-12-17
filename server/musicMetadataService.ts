@@ -47,11 +47,20 @@ const globalMeta = globalThis as typeof globalThis & {
   __musicMetaPgPool?: Pool | null;
   __musicMetaPgReady?: boolean;
   __musicMetaPgInitPromise?: Promise<void> | null;
+  __musicMetaVersion?: number;
 };
 
 const metadataCache = (globalMeta.__musicMetaCache ??= new Map<string, TrackMusicMetadata>());
 const inFlightYoutube = (globalMeta.__musicMetaInFlightYoutube ??= new Map<string, Promise<void>>());
 const inFlightYear = (globalMeta.__musicMetaInFlightYear ??= new Map<string, Promise<void>>());
+
+export function getMusicMetadataVersion(): number {
+  return globalMeta.__musicMetaVersion ?? 0;
+}
+
+function bumpMusicMetadataVersion(): void {
+  globalMeta.__musicMetaVersion = (globalMeta.__musicMetaVersion ?? 0) + 1;
+}
 
 function normalizeMetaText(value: string): string {
   return value
@@ -81,6 +90,7 @@ function loadDiskCacheOnce(): void {
         metadataCache.set(entry.key, entry);
       }
     }
+    bumpMusicMetadataVersion();
   } catch (err) {
     console.warn('[music-meta] failed to read disk cache:', err);
   }
@@ -198,6 +208,7 @@ export async function initMusicMetadataStore(): Promise<void> {
         };
         metadataCache.set(row.track_key, merged);
       }
+      bumpMusicMetadataVersion();
       globalMeta.__musicMetaPgReady = true;
     } catch (err) {
       console.warn('[music-meta-pg] init skipped:', err instanceof Error ? err.message : err);
@@ -322,6 +333,7 @@ function upsertMetadata(
     title: prev.title || title,
   };
   metadataCache.set(key, next);
+  bumpMusicMetadataVersion();
   scheduleDiskCacheSave();
   persistEntryToPg(next);
   return next;

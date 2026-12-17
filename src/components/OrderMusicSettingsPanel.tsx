@@ -46,7 +46,6 @@ const GENRE_SPINE_CODES: Record<string, string> = {
   intl_2000s: '00s',
   intl_2010s: '10s',
   intl_classiques: 'CLSC',
-  intl_soiree: 'PRTY',
   intl_pop: 'POP',
   intl_rap_us: 'RAP',
   intl_rock: 'RCK',
@@ -60,7 +59,6 @@ const GENRE_SPINE_CODES: Record<string, string> = {
   fr_2010s: 'FR10',
   fr_2020s: 'FR20',
   fr_classiques: 'CLFR',
-  fr_soiree: 'SOIR',
   fr_variete: 'VAR',
   fr_rap: 'FRAP',
   fr_rap_classiques: 'RP90',
@@ -469,26 +467,24 @@ export function OrderMusicSettingsPanel({
 
         {isHost && (
           <div className="flex w-full items-center gap-2 sm:w-auto">
-            <motion.button
+            <button
               type="button"
-              whileTap={!prefersReducedMotion ? { scale: 0.96 } : undefined}
               onClick={onActivateAll}
-              className={`min-h-[42px] flex-1 rounded-lg px-3.5 py-1.5 text-xs font-bold transition-colors whitespace-nowrap cursor-pointer sm:min-h-[36px] sm:flex-initial ${
+              className={`min-h-[42px] flex-1 rounded-lg px-3.5 py-1.5 text-xs font-bold transition-[transform,background-color] duration-150 active:scale-[0.97] whitespace-nowrap cursor-pointer sm:min-h-[36px] sm:flex-initial ${
                 isStreamerMode
                   ? 'bg-[#772CE8] text-white hover:bg-[#8945F0]'
                   : 'bg-[#F59E0B] text-[#090D16] hover:bg-[#FBBF24]'
               }`}
             >
               Tout sélectionner
-            </motion.button>
-            <motion.button
+            </button>
+            <button
               type="button"
-              whileTap={!prefersReducedMotion ? { scale: 0.96 } : undefined}
               onClick={onDeactivateAll}
-              className="min-h-[42px] flex-1 rounded-lg border border-white/15 bg-white/[0.04] px-3.5 py-1.5 text-xs font-semibold text-slate-200 transition-colors hover:bg-white/10 whitespace-nowrap cursor-pointer sm:min-h-[36px] sm:flex-initial"
+              className="min-h-[42px] flex-1 rounded-lg border border-white/15 bg-white/[0.04] px-3.5 py-1.5 text-xs font-semibold text-slate-200 transition-[transform,background-color] duration-150 hover:bg-white/10 active:scale-[0.97] whitespace-nowrap cursor-pointer sm:min-h-[36px] sm:flex-initial"
             >
               Tout retirer
-            </motion.button>
+            </button>
           </div>
         )}
       </div>
@@ -546,54 +542,44 @@ export function OrderMusicSettingsPanel({
 
                 {isHost && (
                   <div className="flex items-center gap-2">
-                    <motion.button
+                    <button
                       type="button"
                       disabled={isExclusive}
-                      whileTap={!isExclusive && !prefersReducedMotion ? { scale: 0.95 } : undefined}
                       onClick={() => onFocusGroup(group)}
-                      className={`min-h-[38px] rounded-lg border px-3 py-1 text-xs font-semibold transition-colors whitespace-nowrap sm:min-h-[32px] sm:px-2.5 ${
+                      className={`min-h-[38px] rounded-lg border px-3 py-1 text-xs font-semibold transition-[transform,background-color,border-color,color] duration-150 whitespace-nowrap sm:min-h-[32px] sm:px-2.5 ${
                         isExclusive
                           ? isStreamerMode
                             ? 'border-[#A78BFA]/45 bg-[#772CE8]/20 text-[#DDD6FE] cursor-default'
                             : 'border-[#F59E0B]/45 bg-[#F59E0B]/15 text-[#FCD34D] cursor-default'
-                          : 'border-white/12 bg-white/[0.03] text-slate-300 hover:border-white/25 hover:text-white cursor-pointer'
+                          : 'border-white/12 bg-white/[0.03] text-slate-300 hover:border-white/25 hover:text-white active:scale-[0.97] cursor-pointer'
                       }`}
                     >
                       {isExclusive ? 'Solo actif' : 'Solo'}
-                    </motion.button>
-                    <motion.button
+                    </button>
+                    <button
                       type="button"
-                      whileTap={!prefersReducedMotion ? { scale: 0.95 } : undefined}
                       onClick={() => onToggleGroup(group)}
-                      className="min-h-[38px] rounded-lg border border-white/12 bg-white/[0.03] px-3 py-1 text-xs font-semibold text-slate-300 transition-colors hover:border-white/25 hover:text-white whitespace-nowrap cursor-pointer sm:min-h-[32px] sm:px-2.5"
+                      className="min-h-[38px] rounded-lg border border-white/12 bg-white/[0.03] px-3 py-1 text-xs font-semibold text-slate-300 transition-[transform,background-color,border-color,color] duration-150 hover:border-white/25 hover:text-white active:scale-[0.97] whitespace-nowrap cursor-pointer sm:min-h-[32px] sm:px-2.5"
                     >
                       {allInGroup ? 'Tout retirer' : 'Tout cocher'}
-                    </motion.button>
+                    </button>
                   </div>
                 )}
               </div>
 
               {/* Chart Cards Grid with Original Animated 3-Step Ranking Bars */}
               <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
-                {group.genres.map((genre, idx) => {
+                {group.genres.map((genre) => {
                   const active = selectedGenres.has(genre.id);
                   const roundCount =
                     genreCounts?.[genre.id] ?? getDefaultOrderMusicRoundsForGenre(genre.id);
                   const code = GENRE_SPINE_CODES[genre.id] ?? 'MIX';
 
                   return (
-                    <motion.button
+                    <button
                       key={genre.id}
                       type="button"
                       disabled={!isHost}
-                      initial={prefersReducedMotion ? false : { opacity: 0, y: 6 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      transition={{
-                        duration: 0.18,
-                        delay: prefersReducedMotion ? 0 : Math.min(idx, 8) * 0.02,
-                        ease: [0.16, 1, 0.3, 1],
-                      }}
-                      whileTap={isHost && !prefersReducedMotion ? { scale: 0.98 } : undefined}
                       onClick={() => onToggleGenre(genre.id)}
                       aria-pressed={active}
                       className={`group relative flex min-h-[62px] items-center justify-between gap-3 overflow-hidden rounded-xl border px-3.5 py-2.5 text-left transition-[transform,background-color,border-color] duration-150 ease-[cubic-bezier(0.16,1,0.3,1)] ${
@@ -602,7 +588,7 @@ export function OrderMusicSettingsPanel({
                             ? 'border-[#A78BFA]/45 bg-[#171326] hover:border-[#C4B5FD]/65'
                             : 'border-[#F59E0B]/45 bg-[#131826] hover:border-[#FBBF24]/65'
                           : 'border-white/[0.08] bg-[#090C15] hover:border-white/20 hover:bg-[#0E1320]'
-                      } ${isHost ? 'cursor-pointer hover:-translate-y-0.5' : 'cursor-default'}`}
+                      } ${isHost ? 'cursor-pointer hover:-translate-y-0.5 active:scale-[0.98]' : 'cursor-default'}`}
                     >
                       {/* Active left rail accent */}
                       <span
@@ -688,7 +674,7 @@ export function OrderMusicSettingsPanel({
                           <Check className="h-3.5 w-3.5 stroke-[2.75]" />
                         </span>
                       </div>
-                    </motion.button>
+                    </button>
                   );
                 })}
               </div>

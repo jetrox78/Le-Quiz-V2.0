@@ -56,7 +56,7 @@ interface LobbyViewProps {
   room: RoomStatePayload;
   currentPlayerId: string;
   isHost: boolean;
-  onUpdateSettings: (partial: Partial<RoomSettings>) => void;
+  onUpdateSettings: (partial: Partial<RoomSettings> & { _seq?: number }) => void;
   onKickPlayer: (targetPlayerId: string) => void;
   onListLobbyPlayers?: (params: {
     search?: string;
@@ -213,15 +213,49 @@ export function LobbyView({
   const serverSettings = room.settings ?? DEFAULT_FALLBACK_SETTINGS;
   const [localSettings, setLocalSettings] = useState<RoomSettings>(serverSettings);
   const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
+  const localSettingsRef = useRef<RoomSettings>(serverSettings);
+  const localSeqRef = useRef<number>(0);
+  const keyDirtySeqRef = useRef<Partial<Record<keyof RoomSettings, number>>>({});
   const pendingPatchRef = useRef<Partial<RoomSettings>>({});
+  const pendingFlushSeqRef = useRef<number>(0);
+  const prevRoomCodeRef = useRef<string>(room.code);
+  const onUpdateSettingsRef = useRef(onUpdateSettings);
+  onUpdateSettingsRef.current = onUpdateSettings;
   const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const savedBadgeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
-    if (!isHost || Object.keys(pendingPatchRef.current).length === 0) {
+    if (prevRoomCodeRef.current !== room.code) {
+      prevRoomCodeRef.current = room.code;
+      localSeqRef.current = 0;
+      keyDirtySeqRef.current = {};
+      pendingPatchRef.current = {};
+      pendingFlushSeqRef.current = 0;
+      localSettingsRef.current = serverSettings;
       setLocalSettings(serverSettings);
+      return;
     }
-  }, [room.settings, isHost]);
+    if (!isHost) {
+      localSettingsRef.current = serverSettings;
+      setLocalSettings(serverSettings);
+      return;
+    }
+    const ackSeq = room.lastAckSettingsSeq ?? 0;
+    const merged: RoomSettings = { ...serverSettings };
+    const mergedRecord = merged as unknown as Record<string, unknown>;
+    const localRecord = localSettingsRef.current as unknown as Record<string, unknown>;
+    const dirtyMap = keyDirtySeqRef.current;
+    for (const k of Object.keys(dirtyMap) as Array<keyof RoomSettings>) {
+      const dirtySeq = dirtyMap[k] ?? 0;
+      if (dirtySeq > ackSeq) {
+        mergedRecord[k] = localRecord[k];
+      } else {
+        delete dirtyMap[k];
+      }
+    }
+    localSettingsRef.current = merged;
+    setLocalSettings(merged);
+  }, [room.code, room.settings, room.lastAckSettingsSeq, isHost]);
 
   useEffect(() => {
     return () => {
@@ -230,22 +264,48 @@ export function LobbyView({
     };
   }, []);
 
-  const queueSettingsUpdate = (patch: Partial<RoomSettings>) => {
+  const flushPendingSettings = () => {
+    if (debounceTimerRef.current) {
+      clearTimeout(debounceTimerRef.current);
+      debounceTimerRef.current = null;
+    }
+    const toSend = pendingPatchRef.current;
+    if (Object.keys(toSend).length === 0) return;
+    const flushSeq = pendingFlushSeqRef.current;
+    pendingPatchRef.current = {};
+    onUpdateSettingsRef.current({ ...toSend, _seq: flushSeq });
+    setSaveStatus('saved');
+    if (savedBadgeTimerRef.current) clearTimeout(savedBadgeTimerRef.current);
+    savedBadgeTimerRef.current = setTimeout(() => setSaveStatus('idle'), 1600);
+  };
+
+  const queueSettingsUpdate = (
+    patchOrUpdater:
+      | Partial<RoomSettings>
+      | ((prev: RoomSettings) => Partial<RoomSettings>),
+  ) => {
     if (!isHost || room.phase !== 'LOBBY') return;
 
-    setLocalSettings((prev) => ({ ...prev, ...patch }));
+    const prev = localSettingsRef.current;
+    const patch =
+      typeof patchOrUpdater === 'function' ? patchOrUpdater(prev) : patchOrUpdater;
+    const keys = Object.keys(patch) as Array<keyof RoomSettings>;
+    if (keys.length === 0) return;
+
+    const nextSeq = ++localSeqRef.current;
+    for (const k of keys) {
+      keyDirtySeqRef.current[k] = nextSeq;
+    }
+    const nextLocal: RoomSettings = { ...prev, ...patch };
+    localSettingsRef.current = nextLocal;
+    setLocalSettings(nextLocal);
+
     pendingPatchRef.current = { ...pendingPatchRef.current, ...patch };
+    pendingFlushSeqRef.current = nextSeq;
     setSaveStatus('saving');
 
     if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
-    debounceTimerRef.current = setTimeout(() => {
-      const toSend = pendingPatchRef.current;
-      pendingPatchRef.current = {};
-      onUpdateSettings(toSend);
-      setSaveStatus('saved');
-      if (savedBadgeTimerRef.current) clearTimeout(savedBadgeTimerRef.current);
-      savedBadgeTimerRef.current = setTimeout(() => setSaveStatus('idle'), 1600);
-    }, 180);
+    debounceTimerRef.current = setTimeout(flushPendingSettings, 50);
   };
 
   const shareUrl = `${window.location.origin}/?code=${room.code}`;
@@ -286,6 +346,7 @@ export function LobbyView({
 
   const handleStart = async () => {
     if (!isHost || starting) return;
+    flushPendingSettings();
     setStarting(true);
     try {
       await onStartGame();
