@@ -96,6 +96,7 @@ import {
   getBlindtestV2StatsSummary,
   getDeezerCacheSignature,
   getDeezerChartTracks,
+  getDeezerWarmupStatus,
   getLoadedDeezerRavusCount,
   getOrderMusicAvailableStats,
   isDeezerCatalogQuestionId,
@@ -103,6 +104,7 @@ import {
   searchDeezerTracks,
   warmBlindtestV2Cache,
 } from './server/deezerService.ts';
+import { COUNTRY_NAMES_FR_BY_ID } from './src/shared/countryNamesFr.ts';
 import { PROTOTYPE_QUESTIONS } from './src/shared/prototypeQuestions.ts';
 import { MAP_QUESTIONS } from './src/shared/mapQuestions.ts';
 import {
@@ -123,6 +125,7 @@ import type {
   FastestResponderInfo,
   FreeTextTolerance,
   GameHistoryPlayerEntry,
+  GameHistoryRecord,
   LobbyPresencePayload,
   MapPinCoords,
   OrderRevealResult,
@@ -424,6 +427,7 @@ interface InternalRoom {
   questionTimer?: ReturnType<typeof setTimeout>;
   autoAdvanceTimer?: ReturnType<typeof setTimeout>;
   cleanupTimer?: ReturnType<typeof setTimeout>;
+  closingAt?: number;
   createdAt: number;
 }
 
@@ -1636,6 +1640,7 @@ async function startServer() {
     }
     globalAmbiguousAnswerWords = buildAmbiguousAnswerWords(getGlobalQuestionBank());
     broadcastQuestionStatsToLobbies();
+    notifyAdminBankUpdated();
   }
 
   let ravusWriteQueue: Promise<unknown> = Promise.resolve();
@@ -1700,6 +1705,7 @@ async function startServer() {
       await reloadQuestionBankAndBroadcastLobbies();
     } else if (deezerIds.length > 0) {
       broadcastQuestionStatsToLobbies();
+      notifyAdminBankUpdated();
     }
 
     return { ok: true };
@@ -1749,6 +1755,9 @@ async function startServer() {
       difficulty?: unknown;
       answerMode?: unknown;
       ravus?: unknown;
+      mediaType?: unknown;
+      source?: unknown;
+      sort?: unknown;
     },
   ): QuizQuestion[] {
     const search = typeof params.q === 'string' ? params.q.trim().toLowerCase() : '';
@@ -1759,6 +1768,9 @@ async function startServer() {
     const difficultyFilter = typeof params.difficulty === 'string' ? params.difficulty.trim() : '';
     const modeFilter = typeof params.answerMode === 'string' ? params.answerMode.trim() : '';
     const ravusFilter = typeof params.ravus === 'string' ? params.ravus.trim() : '';
+    const mediaFilter = typeof params.mediaType === 'string' ? params.mediaType.trim() : '';
+    const sourceFilter = typeof params.source === 'string' ? params.source.trim() : '';
+    const sortFilter = typeof params.sort === 'string' ? params.sort.trim() : '';
 
     const filtered = bank.filter((q) => {
       if (categoryFilter && q.category !== categoryFilter) return false;
@@ -1768,6 +1780,19 @@ async function startServer() {
       if (modeFilter && q.answerMode !== modeFilter) return false;
       if (ravusFilter === 'only' && !q.isRavus) return false;
       if (ravusFilter === 'exclude' && q.isRavus) return false;
+      if (sourceFilter === 'deezer' && !isDeezerCatalogQuestionId(q.id)) return false;
+      if (sourceFilter === 'bank' && isDeezerCatalogQuestionId(q.id)) return false;
+      if (mediaFilter) {
+        const mt = q.mediaType ?? 'none';
+        if (mediaFilter === 'any' && (mt === 'none' || !q.mediaUrl)) return false;
+        if (mediaFilter === 'none' && mt !== 'none') return false;
+        if (
+          (mediaFilter === 'image' || mediaFilter === 'audio' || mediaFilter === 'video') &&
+          mt !== mediaFilter
+        ) {
+          return false;
+        }
+      }
 
       if (cleanedIdSearch) {
         const shortLower = (q.shortId ?? deriveShortIdFromSeed(q.id)).toLowerCase();
@@ -1782,6 +1807,9 @@ async function startServer() {
         if (cleanedCodeSearch.length >= 2 && shortLower.includes(cleanedCodeSearch)) {
           return true;
         }
+        const mapName = q.mapTargetCountryId
+          ? COUNTRY_NAMES_FR_BY_ID[q.mapTargetCountryId] ?? q.mapTargetCountryName ?? ''
+          : '';
         const haystack = [
           q.shortId ?? '',
           q.id,
@@ -1791,6 +1819,7 @@ async function startServer() {
           q.explanation ?? '',
           q.author ?? '',
           q.correctAnswerDisplay ?? '',
+          mapName,
           ...(q.options ?? []),
           ...(q.acceptedAnswers ?? []),
           ...(q.orderItems?.flatMap((item) => [item.title, item.subtitle ?? item.artist ?? '']) ?? []),
@@ -1814,9 +1843,33 @@ async function startServer() {
         return 0;
       };
       filtered.sort((a, b) => scoreMatch(b) - scoreMatch(a));
+    } else if (sortFilter === 'prompt_asc') {
+      filtered.sort((a, b) => a.prompt.localeCompare(b.prompt, 'fr'));
+    } else if (sortFilter === 'category') {
+      filtered.sort(
+        (a, b) =>
+          a.category.localeCompare(b.category, 'fr') || a.prompt.localeCompare(b.prompt, 'fr'),
+      );
+    } else if (sortFilter === 'difficulty') {
+      const weight: Record<QuestionDifficulty, number> = { facile: 0, moyen: 1, difficile: 2 };
+      filtered.sort(
+        (a, b) =>
+          weight[normalizeQuestionDifficulty(a.difficulty)] -
+            weight[normalizeQuestionDifficulty(b.difficulty)] ||
+          a.prompt.localeCompare(b.prompt, 'fr'),
+      );
     }
 
     return filtered;
+  }
+
+  function safeDecodeParam(raw: string | undefined): string | null {
+    if (typeof raw !== 'string') return '';
+    try {
+      return decodeURIComponent(raw).trim();
+    } catch {
+      return null;
+    }
   }
 
   function extractBearerToken(authHeader: string | undefined): string | undefined {
@@ -1825,17 +1878,24 @@ async function startServer() {
     return match?.[1]?.trim();
   }
 
-  function checkAdminOrigin(req: express.Request, res: express.Response): boolean {
-    const origin = req.headers.origin;
+  function isAllowedAdminOrigin(
+    origin: string | undefined,
+    reqHost: string | undefined,
+  ): boolean {
     if (!origin) return true;
     if (isAllowedRequestOrigin(origin)) return true;
     try {
       const originHost = new URL(origin).host;
-      const reqHost = (req.headers['x-forwarded-host'] as string | undefined) || req.headers.host;
       if (reqHost && originHost === reqHost) return true;
     } catch {
       // invalid origin URL
     }
+    return false;
+  }
+
+  function checkAdminOrigin(req: express.Request, res: express.Response): boolean {
+    const reqHost = (req.headers['x-forwarded-host'] as string | undefined) || req.headers.host;
+    if (isAllowedAdminOrigin(req.headers.origin, reqHost)) return true;
     res.status(403).json({ error: 'Origine non autorisée.' });
     return false;
   }
@@ -1852,6 +1912,589 @@ async function startServer() {
     }
     next();
   }
+
+  // Real-time Admin Socket.IO Namespace (/admin) & Live Room Tracking
+  interface AdminActivityEvent {
+    id: string;
+    kind: 'room' | 'game' | 'question' | 'ravus' | 'admin';
+    title: string;
+    detail?: string;
+    roomCode?: string;
+    timestamp: number;
+  }
+
+  const MAX_ADMIN_EVENTS = 40;
+  const MAX_ADMIN_SOCKETS = 25;
+  const adminActivityLog: AdminActivityEvent[] = [];
+  const adminBroadcastCooldown = new Map<string, number>();
+
+  function formatQuestionExpectedPreview(q: QuizQuestion): string {
+    if (q.answerMode === 'map') {
+      return (
+        q.mapTargetCountryName ||
+        (q.mapTargetCountryId ? COUNTRY_NAMES_FR_BY_ID[q.mapTargetCountryId] : undefined) ||
+        q.correctAnswerDisplay ||
+        '—'
+      );
+    }
+    if (q.answerMode === 'order' && q.orderItems && q.orderItems.length > 0) {
+      let ordered = [...q.orderItems];
+      if (q.correctOrderIds && q.correctOrderIds.length > 0) {
+        const byId = new Map(q.orderItems.map((i) => [i.id, i]));
+        const mapped = q.correctOrderIds
+          .map((id) => byId.get(id))
+          .filter((x): x is NonNullable<typeof x> => Boolean(x));
+        if (mapped.length > 0) ordered = mapped;
+      } else {
+        ordered.sort((a, b) => (a.rank ?? 0) - (b.rank ?? 0));
+      }
+      return ordered.map((item, idx) => `#${idx + 1} ${item.title}`).join(' › ');
+    }
+    if (q.answerMode === 'qcm') {
+      return q.options?.[q.correctIndex ?? 0] ?? '—';
+    }
+    return q.correctAnswerDisplay || q.acceptedAnswers?.[0] || '—';
+  }
+
+  function buildAdminRoomSummary(room: InternalRoom) {
+    let humanConnectedCount = 0;
+    let humanDisconnectedCount = 0;
+    let botCount = 0;
+    let twitchViewerCountInRoom = 0;
+    let hostName = room.streamerChannel ? `#${room.streamerChannel}` : 'Hôte';
+    let hostConnected = false;
+
+    for (const p of room.players.values()) {
+      if (p.isBot) {
+        botCount += 1;
+      } else if (p.isTwitchViewer) {
+        twitchViewerCountInRoom += 1;
+      } else if (p.connected) {
+        humanConnectedCount += 1;
+      } else {
+        humanDisconnectedCount += 1;
+      }
+      if (p.isHost) {
+        hostName = p.nickname;
+        hostConnected = Boolean(p.connected);
+      }
+    }
+
+    const isTestRoom = Boolean(room.isTestRoom);
+    const isTestGame = Boolean(room.isTestRoom || room.isTwitchTestSim || room.isNormalTestBots);
+    const isIdleEmpty = !isTestRoom && humanConnectedCount === 0;
+    const isInRound =
+      room.phase === 'COUNTDOWN' || room.phase === 'QUESTION' || room.phase === 'REVEAL';
+    const totalQuestions = room.deck.length || room.settings.questionCount;
+    const currentQuestion = isInRound
+      ? Math.min(totalQuestions, Math.max(1, room.currentQuestionIndex + 1))
+      : room.phase === 'FINISHED'
+        ? room.playedQuestionsCount ?? totalQuestions
+        : 0;
+    const activeQ =
+      (room.phase === 'QUESTION' || room.phase === 'REVEAL') &&
+      room.currentQuestionIndex >= 0 &&
+      room.currentQuestionIndex < room.deck.length
+        ? room.deck[room.currentQuestionIndex]
+        : null;
+    const eligibleAnswerers =
+      room.mode === 'streamer'
+        ? Math.max(room.submissions.size, twitchViewerCountInRoom + botCount + humanConnectedCount)
+        : Math.max(room.submissions.size, humanConnectedCount + botCount);
+
+    const sorted = getSortedRoomPlayers(room);
+    const topPlayers = sorted.slice(0, 3).map((p, idx) => ({
+      id: p.id,
+      nickname: p.nickname,
+      score: p.score,
+      streak: p.streak,
+      rank: idx + 1,
+      isBot: Boolean(p.isBot),
+      isTwitchViewer: Boolean(p.isTwitchViewer),
+      connected: Boolean(p.connected),
+    }));
+
+    return {
+      code: room.code,
+      mode: room.mode,
+      streamerChannel: room.streamerChannel,
+      twitchConnected: Boolean(room.twitchConnected),
+      twitchStreamLive: Boolean(room.twitchStreamLive),
+      twitchViewerCount: room.twitchViewerCount ?? 0,
+      phase: room.phase,
+      isTestRoom,
+      isTestGame,
+      isIdleEmpty,
+      humanConnectedCount,
+      humanDisconnectedCount,
+      botCount,
+      twitchViewerCountInRoom,
+      playerCount: room.players.size,
+      hostName,
+      hostConnected,
+      currentQuestion,
+      totalQuestions,
+      playedQuestionsCount: room.playedQuestionsCount ?? 0,
+      answeredCount: room.phase === 'QUESTION' || room.phase === 'REVEAL' ? room.submissions.size : 0,
+      eligibleAnswerers: room.phase === 'QUESTION' || room.phase === 'REVEAL' ? eligibleAnswerers : 0,
+      countdownEndsAt: room.countdownEndsAt,
+      questionStartedAt: room.questionStartedAt,
+      questionEndsAt: room.questionEndsAt,
+      currentCategory: activeQ?.category,
+      currentPrompt: activeQ?.prompt,
+      currentAnswerMode: activeQ?.answerMode,
+      currentShortId: activeQ ? activeQ.shortId ?? deriveShortIdFromSeed(activeQ.id) : undefined,
+      currentQuestionId: activeQ?.id,
+      currentExpectedAnswer: activeQ ? formatQuestionExpectedPreview(activeQ) : undefined,
+      ravusMode: Boolean(room.settings.ravusMode),
+      autoRavusEligible: Boolean(room.autoRavusEligible),
+      autoRavusPendingCount: room.autoRavusQuestionIds?.length ?? 0,
+      advanceMode: room.settings.advanceMode,
+      selectedCategoriesCount: room.settings.selectedCategories.length,
+      customQuestionsCount: room.customQuestions.length,
+      topPlayers,
+      createdAt: room.createdAt,
+      gameStartedAt: room.gameStartedAt ?? null,
+      closingAt: room.closingAt ?? null,
+    };
+  }
+
+  function buildAdminRoomsSnapshot() {
+    const list = Array.from(rooms.values())
+      .map(buildAdminRoomSummary)
+      .sort((a, b) => {
+        // Real active rooms first, then playing before lobby, then by connected humans, then newest
+        const aRank = a.isTestRoom ? 3 : a.isIdleEmpty ? 2 : a.isTestGame ? 1 : 0;
+        const bRank = b.isTestRoom ? 3 : b.isIdleEmpty ? 2 : b.isTestGame ? 1 : 0;
+        if (aRank !== bRank) return aRank - bRank;
+        const aPlaying = a.phase === 'QUESTION' || a.phase === 'REVEAL' || a.phase === 'COUNTDOWN' ? 0 : 1;
+        const bPlaying = b.phase === 'QUESTION' || b.phase === 'REVEAL' || b.phase === 'COUNTDOWN' ? 0 : 1;
+        if (aPlaying !== bPlaying) return aPlaying - bPlaying;
+        if (b.humanConnectedCount !== a.humanConnectedCount) {
+          return b.humanConnectedCount - a.humanConnectedCount;
+        }
+        return b.createdAt - a.createdAt;
+      });
+
+    const summary = {
+      realActive: 0,
+      realPlaying: 0,
+      realLobby: 0,
+      realFinished: 0,
+      emptyIdle: 0,
+      testActive: 0,
+      humansConnected: 0,
+      humansDisconnected: 0,
+      twitchViewers: 0,
+      bots: 0,
+    };
+
+    for (const r of list) {
+      summary.humansConnected += r.humanConnectedCount;
+      summary.humansDisconnected += r.humanDisconnectedCount;
+      summary.bots += r.botCount;
+      if (!r.isTestGame) {
+        summary.twitchViewers += r.twitchViewerCountInRoom;
+      }
+      if (r.isTestRoom || r.isTestGame) {
+        if (r.humanConnectedCount > 0 || !r.isTestRoom) summary.testActive += 1;
+      } else if (r.isIdleEmpty) {
+        summary.emptyIdle += 1;
+      } else {
+        summary.realActive += 1;
+        if (r.phase === 'LOBBY') summary.realLobby += 1;
+        else if (r.phase === 'FINISHED') summary.realFinished += 1;
+        else summary.realPlaying += 1;
+      }
+    }
+
+    return {
+      serverTime: Date.now(),
+      rooms: list,
+      summary,
+      connectedAdminConsoles: adminNsp.sockets.size,
+    };
+  }
+
+  function buildAdminRoomDetail(room: InternalRoom) {
+    const base = buildAdminRoomSummary(room);
+    const sorted = getSortedRoomPlayers(room);
+    const players = sorted.slice(0, 250).map((p, idx) => ({
+      id: p.id,
+      nickname: p.nickname,
+      twitchLogin: p.twitchLogin,
+      isHost: Boolean(p.isHost),
+      isBot: Boolean(p.isBot),
+      isTwitchViewer: Boolean(p.isTwitchViewer),
+      connected: Boolean(p.connected),
+      score: p.score,
+      streak: p.streak,
+      lastDelta: p.lastDelta,
+      hasAnsweredCurrent: room.submissions.has(p.id),
+      lastAnswerCorrect: p.lastAnswerCorrect,
+      rank: idx + 1,
+    }));
+    const chat = room.chat.slice(-25).map((m) => ({
+      id: m.id,
+      nickname: m.nickname,
+      text: m.text,
+      timestamp: m.timestamp,
+      system: Boolean(m.system),
+      isHost: Boolean(m.isHost),
+    }));
+    return {
+      serverTime: Date.now(),
+      room: base,
+      players,
+      chat,
+      settings: {
+        questionCount: room.settings.questionCount,
+        timePerQuestion: room.settings.timePerQuestion,
+        mediaTimeSec: room.settings.mediaTimeSec,
+        orderTimeSec: room.settings.orderTimeSec,
+        speedBonus: room.settings.speedBonus,
+        advanceMode: room.settings.advanceMode,
+        freeTextTolerance: room.settings.freeTextTolerance,
+        ravusMode: room.settings.ravusMode,
+        selectedDifficulties: room.settings.selectedDifficulties,
+        selectedCategories: room.settings.selectedCategories,
+      },
+    };
+  }
+
+  const adminNsp = io.of('/admin');
+  adminNsp.use((socket, next) => {
+    if (adminNsp.sockets.size >= MAX_ADMIN_SOCKETS) {
+      next(new Error('Trop de consoles administrateur connectées.'));
+      return;
+    }
+    const reqHost =
+      (socket.handshake.headers['x-forwarded-host'] as string | undefined) ||
+      socket.handshake.headers.host;
+    const origin = socket.handshake.headers.origin;
+    if (!isAllowedAdminOrigin(origin, reqHost)) {
+      next(new Error('Origine non autorisée.'));
+      return;
+    }
+    const authToken =
+      typeof socket.handshake.auth?.token === 'string'
+        ? socket.handshake.auth.token.trim()
+        : undefined;
+    if (!isValidAdminToken(authToken)) {
+      next(new Error('Session administrateur invalide ou expirée.'));
+      return;
+    }
+    socket.data.adminToken = authToken;
+    next();
+  });
+
+  let adminRoomsBroadcastTimer: ReturnType<typeof setTimeout> | undefined;
+  let adminHeartbeatTimer: ReturnType<typeof setInterval> | undefined;
+  let adminBankNotifyTimer: ReturnType<typeof setTimeout> | undefined;
+
+  function emitAdminRoomsNow() {
+    if (adminRoomsBroadcastTimer) {
+      clearTimeout(adminRoomsBroadcastTimer);
+      adminRoomsBroadcastTimer = undefined;
+    }
+    if (adminNsp.sockets.size === 0) return;
+    adminNsp.emit('admin:rooms', buildAdminRoomsSnapshot());
+  }
+
+  function scheduleAdminRoomsBroadcast(immediate = false) {
+    if (adminNsp.sockets.size === 0) return;
+    if (immediate) {
+      emitAdminRoomsNow();
+      return;
+    }
+    if (adminRoomsBroadcastTimer) return;
+    adminRoomsBroadcastTimer = setTimeout(() => {
+      adminRoomsBroadcastTimer = undefined;
+      if (adminNsp.sockets.size > 0) {
+        adminNsp.emit('admin:rooms', buildAdminRoomsSnapshot());
+      }
+    }, 220);
+  }
+
+  function notifyAdminBankUpdated() {
+    if (adminNsp.sockets.size === 0) return;
+    if (adminBankNotifyTimer) return;
+    adminBankNotifyTimer = setTimeout(() => {
+      adminBankNotifyTimer = undefined;
+      if (adminNsp.sockets.size > 0) {
+        adminNsp.emit('admin:bankUpdated', { timestamp: Date.now() });
+      }
+    }, 350);
+  }
+
+  function pushAdminEvent(
+    kind: AdminActivityEvent['kind'],
+    title: string,
+    detail?: string,
+    roomCode?: string,
+  ) {
+    const evt: AdminActivityEvent = {
+      id: generateId('aevt'),
+      kind,
+      title,
+      ...(detail ? { detail } : {}),
+      ...(roomCode ? { roomCode } : {}),
+      timestamp: Date.now(),
+    };
+    adminActivityLog.unshift(evt);
+    if (adminActivityLog.length > MAX_ADMIN_EVENTS) {
+      adminActivityLog.length = MAX_ADMIN_EVENTS;
+    }
+    if (adminNsp.sockets.size > 0) {
+      adminNsp.emit('admin:event', evt);
+    }
+  }
+
+  function ensureAdminHeartbeat() {
+    if (adminHeartbeatTimer) return;
+    adminHeartbeatTimer = setInterval(() => {
+      if (adminNsp.sockets.size === 0) {
+        if (adminHeartbeatTimer) {
+          clearInterval(adminHeartbeatTimer);
+          adminHeartbeatTimer = undefined;
+        }
+        return;
+      }
+      for (const sock of adminNsp.sockets.values()) {
+        if (!isValidAdminToken(sock.data.adminToken as string | undefined)) {
+          sock.emit('admin:expired');
+          sock.disconnect(true);
+        }
+      }
+      if (adminNsp.sockets.size > 0) {
+        adminNsp.emit('admin:rooms', buildAdminRoomsSnapshot());
+      }
+    }, 3000);
+  }
+
+  function disconnectAdminSocketsForToken(token: string | undefined) {
+    if (!token) return;
+    for (const sock of adminNsp.sockets.values()) {
+      if (sock.data.adminToken === token) {
+        sock.disconnect(true);
+      }
+    }
+  }
+
+  function closeRoomByAdmin(room: InternalRoom, reason: string) {
+    persistGameHistory(room);
+    if (room.cleanupTimer) {
+      clearTimeout(room.cleanupTimer);
+      room.cleanupTimer = undefined;
+    }
+    room.closingAt = undefined;
+    clearRoomTimers(room);
+    clearRoomNetworkTimers(room);
+    for (const p of room.players.values()) {
+      if (p.disconnectTimer) clearTimeout(p.disconnectTimer);
+      if (p.socketId) {
+        const targetSock = io.sockets.sockets.get(p.socketId);
+        if (targetSock) {
+          targetSock.emit('room:kicked', { reason });
+          targetSock.leave(room.code);
+        }
+      }
+    }
+    room.twitchClient?.close();
+    rooms.delete(room.code);
+  }
+
+  adminNsp.on('connection', (socket) => {
+    socket.emit('admin:rooms', buildAdminRoomsSnapshot());
+    socket.emit('admin:eventsInit', adminActivityLog.slice(0, 25));
+    ensureAdminHeartbeat();
+
+    socket.on('admin:requestRooms', () => {
+      if (!isValidAdminToken(socket.data.adminToken as string | undefined)) {
+        socket.emit('admin:expired');
+        socket.disconnect(true);
+        return;
+      }
+      socket.emit('admin:rooms', buildAdminRoomsSnapshot());
+    });
+
+    socket.on('disconnect', () => {
+      if (adminNsp.sockets.size === 0) {
+        if (adminHeartbeatTimer) {
+          clearInterval(adminHeartbeatTimer);
+          adminHeartbeatTimer = undefined;
+        }
+        if (adminRoomsBroadcastTimer) {
+          clearTimeout(adminRoomsBroadcastTimer);
+          adminRoomsBroadcastTimer = undefined;
+        }
+      }
+    });
+  });
+
+  // Cached bank aggregate stats (recomputed only when bank/Deezer/Ravus version changes)
+  let cachedAdminBankStatsKey = '';
+  let cachedAdminBankStats: {
+    totalQuestions: number;
+    qcmCount: number;
+    freeCount: number;
+    orderCount: number;
+    mapCount: number;
+    ravusCount: number;
+    deezerCount: number;
+    mediaCount: number;
+    audioCount: number;
+    imageCount: number;
+    videoCount: number;
+    withExplanationCount: number;
+    byCategory: Record<string, number>;
+    ravusByCategory: Record<string, number>;
+    byDifficulty: Record<QuestionDifficulty, number>;
+    categories: string[];
+  } | null = null;
+
+  function getAdminBankStats() {
+    const bank = getAdminCombinedQuestionBank();
+    if (cachedAdminBankStats && cachedAdminBankStatsKey === cachedCombinedBankKey) {
+      return { bank, stats: cachedAdminBankStats };
+    }
+    const byCategory: Record<string, number> = {};
+    const ravusByCategory: Record<string, number> = {};
+    const byDifficulty: Record<QuestionDifficulty, number> = {
+      facile: 0,
+      moyen: 0,
+      difficile: 0,
+    };
+    let qcmCount = 0;
+    let freeCount = 0;
+    let orderCount = 0;
+    let mapCount = 0;
+    let ravusCount = 0;
+    let deezerCount = 0;
+    let mediaCount = 0;
+    let audioCount = 0;
+    let imageCount = 0;
+    let videoCount = 0;
+    let withExplanationCount = 0;
+
+    for (const q of bank) {
+      byCategory[q.category] = (byCategory[q.category] ?? 0) + 1;
+      byDifficulty[normalizeQuestionDifficulty(q.difficulty)] += 1;
+      if (q.answerMode === 'qcm') qcmCount += 1;
+      else if (q.answerMode === 'order') orderCount += 1;
+      else if (q.answerMode === 'map') mapCount += 1;
+      else freeCount += 1;
+      if (q.isRavus) {
+        ravusCount += 1;
+        ravusByCategory[q.category] = (ravusByCategory[q.category] ?? 0) + 1;
+      }
+      if (isDeezerCatalogQuestionId(q.id)) deezerCount += 1;
+      if (q.mediaType && q.mediaType !== 'none' && q.mediaUrl) {
+        mediaCount += 1;
+        if (q.mediaType === 'audio') audioCount += 1;
+        else if (q.mediaType === 'image') imageCount += 1;
+        else if (q.mediaType === 'video') videoCount += 1;
+      }
+      if (q.explanation && q.explanation.trim().length > 0) {
+        withExplanationCount += 1;
+      }
+    }
+
+    const categories = Object.keys(byCategory).sort((a, b) => a.localeCompare(b, 'fr'));
+    cachedAdminBankStatsKey = cachedCombinedBankKey;
+    cachedAdminBankStats = {
+      totalQuestions: bank.length,
+      qcmCount,
+      freeCount,
+      orderCount,
+      mapCount,
+      ravusCount,
+      deezerCount,
+      mediaCount,
+      audioCount,
+      imageCount,
+      videoCount,
+      withExplanationCount,
+      byCategory,
+      ravusByCategory,
+      byDifficulty,
+      categories,
+    };
+    return { bank, stats: cachedAdminBankStats };
+  }
+
+  function buildHistoryAnalytics(history: GameHistoryRecord[]) {
+    const realGames = history.filter((h) => !h.isTestGame);
+    let totalParticipants = 0;
+    let maxParticipants = 0;
+    let maxParticipantsLabel = '';
+    let activeAutoRavusGames = 0;
+    let activeAutoRavusQuestions = 0;
+    const catFreq: Record<string, number> = {};
+
+    const now = new Date();
+    const dayBuckets: Array<{ dateKey: string; label: string; games: number; players: number }> = [];
+    const dayMap = new Map<string, { games: number; players: number }>();
+    for (let offset = 13; offset >= 0; offset -= 1) {
+      const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - offset);
+      const dateKey = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(
+        d.getDate(),
+      ).padStart(2, '0')}`;
+      const label = new Intl.DateTimeFormat('fr-FR', { day: '2-digit', month: 'short' }).format(d);
+      const bucket = { dateKey, label, games: 0, players: 0 };
+      dayBuckets.push(bucket);
+      dayMap.set(dateKey, bucket);
+    }
+
+    for (const g of realGames) {
+      totalParticipants += g.totalParticipants;
+      if (g.totalParticipants > maxParticipants) {
+        maxParticipants = g.totalParticipants;
+        maxParticipantsLabel =
+          g.mode === 'streamer' ? `#${g.streamerChannel ?? g.roomCode}` : `Salon ${g.roomCode}`;
+      }
+      const autoCount = g.autoRavusQuestionIds?.length ?? 0;
+      if (autoCount > 0 && !g.autoRavusRevertedAt) {
+        activeAutoRavusGames += 1;
+        activeAutoRavusQuestions += autoCount;
+      }
+      for (const c of g.categories) {
+        catFreq[c] = (catFreq[c] ?? 0) + 1;
+      }
+      const d = new Date(g.endedAt);
+      const dateKey = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(
+        d.getDate(),
+      ).padStart(2, '0')}`;
+      const bucket = dayMap.get(dateKey);
+      if (bucket) {
+        bucket.games += 1;
+        bucket.players += g.totalParticipants;
+      }
+    }
+
+    const topPlayedCategories = Object.entries(catFreq)
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'fr'))
+      .slice(0, 6)
+      .map(([category, count]) => ({ category, count }));
+
+    return {
+      realHistoryCount: realGames.length,
+      totalParticipants,
+      avgParticipants: realGames.length > 0 ? Math.round(totalParticipants / realGames.length) : 0,
+      maxParticipants,
+      maxParticipantsLabel,
+      activeAutoRavusGames,
+      activeAutoRavusQuestions,
+      dailyActivity: dayBuckets,
+      topPlayedCategories,
+    };
+  }
+
+  // Never cache admin API responses
+  app.use('/api/admin', (_req, res, next) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    next();
+  });
 
   // Admin Auth & Management Routes (/atelier-jetrox-gestion-quiz)
   app.get('/api/admin/status', async (req, res) => {
@@ -1902,67 +2545,94 @@ async function startServer() {
     res.json({ ok: true, token });
   });
 
+  const ADMIN_ROOM_CODE_RE = /^[A-Z0-9]{2,12}$/;
+  const ADMIN_ALLOWED_ROOM_ACTIONS = new Set(['skip', 'reveal', 'next', 'close', 'reset-test']);
+  const ADMIN_BROADCAST_COOLDOWN_MS = 2000;
+
+  function sanitizeAdminAnnouncement(raw: unknown): string | null {
+    if (typeof raw !== 'string') return null;
+    const cleaned = raw
+      .replace(/[\u0000-\u001F\u007F]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (!cleaned || cleaned.length > 240) return null;
+    return cleaned;
+  }
+
+  function parseAdminRoomCode(raw: string | undefined): string | null {
+    const decoded = safeDecodeParam(raw);
+    if (!decoded) return null;
+    const upper = decoded.toUpperCase();
+    return ADMIN_ROOM_CODE_RE.test(upper) ? upper : null;
+  }
+
+  function handleDeezerWarmupDone() {
+    deezerCacheVersion += 1;
+    for (const room of rooms.values()) {
+      room.cachedQuestionStatsKey = undefined;
+      if (room.phase === 'LOBBY') {
+        broadcastSettingsUpdate(room, true);
+      }
+    }
+    notifyAdminBankUpdated();
+  }
+
+  function normalizePromptForQuality(prompt: string): string {
+    return prompt
+      .trim()
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/\s+/g, ' ')
+      .replace(/[?!.,;:'"«»]+$/g, '');
+  }
+
   app.post('/api/admin/logout', (req, res) => {
     if (!checkAdminOrigin(req, res)) return;
     const token = extractBearerToken(req.headers.authorization);
+    disconnectAdminSocketsForToken(token);
+    if (token) adminBroadcastCooldown.delete(token);
     revokeAdminToken(token);
     res.json({ ok: true });
   });
 
   app.get('/api/admin/overview', requireAdminAuth, async (_req, res) => {
-    await ensureDeezerWarmup(8000);
-    const bank = getAdminCombinedQuestionBank();
-    const byCategory: Record<string, number> = {};
-    const byDifficulty: Record<QuestionDifficulty, number> = {
-      facile: 0,
-      moyen: 0,
-      difficile: 0,
-    };
-    let qcmCount = 0;
-    let freeCount = 0;
-    let orderCount = 0;
-    let ravusCount = 0;
-
-    for (const q of bank) {
-      byCategory[q.category] = (byCategory[q.category] ?? 0) + 1;
-      byDifficulty[normalizeQuestionDifficulty(q.difficulty)] += 1;
-      if (q.answerMode === 'qcm') qcmCount += 1;
-      else if (q.answerMode === 'order') orderCount += 1;
-      else freeCount += 1;
-      if (q.isRavus) ravusCount += 1;
-    }
-
-    const activeRooms = Array.from(rooms.values())
-      .map((room) => {
-        const hostPlayer = Array.from(room.players.values()).find((p) => p.isHost);
-        return {
-          code: room.code,
-          mode: room.mode,
-          streamerChannel: room.streamerChannel,
-          phase: room.phase,
-          playerCount: room.players.size,
-          hostName: hostPlayer?.nickname ?? (room.streamerChannel ? `#${room.streamerChannel}` : 'Hôte'),
-          currentQuestion: room.currentQuestionIndex >= 0 ? room.currentQuestionIndex + 1 : 0,
-          totalQuestions: room.deck.length || room.settings.questionCount,
-          createdAt: room.createdAt,
-        };
-      })
-      .sort((a, b) => b.createdAt - a.createdAt);
-
+    const { stats } = getAdminBankStats();
+    const roomsSnapshot = buildAdminRoomsSnapshot();
+    await ravusWriteQueue;
     const history = await listGameHistoryRecords(200);
+    const historyAnalytics = buildHistoryAnalytics(history);
+    const wsSavedPct =
+      bandwidthStats.wsBytesOutRaw > 0
+        ? Math.max(
+            0,
+            Math.round(
+              ((bandwidthStats.wsBytesOutRaw - bandwidthStats.wsBytesOutCompressed) /
+                bandwidthStats.wsBytesOutRaw) *
+                100,
+            ),
+          )
+        : 0;
+    const uptimeSec = Math.max(0, Math.floor((Date.now() - bandwidthStats.startedAt) / 1000));
+
     res.json({
-      totalQuestions: bank.length,
-      qcmCount,
-      freeCount,
-      orderCount,
-      ravusCount,
-      byCategory,
-      byDifficulty,
-      activeRoomsCount: rooms.size,
-      activeRooms,
+      ...stats,
+      activeRoomsCount: roomsSnapshot.rooms.length,
+      activeRooms: roomsSnapshot.rooms,
+      roomsSummary: roomsSnapshot.summary,
+      serverTime: roomsSnapshot.serverTime,
+      connectedAdminConsoles: roomsSnapshot.connectedAdminConsoles,
       historyCount: history.length,
+      historyAnalytics,
       latestGame: history[0] ?? null,
-      recentGames: history.slice(0, 5),
+      recentGames: history.slice(0, 6),
+      recentEvents: adminActivityLog.slice(0, 25),
+      deezer: getDeezerWarmupStatus(),
+      serverHealth: {
+        uptimeSec,
+        wsSavedPct,
+        wsMessagesOut: bandwidthStats.wsMessagesOut,
+      },
       postgres: {
         configured: postgresStatus.configured,
         connected: postgresStatus.connected,
@@ -1970,8 +2640,254 @@ async function startServer() {
     });
   });
 
-  app.get('/api/admin/questions', requireAdminAuth, async (req, res) => {
-    await ensureDeezerWarmup(8000);
+  app.post('/api/admin/deezer/refresh', requireAdminAuth, (req, res) => {
+    if (!checkAdminOrigin(req, res)) return;
+    const status = getDeezerWarmupStatus();
+    if (!status.warming) {
+      void warmBlindtestV2Cache(handleDeezerWarmupDone);
+      pushAdminEvent('admin', 'Actualisation Deezer lancée');
+    }
+    res.json({ ok: true, deezer: getDeezerWarmupStatus() });
+  });
+
+  app.get('/api/admin/rooms', requireAdminAuth, (_req, res) => {
+    res.json(buildAdminRoomsSnapshot());
+  });
+
+  app.post('/api/admin/rooms/broadcast', requireAdminAuth, (req, res) => {
+    if (!checkAdminOrigin(req, res)) return;
+    const token = extractBearerToken(req.headers.authorization) ?? '';
+    const now = Date.now();
+    const lastSent = adminBroadcastCooldown.get(token) ?? 0;
+    if (now - lastSent < ADMIN_BROADCAST_COOLDOWN_MS) {
+      res.status(429).json({ error: 'Patientez 2 secondes avant une nouvelle annonce globale.' });
+      return;
+    }
+    const cleanMsg = sanitizeAdminAnnouncement(req.body?.message);
+    if (!cleanMsg) {
+      res.status(400).json({ error: 'Message invalide (1 à 240 caractères requis).' });
+      return;
+    }
+    if (adminBroadcastCooldown.size > 200) {
+      for (const [k, ts] of adminBroadcastCooldown.entries()) {
+        if (now - ts > 60_000) adminBroadcastCooldown.delete(k);
+      }
+    }
+    adminBroadcastCooldown.set(token, now);
+
+    let sentRoomsCount = 0;
+    for (const room of rooms.values()) {
+      if (room.isTestRoom) continue;
+      const hasHuman = Array.from(room.players.values()).some(
+        (p) => !p.isBot && !p.isTwitchViewer && p.connected,
+      );
+      if (!hasHuman) continue;
+      appendSystemChat(room, `Annonce : ${cleanMsg}`);
+      sentRoomsCount += 1;
+    }
+    pushAdminEvent('admin', 'Annonce globale envoyée', `${sentRoomsCount} salon(s) actif(s)`);
+    res.json({ ok: true, sentRoomsCount });
+  });
+
+  app.post('/api/admin/rooms/cleanup-empty', requireAdminAuth, (req, res) => {
+    if (!checkAdminOrigin(req, res)) return;
+    const toClose: InternalRoom[] = [];
+    for (const room of rooms.values()) {
+      if (room.isTestRoom) continue;
+      const hasHuman = Array.from(room.players.values()).some(
+        (p) => !p.isBot && !p.isTwitchViewer && p.connected,
+      );
+      if (!hasHuman) toClose.push(room);
+    }
+    for (const room of toClose) {
+      closeRoomByAdmin(room, 'Salon fermé pour inactivité par un administrateur.');
+    }
+    if (toClose.length > 0) {
+      scheduleAdminRoomsBroadcast(true);
+      pushAdminEvent('admin', 'Salons vides nettoyés', `${toClose.length} salon(s) fermé(s)`);
+    }
+    res.json({ ok: true, closedCount: toClose.length });
+  });
+
+  app.get('/api/admin/rooms/:code', requireAdminAuth, (req, res) => {
+    const code = parseAdminRoomCode(req.params.code);
+    if (!code) {
+      res.status(400).json({ error: 'Code de salon invalide.' });
+      return;
+    }
+    const room = rooms.get(code);
+    if (!room) {
+      res.status(404).json({ error: 'Salon introuvable.' });
+      return;
+    }
+    res.json(buildAdminRoomDetail(room));
+  });
+
+  app.post('/api/admin/rooms/:code/message', requireAdminAuth, (req, res) => {
+    if (!checkAdminOrigin(req, res)) return;
+    const code = parseAdminRoomCode(req.params.code);
+    if (!code) {
+      res.status(400).json({ error: 'Code de salon invalide.' });
+      return;
+    }
+    const room = rooms.get(code);
+    if (!room) {
+      res.status(404).json({ error: 'Salon introuvable.' });
+      return;
+    }
+    const cleanMsg = sanitizeAdminAnnouncement(req.body?.message);
+    if (!cleanMsg) {
+      res.status(400).json({ error: 'Message invalide (1 à 240 caractères requis).' });
+      return;
+    }
+    appendSystemChat(room, `Annonce : ${cleanMsg}`);
+    pushAdminEvent('admin', 'Message envoyé', cleanMsg.slice(0, 60), room.code);
+    res.json({ ok: true });
+  });
+
+  app.post('/api/admin/rooms/:code/action', requireAdminAuth, (req, res) => {
+    if (!checkAdminOrigin(req, res)) return;
+    const code = parseAdminRoomCode(req.params.code);
+    if (!code) {
+      res.status(400).json({ error: 'Code de salon invalide.' });
+      return;
+    }
+    const action = typeof req.body?.action === 'string' ? req.body.action.trim() : '';
+    if (!ADMIN_ALLOWED_ROOM_ACTIONS.has(action)) {
+      res.status(400).json({ error: 'Action non autorisée.' });
+      return;
+    }
+    const room = rooms.get(code);
+    if (!room) {
+      res.status(404).json({ error: 'Salon introuvable.' });
+      return;
+    }
+
+    if (action === 'skip') {
+      if (room.phase !== 'QUESTION') {
+        res.status(400).json({ error: 'Impossible de passer hors de la phase de question.' });
+        return;
+      }
+      const skipped = room.deck[room.currentQuestionIndex];
+      if (!skipped) {
+        res.status(400).json({ error: 'Aucune question active à remplacer.' });
+        return;
+      }
+      room.usedQuestionIds.add(skipped.id);
+      const replacement = pickReplacementQuestion(room, skipped);
+      if (!replacement) {
+        res.status(400).json({ error: 'Aucune autre question disponible dans les filtres du salon.' });
+        return;
+      }
+      room.deck[room.currentQuestionIndex] = replacement;
+      room.usedQuestionIds.add(replacement.id);
+      appendSystemChat(room, 'Un administrateur a remplacé cette question.');
+      startQuestion(room, room.currentQuestionIndex);
+      pushAdminEvent('admin', 'Question remplacée', undefined, room.code);
+    } else if (action === 'reveal') {
+      if (room.phase !== 'QUESTION') {
+        res.status(400).json({ error: 'Aucune question en cours à révéler.' });
+        return;
+      }
+      finishQuestion(room);
+      pushAdminEvent('admin', 'Réponse révélée', undefined, room.code);
+    } else if (action === 'next') {
+      if (room.phase !== 'REVEAL') {
+        res.status(400).json({ error: 'Action disponible uniquement pendant la révélation.' });
+        return;
+      }
+      startQuestion(room, room.currentQuestionIndex + 1);
+      pushAdminEvent('admin', 'Question suivante déclenchée', undefined, room.code);
+    } else if (action === 'close') {
+      if (room.isTestRoom) {
+        res.status(400).json({
+          error: 'Le salon TEST permanent ne peut pas être supprimé (utilisez Réinitialiser).',
+        });
+        return;
+      }
+      const closedCode = room.code;
+      closeRoomByAdmin(room, 'Ce salon a été fermé par un administrateur.');
+      pushAdminEvent('admin', 'Salon fermé', undefined, closedCode);
+    } else if (action === 'reset-test') {
+      if (!room.isTestRoom) {
+        res.status(400).json({ error: 'Action réservée au salon TEST.' });
+        return;
+      }
+      for (const p of room.players.values()) {
+        if (!p.isBot && p.socketId) {
+          const targetSock = io.sockets.sockets.get(p.socketId);
+          if (targetSock) {
+            targetSock.emit('room:kicked', {
+              reason: 'Le salon TEST a été réinitialisé par un administrateur.',
+            });
+            targetSock.leave(room.code);
+          }
+        }
+      }
+      createOrResetTestRoom(false);
+      pushAdminEvent('admin', 'Salon TEST réinitialisé', undefined, TEST_ROOM_CODE);
+    }
+
+    scheduleAdminRoomsBroadcast(true);
+    res.json({ ok: true });
+  });
+
+  app.post('/api/admin/rooms/:code/kick', requireAdminAuth, (req, res) => {
+    if (!checkAdminOrigin(req, res)) return;
+    const code = parseAdminRoomCode(req.params.code);
+    if (!code) {
+      res.status(400).json({ error: 'Code de salon invalide.' });
+      return;
+    }
+    const playerId = typeof req.body?.playerId === 'string' ? req.body.playerId.trim() : '';
+    if (!playerId || playerId.length > 128) {
+      res.status(400).json({ error: 'Identifiant joueur invalide.' });
+      return;
+    }
+    const room = rooms.get(code);
+    if (!room) {
+      res.status(404).json({ error: 'Salon introuvable.' });
+      return;
+    }
+    const target = room.players.get(playerId);
+    if (!target) {
+      res.status(404).json({ error: 'Joueur introuvable dans ce salon.' });
+      return;
+    }
+    if (target.isBot) {
+      res.status(400).json({ error: 'Impossible d’exclure un bot.' });
+      return;
+    }
+
+    if (target.disconnectTimer) clearTimeout(target.disconnectTimer);
+    if (target.socketId) {
+      const targetSocket = io.sockets.sockets.get(target.socketId);
+      if (targetSocket) {
+        targetSocket.emit('room:kicked', {
+          reason: 'Vous avez été exclu du salon par un administrateur.',
+        });
+        targetSocket.leave(room.code);
+      }
+    }
+    room.players.delete(playerId);
+    room.submissions.delete(playerId);
+    room.leaderboardDirty = true;
+    appendSystemChat(room, `${target.nickname} a été exclu du salon par un administrateur.`);
+    promoteNextHostIfNeeded(room);
+    scheduleCleanupIfEmpty(room);
+    if (room.phase === 'LOBBY') {
+      scheduleLobbyPresenceBroadcast(room, { forcePlayers: true });
+    } else if (room.phase === 'QUESTION') {
+      scheduleQuestionProgressBroadcast(room);
+    } else if (room.phase === 'REVEAL' || room.phase === 'FINISHED') {
+      emitRevealOrFinishedPlayersDelta(room);
+    }
+    scheduleAdminRoomsBroadcast(true);
+    pushAdminEvent('admin', 'Joueur exclu', target.nickname, room.code);
+    res.json({ ok: true });
+  });
+
+  app.get('/api/admin/questions/random', requireAdminAuth, (req, res) => {
     const bank = getAdminCombinedQuestionBank();
     const filtered = filterAdminQuestionsList(bank, {
       q: req.query['q'],
@@ -1980,6 +2896,93 @@ async function startServer() {
       difficulty: req.query['difficulty'],
       answerMode: req.query['answerMode'],
       ravus: req.query['ravus'],
+      mediaType: req.query['mediaType'],
+      source: req.query['source'],
+    });
+    if (filtered.length === 0) {
+      res.json({ question: null, poolSize: 0 });
+      return;
+    }
+    const pick = filtered[Math.floor(Math.random() * filtered.length)];
+    res.json({ question: pick, poolSize: filtered.length });
+  });
+
+  app.get('/api/admin/questions/quality', requireAdminAuth, (_req, res) => {
+    const bank = getAdminCombinedQuestionBank();
+    const byNorm = new Map<string, QuizQuestion[]>();
+    const shortPrompts: Array<{ id: string; shortId: string; prompt: string; category: string }> = [];
+    const missingAnswers: Array<{ id: string; shortId: string; prompt: string; category: string }> = [];
+    let totalScanned = 0;
+    let missingExplanationCount = 0;
+
+    for (const q of bank) {
+      if (isDeezerCatalogQuestionId(q.id)) continue;
+      totalScanned += 1;
+      const trimmed = q.prompt.trim();
+      const shortId = q.shortId ?? deriveShortIdFromSeed(q.id);
+      if (trimmed.length < 10 && shortPrompts.length < 40) {
+        shortPrompts.push({ id: q.id, shortId, prompt: q.prompt, category: q.category });
+      }
+      if (!q.explanation || !q.explanation.trim()) {
+        missingExplanationCount += 1;
+      }
+      if (
+        q.answerMode === 'free' &&
+        (!q.acceptedAnswers || q.acceptedAnswers.length === 0) &&
+        !q.correctAnswerDisplay?.trim() &&
+        missingAnswers.length < 40
+      ) {
+        missingAnswers.push({ id: q.id, shortId, prompt: q.prompt, category: q.category });
+      }
+      const norm = normalizePromptForQuality(trimmed);
+      if (norm.length >= 6) {
+        const list = byNorm.get(norm);
+        if (list) list.push(q);
+        else byNorm.set(norm, [q]);
+      }
+    }
+
+    const duplicateGroups: Array<{
+      prompt: string;
+      count: number;
+      items: Array<{ id: string; shortId: string; category: string }>;
+    }> = [];
+    for (const group of byNorm.values()) {
+      if (group.length < 2) continue;
+      duplicateGroups.push({
+        prompt: group[0].prompt,
+        count: group.length,
+        items: group.map((q) => ({
+          id: q.id,
+          shortId: q.shortId ?? deriveShortIdFromSeed(q.id),
+          category: q.category,
+        })),
+      });
+      if (duplicateGroups.length >= 40) break;
+    }
+    duplicateGroups.sort((a, b) => b.count - a.count);
+
+    res.json({
+      totalScanned,
+      duplicateGroups,
+      shortPrompts,
+      missingAnswers,
+      missingExplanationCount,
+    });
+  });
+
+  app.get('/api/admin/questions', requireAdminAuth, (req, res) => {
+    const { bank, stats } = getAdminBankStats();
+    const filtered = filterAdminQuestionsList(bank, {
+      q: req.query['q'],
+      id: req.query['id'],
+      category: req.query['category'],
+      difficulty: req.query['difficulty'],
+      answerMode: req.query['answerMode'],
+      ravus: req.query['ravus'],
+      mediaType: req.query['mediaType'],
+      source: req.query['source'],
+      sort: req.query['sort'],
     });
     const page = Math.max(1, Number(req.query['page']) || 1);
     const limit = Math.max(10, Math.min(100, Number(req.query['limit']) || 25));
@@ -1989,19 +2992,16 @@ async function startServer() {
     const safePage = Math.min(page, totalPages);
     const start = (safePage - 1) * limit;
     const items = filtered.slice(start, start + limit);
-    const categories = Array.from(new Set(bank.map((q) => q.category))).sort((a, b) =>
-      a.localeCompare(b, 'fr'),
-    );
-    const ravusTotal = bank.filter((q) => q.isRavus).length;
 
     res.json({
       items,
       total,
-      ravusTotal,
+      ravusTotal: stats.ravusCount,
       page: safePage,
       limit,
       totalPages,
-      categories,
+      categories: stats.categories,
+      deezer: getDeezerWarmupStatus(),
     });
   });
 
@@ -2021,6 +3021,7 @@ async function startServer() {
       }
       await reloadQuestionBankAndBroadcastLobbies();
       const createdItem = getGlobalQuestionBank().find((q) => q.id === created.id);
+      pushAdminEvent('question', 'Question ajoutée', validated.data.category);
       res.status(201).json({ ok: true, question: createdItem });
       return;
     }
@@ -2035,14 +3036,91 @@ async function startServer() {
     const question = buildQuizQuestionFromInput(newId, validated.data, shortId);
     runtimeFallbackQuestions.unshift(question);
     await reloadQuestionBankAndBroadcastLobbies();
+    pushAdminEvent('question', 'Question ajoutée', validated.data.category);
     res.status(201).json({ ok: true, question });
+  });
+
+  app.post('/api/admin/questions/ravus-bulk', requireAdminAuth, async (req, res) => {
+    if (!checkAdminOrigin(req, res)) return;
+    if (typeof req.body?.isRavus !== 'boolean') {
+      res.status(400).json({ error: 'Paramètre isRavus invalide.' });
+      return;
+    }
+    const isRavus = req.body.isRavus === true;
+    const rawIds = req.body?.ids;
+    if (rawIds !== undefined && !Array.isArray(rawIds)) {
+      res.status(400).json({ error: 'Liste d’identifiants invalide.' });
+      return;
+    }
+    if (Array.isArray(rawIds) && rawIds.length > 200) {
+      res.status(400).json({ error: 'Maximum 200 identifiants par sélection.' });
+      return;
+    }
+
+    try {
+      const outcome = await enqueueRavusMutation(async () => {
+        const bank = getAdminCombinedQuestionBank();
+        let targetIds: string[];
+        if (Array.isArray(rawIds) && rawIds.length > 0) {
+          const requested = new Set(
+            rawIds
+              .filter((id): id is string => typeof id === 'string')
+              .map((id) => id.trim())
+              .filter((id) => id.length > 0 && id.length <= 200),
+          );
+          targetIds = bank.filter((q) => requested.has(q.id)).map((q) => q.id);
+        } else {
+          const filtered = filterAdminQuestionsList(bank, {
+            q: req.body?.q,
+            id: req.body?.id,
+            category: req.body?.category,
+            difficulty: req.body?.difficulty,
+            answerMode: req.body?.answerMode,
+            ravus: req.body?.ravus,
+            mediaType: req.body?.mediaType,
+            source: req.body?.source,
+          });
+          targetIds = filtered.map((q) => q.id);
+        }
+
+        if (targetIds.length === 0) {
+          return {
+            status: 200 as const,
+            body: { ok: true, updatedCount: 0, ravusTotal: getAdminBankStats().stats.ravusCount },
+          };
+        }
+
+        const result = await persistRavusFlagsByIds(targetIds, isRavus);
+        if (!result.ok) {
+          return { status: 500 as const, body: { error: result.error } };
+        }
+
+        pushAdminEvent(
+          'ravus',
+          isRavus ? 'Ajout groupé Mode Ravus' : 'Retrait groupé Mode Ravus',
+          `${targetIds.length} question(s)`,
+        );
+        return {
+          status: 200 as const,
+          body: {
+            ok: true,
+            updatedCount: targetIds.length,
+            ravusTotal: getAdminBankStats().stats.ravusCount,
+          },
+        };
+      });
+      res.status(outcome.status).json(outcome.body);
+    } catch (err) {
+      console.error('[admin] Bulk ravus error:', err);
+      res.status(500).json({ error: 'Erreur lors de la mise à jour groupée Mode Ravus.' });
+    }
   });
 
   app.put('/api/admin/questions/:id', requireAdminAuth, async (req, res) => {
     if (!checkAdminOrigin(req, res)) return;
-    const questionId = decodeURIComponent(req.params.id || '').trim();
-    if (!questionId) {
-      res.status(400).json({ error: 'Identifiant manquant.' });
+    const questionId = safeDecodeParam(req.params.id);
+    if (!questionId || questionId.length > 200) {
+      res.status(400).json({ error: 'Identifiant manquant ou invalide.' });
       return;
     }
     if (isDeezerCatalogQuestionId(questionId)) {
@@ -2066,6 +3144,7 @@ async function startServer() {
       }
       await reloadQuestionBankAndBroadcastLobbies();
       const updatedItem = getGlobalQuestionBank().find((q) => q.id === questionId);
+      pushAdminEvent('question', 'Question modifiée', validated.data.category);
       res.json({ ok: true, question: updatedItem });
       return;
     }
@@ -2082,69 +3161,15 @@ async function startServer() {
     );
     runtimeFallbackQuestions[idx] = updatedQ;
     await reloadQuestionBankAndBroadcastLobbies();
+    pushAdminEvent('question', 'Question modifiée', validated.data.category);
     res.json({ ok: true, question: updatedQ });
-  });
-
-  app.post('/api/admin/questions/ravus-bulk', requireAdminAuth, async (req, res) => {
-    if (!checkAdminOrigin(req, res)) return;
-    if (typeof req.body?.isRavus !== 'boolean') {
-      res.status(400).json({ error: 'Paramètre isRavus invalide.' });
-      return;
-    }
-    const isRavus = req.body.isRavus === true;
-    await ensureDeezerWarmup(8000);
-
-    const bank = getAdminCombinedQuestionBank();
-    const filtered = filterAdminQuestionsList(bank, {
-      q: req.body?.q,
-      id: req.body?.id,
-      category: req.body?.category,
-      difficulty: req.body?.difficulty,
-      answerMode: req.body?.answerMode,
-      ravus: req.body?.ravus,
-    });
-
-    const deezerIds: string[] = [];
-    const staticIds: string[] = [];
-    for (const q of filtered) {
-      if (isDeezerCatalogQuestionId(q.id)) {
-        deezerIds.push(q.id);
-      } else {
-        staticIds.push(q.id);
-      }
-    }
-
-    if (deezerIds.length > 0) {
-      await bulkSetDeezerRavusFlags(deezerIds, isRavus);
-    }
-
-    if (staticIds.length > 0) {
-      if (postgresStatus.configured) {
-        const bulkRes = await adminBulkToggleQuestionsRavusInPostgres(staticIds, isRavus);
-        if (!bulkRes.ok) {
-          res.status(500).json({ error: bulkRes.error });
-          return;
-        }
-        await reloadQuestionBankAndBroadcastLobbies();
-      } else {
-        const staticSet = new Set(staticIds);
-        runtimeFallbackQuestions = runtimeFallbackQuestions.map((q) =>
-          staticSet.has(q.id) ? { ...q, isRavus: isRavus || undefined } : q,
-        );
-        await reloadQuestionBankAndBroadcastLobbies();
-      }
-    } else if (deezerIds.length > 0) {
-      broadcastQuestionStatsToLobbies();
-    }
-
-    res.json({ ok: true, updatedCount: filtered.length });
   });
 
   app.patch('/api/admin/questions/:id/ravus', requireAdminAuth, async (req, res) => {
     if (!checkAdminOrigin(req, res)) return;
-    const questionId = decodeURIComponent(req.params.id || '').trim();
-    if (!questionId) {
-      res.status(400).json({ error: 'Identifiant manquant.' });
+    const questionId = safeDecodeParam(req.params.id);
+    if (!questionId || questionId.length > 200) {
+      res.status(400).json({ error: 'Identifiant manquant ou invalide.' });
       return;
     }
     if (typeof req.body?.isRavus !== 'boolean') {
@@ -2153,51 +3178,43 @@ async function startServer() {
     }
     const isRavus = req.body.isRavus === true;
 
-    if (isDeezerCatalogQuestionId(questionId)) {
-      await ensureDeezerWarmup(5000);
-      const exists = getAdminCombinedQuestionBank().some((q) => q.id === questionId);
-      if (!exists) {
-        res.status(404).json({ error: 'Question Deezer introuvable.' });
-        return;
-      }
-      await setDeezerRavusFlag(questionId, isRavus);
-      broadcastQuestionStatsToLobbies();
-      const updatedItem = getAdminCombinedQuestionBank().find((q) => q.id === questionId);
-      res.json({ ok: true, question: updatedItem });
-      return;
+    try {
+      const outcome = await enqueueRavusMutation(async () => {
+        const exists = getAdminCombinedQuestionBank().some((q) => q.id === questionId);
+        if (!exists) {
+          return { status: 404 as const, body: { error: 'Question introuvable.' } };
+        }
+        const result = await persistRavusFlagsByIds([questionId], isRavus);
+        if (!result.ok) {
+          return { status: 500 as const, body: { error: result.error } };
+        }
+        const updatedItem = getAdminCombinedQuestionBank().find((q) => q.id === questionId);
+        pushAdminEvent(
+          'ravus',
+          isRavus ? 'Ajoutée au Mode Ravus' : 'Retirée du Mode Ravus',
+          updatedItem?.category,
+        );
+        return {
+          status: 200 as const,
+          body: {
+            ok: true,
+            question: updatedItem,
+            ravusTotal: getAdminBankStats().stats.ravusCount,
+          },
+        };
+      });
+      res.status(outcome.status).json(outcome.body);
+    } catch (err) {
+      console.error('[admin] Toggle ravus error:', err);
+      res.status(500).json({ error: 'Erreur lors de la mise à jour du Mode Ravus.' });
     }
-
-    if (postgresStatus.configured) {
-      const toggled = await adminToggleQuestionRavusInPostgres(questionId, isRavus);
-      if (!toggled.ok) {
-        res.status(404).json({ error: toggled.error });
-        return;
-      }
-      await reloadQuestionBankAndBroadcastLobbies();
-      const updatedItem = getGlobalQuestionBank().find((q) => q.id === questionId);
-      res.json({ ok: true, question: updatedItem });
-      return;
-    }
-
-    const idx = runtimeFallbackQuestions.findIndex((q) => q.id === questionId);
-    if (idx === -1) {
-      res.status(404).json({ error: 'Question introuvable.' });
-      return;
-    }
-    const updatedQ: QuizQuestion = {
-      ...runtimeFallbackQuestions[idx],
-      isRavus: isRavus || undefined,
-    };
-    runtimeFallbackQuestions[idx] = updatedQ;
-    await reloadQuestionBankAndBroadcastLobbies();
-    res.json({ ok: true, question: updatedQ });
   });
 
   app.delete('/api/admin/questions/:id', requireAdminAuth, async (req, res) => {
     if (!checkAdminOrigin(req, res)) return;
-    const questionId = decodeURIComponent(req.params.id || '').trim();
-    if (!questionId) {
-      res.status(400).json({ error: 'Identifiant manquant.' });
+    const questionId = safeDecodeParam(req.params.id);
+    if (!questionId || questionId.length > 200) {
+      res.status(400).json({ error: 'Identifiant manquant ou invalide.' });
       return;
     }
     if (isDeezerCatalogQuestionId(questionId)) {
@@ -2215,6 +3232,7 @@ async function startServer() {
         return;
       }
       await reloadQuestionBankAndBroadcastLobbies();
+      pushAdminEvent('question', 'Question supprimée');
       res.json({ ok: true });
       return;
     }
@@ -2226,6 +3244,7 @@ async function startServer() {
       return;
     }
     await reloadQuestionBankAndBroadcastLobbies();
+    pushAdminEvent('question', 'Question supprimée');
     res.json({ ok: true });
   });
 
@@ -2235,15 +3254,50 @@ async function startServer() {
     res.json({ items });
   });
 
-  app.post('/api/admin/history/:id/revert-ravus', requireAdminAuth, async (req, res) => {
-    if (!checkAdminOrigin(req, res)) return;
-    let historyId = '';
-    try {
-      historyId = decodeURIComponent(req.params.id || '').trim();
-    } catch {
-      res.status(400).json({ error: 'Identifiant invalide.' });
+  app.get('/api/admin/history/:id/ravus-questions', requireAdminAuth, async (req, res) => {
+    const historyId = safeDecodeParam(req.params.id);
+    if (!historyId || historyId.length > 128) {
+      res.status(400).json({ error: 'Identifiant manquant ou invalide.' });
       return;
     }
+    await ravusWriteQueue;
+    const record = await getGameHistoryRecordById(historyId);
+    if (!record) {
+      res.status(404).json({ error: 'Partie introuvable dans l’historique.' });
+      return;
+    }
+    const ids = Array.isArray(record.autoRavusQuestionIds) ? record.autoRavusQuestionIds : [];
+    const byId = new Map(getAdminCombinedQuestionBank().map((q) => [q.id, q]));
+    const items = ids.map((id) => {
+      const found = byId.get(id);
+      if (!found) {
+        return {
+          id,
+          shortId: deriveShortIdFromSeed(id),
+          prompt: 'Question supprimée ou non chargée',
+          category: 'Inconnue',
+          isRavus: false,
+          missing: true,
+        };
+      }
+      return {
+        id: found.id,
+        shortId: found.shortId ?? deriveShortIdFromSeed(found.id),
+        prompt: found.prompt,
+        category: found.category,
+        isRavus: Boolean(found.isRavus),
+      };
+    });
+    res.json({
+      id: record.id,
+      revertedAt: record.autoRavusRevertedAt ?? null,
+      items,
+    });
+  });
+
+  app.post('/api/admin/history/:id/revert-ravus', requireAdminAuth, async (req, res) => {
+    if (!checkAdminOrigin(req, res)) return;
+    const historyId = safeDecodeParam(req.params.id);
     if (!historyId || historyId.length > 128) {
       res.status(400).json({ error: 'Identifiant manquant ou invalide.' });
       return;
@@ -2295,6 +3349,10 @@ async function startServer() {
 
         const revertedAt = Date.now();
         await markGameHistoryAutoRavusReverted(historyId, revertedAt);
+        pushAdminEvent('ravus', 'Ajouts auto-Ravus annulés', `${ids.length} question(s)`);
+        if (adminNsp.sockets.size > 0) {
+          adminNsp.emit('admin:historyUpdated');
+        }
         return {
           status: 200 as const,
           body: {
@@ -2313,15 +3371,9 @@ async function startServer() {
 
   app.delete('/api/admin/history/:id', requireAdminAuth, async (req, res) => {
     if (!checkAdminOrigin(req, res)) return;
-    let historyId = '';
-    try {
-      historyId = decodeURIComponent(req.params.id || '').trim();
-    } catch {
-      res.status(400).json({ error: 'Identifiant invalide.' });
-      return;
-    }
-    if (!historyId) {
-      res.status(400).json({ error: 'Identifiant manquant.' });
+    const historyId = safeDecodeParam(req.params.id);
+    if (!historyId || historyId.length > 128) {
+      res.status(400).json({ error: 'Identifiant manquant ou invalide.' });
       return;
     }
     await ravusWriteQueue;
@@ -2329,6 +3381,9 @@ async function startServer() {
     if (!deleted) {
       res.status(404).json({ error: 'Entrée introuvable.' });
       return;
+    }
+    if (adminNsp.sockets.size > 0) {
+      adminNsp.emit('admin:historyUpdated');
     }
     res.json({ ok: true });
   });
@@ -2716,6 +3771,7 @@ async function startServer() {
         .join(',');
     }
     emitToRoom(room.code, 'room:delta', delta);
+    scheduleAdminRoomsBroadcast();
   }
 
   function broadcastState(room: InternalRoom, options?: { full?: boolean }) {
@@ -2744,6 +3800,7 @@ async function startServer() {
     if (room.phase === 'LOBBY' && room.mode !== 'streamer') {
       emitHostLobbyCounts(room);
     }
+    scheduleAdminRoomsBroadcast();
   }
 
   function scheduleThrottledBroadcast(room: InternalRoom) {
@@ -2841,6 +3898,7 @@ async function startServer() {
 
   function scheduleLobbyPresenceBroadcast(room: InternalRoom, opts?: { forcePlayers?: boolean }) {
     if (room.phase !== 'LOBBY') return;
+    scheduleAdminRoomsBroadcast();
     if (opts?.forcePlayers) {
       if (room.lobbyPresenceTimer) {
         clearTimeout(room.lobbyPresenceTimer);
@@ -2918,6 +3976,7 @@ async function startServer() {
 
   function scheduleQuestionProgressBroadcast(room: InternalRoom) {
     if (room.phase !== 'QUESTION') return;
+    scheduleAdminRoomsBroadcast();
     const intervalMs = room.players.size >= 150 ? 1100 : room.players.size >= 40 ? 800 : 600;
     const now = Date.now();
     const elapsed = now - (room.lastQuestionProgressAt ?? 0);
@@ -4166,6 +5225,21 @@ async function startServer() {
       totalParticipants,
     };
 
+    const notifyHistorySaved = (autoCount = 0) => {
+      pushAdminEvent(
+        'game',
+        'Partie terminée',
+        autoCount > 0
+          ? `${totalParticipants} joueurs · +${autoCount} Mode Ravus`
+          : `${totalParticipants} joueur(s)`,
+        room.code,
+      );
+      if (adminNsp.sockets.size > 0) {
+        adminNsp.emit('admin:historyUpdated');
+      }
+      scheduleAdminRoomsBroadcast();
+    };
+
     if (autoRavusIds.length > 0) {
       void enqueueRavusMutation(async () => {
         try {
@@ -4179,6 +5253,7 @@ async function startServer() {
           });
           if (stillEligibleIds.length === 0) {
             await saveGameHistoryRecord(baseRecord);
+            notifyHistorySaved(0);
             return;
           }
           const applied = await persistRavusFlagsByIds(stillEligibleIds, true);
@@ -4187,19 +5262,22 @@ async function startServer() {
               `[ravus] Auto-Ravus failed for run ${baseRecord.id} (${stillEligibleIds.length} questions): ${applied.error}`,
             );
             await saveGameHistoryRecord(baseRecord);
+            notifyHistorySaved(0);
             return;
           }
           await saveGameHistoryRecord({
             ...baseRecord,
             autoRavusQuestionIds: stillEligibleIds,
           });
+          notifyHistorySaved(stillEligibleIds.length);
         } catch (err) {
           console.error(`[ravus] Auto-Ravus error for run ${baseRecord.id}:`, err);
           await saveGameHistoryRecord(baseRecord);
+          notifyHistorySaved(0);
         }
       });
     } else {
-      void saveGameHistoryRecord(baseRecord);
+      void saveGameHistoryRecord(baseRecord).then(() => notifyHistorySaved(0));
     }
   }
 
@@ -4272,6 +5350,16 @@ async function startServer() {
     if (languageClipKeys.length > 0) {
       prewarmLanguageClips(languageClipKeys.slice(0, 1));
     }
+
+    pushAdminEvent(
+      'game',
+      'Partie lancée',
+      room.autoRavusEligible
+        ? `${launchPlayerCount} joueur(s) · Auto-Ravus actif`
+        : `${launchPlayerCount} joueur(s)`,
+      room.code,
+    );
+    scheduleAdminRoomsBroadcast(true);
 
     room.countdownTimer = setTimeout(() => {
       startQuestion(room, 0);
@@ -4782,6 +5870,7 @@ async function startServer() {
     };
 
     rooms.set(TEST_ROOM_CODE, testRoom);
+    scheduleAdminRoomsBroadcast(true);
     return testRoom;
   }
 
@@ -4979,6 +6068,8 @@ async function startServer() {
     );
     if (!anyConnected) {
       if (room.cleanupTimer) clearTimeout(room.cleanupTimer);
+      const delayMs = room.mode === 'streamer' ? 5 * 60 * 1000 : 15 * 60 * 1000;
+      room.closingAt = Date.now() + delayMs;
       room.cleanupTimer = setTimeout(() => {
         const stillEmpty = Array.from(room.players.values()).every(
           (p) => p.isTwitchViewer || p.isBot || !p.connected,
@@ -4989,11 +6080,17 @@ async function startServer() {
           clearRoomNetworkTimers(room);
           room.twitchClient?.close();
           rooms.delete(room.code);
+          scheduleAdminRoomsBroadcast(true);
         }
-      }, room.mode === 'streamer' ? 5 * 60 * 1000 : 15 * 60 * 1000);
-    } else if (room.cleanupTimer) {
-      clearTimeout(room.cleanupTimer);
-      room.cleanupTimer = undefined;
+      }, delayMs);
+      scheduleAdminRoomsBroadcast(true);
+    } else if (room.cleanupTimer || room.closingAt) {
+      if (room.cleanupTimer) {
+        clearTimeout(room.cleanupTimer);
+        room.cleanupTimer = undefined;
+      }
+      room.closingAt = undefined;
+      scheduleAdminRoomsBroadcast(true);
     }
   }
 
@@ -5192,6 +6289,8 @@ async function startServer() {
         });
 
         rooms.set(code, room);
+        pushAdminEvent('room', 'Salon créé', cleanNick, code);
+        scheduleAdminRoomsBroadcast(true);
         currentRoomCode = code;
         currentPlayerId = playerId;
         socket.join(code);
@@ -5322,6 +6421,8 @@ async function startServer() {
         });
 
         rooms.set(code, room);
+        pushAdminEvent('room', 'Salon streamer créé', `#${channelLogin}`, code);
+        scheduleAdminRoomsBroadcast(true);
         currentRoomCode = code;
         currentPlayerId = playerId;
         socket.join(code);
@@ -6532,6 +7633,8 @@ async function startServer() {
           clearRoomNetworkTimers(room);
           room.twitchClient?.close();
           rooms.delete(room.code);
+          pushAdminEvent('room', 'Salon streamer fermé', undefined, room.code);
+          scheduleAdminRoomsBroadcast(true);
         } else {
           room.players.delete(currentPlayerId);
           room.leaderboardDirty = true;
@@ -6544,6 +7647,8 @@ async function startServer() {
             scheduleLobbyPresenceBroadcast(room);
           } else if (room.phase === 'QUESTION') {
             scheduleQuestionProgressBroadcast(room);
+          } else {
+            scheduleAdminRoomsBroadcast();
           }
         }
       }
@@ -6576,6 +7681,8 @@ async function startServer() {
         scheduleLobbyPresenceBroadcast(room);
       } else if (room.phase === 'QUESTION') {
         scheduleQuestionProgressBroadcast(room);
+      } else {
+        scheduleAdminRoomsBroadcast();
       }
     });
   });
@@ -6620,15 +7727,7 @@ async function startServer() {
     console.log(`Le Quiz server listening on http://localhost:${PORT}`);
   });
 
-  void warmBlindtestV2Cache(() => {
-    deezerCacheVersion += 1;
-    for (const room of rooms.values()) {
-      room.cachedQuestionStatsKey = undefined;
-      if (room.phase === 'LOBBY') {
-        broadcastSettingsUpdate(room, true);
-      }
-    }
-  });
+  void warmBlindtestV2Cache(handleDeezerWarmupDone);
 }
 
 startServer().catch((err) => {

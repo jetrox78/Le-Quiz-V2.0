@@ -689,6 +689,18 @@ export async function ensureDeezerWarmup(timeoutMs = 4500): Promise<void> {
   ]);
 }
 
+export function getDeezerWarmupStatus(): { loaded: number; total: number; warming: boolean } {
+  let loaded = 0;
+  for (const id of ALL_BLINDTEST_V2_GENRE_IDS) {
+    if (genrePoolCache.has(id)) loaded += 1;
+  }
+  return {
+    loaded,
+    total: ALL_BLINDTEST_V2_GENRE_IDS.length,
+    warming: Boolean(globalDeezer.__deezerWarmupPromise),
+  };
+}
+
 export function getDeezerCacheSignature(): string {
   return ALL_BLINDTEST_V2_GENRE_IDS.map((id) => {
     const cached = genrePoolCache.get(id);

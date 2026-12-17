@@ -468,6 +468,20 @@
   animation: lequiz-map-hover-fade 140ms ease-out both;
 }
 
+@keyframes lequiz-admin-eq {
+  0%, 100% {
+    transform: scaleY(0.28);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+.lequiz-admin-eq-bar {
+  transform-origin: bottom center;
+  animation: lequiz-admin-eq 680ms ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .lequiz-vinyl-spin,
   .lequiz-cat-sheen,
@@ -481,7 +495,8 @@
   .lequiz-map-ring-out,
   .lequiz-map-pop,
   .lequiz-map-arc-glint,
-  .lequiz-map-hover-fade {
+  .lequiz-map-hover-fade,
+  .lequiz-admin-eq-bar {
     animation: none !important;
   }
 
