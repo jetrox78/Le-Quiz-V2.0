@@ -156,7 +156,7 @@ const BLINDTEST_V2_SOURCES: Record<string, GenrePlaylistSource> = {
     targetTopCount: 90,
   },
   fr_90s: {
-    playlistIds: ['1051470831', '16074489543', '6002098584'],
+    playlistIds: ['1051470831', '9626959702', '15920398323', '6002098584'],
     fallbackQuery: 'tubes francais annees 90',
     targetTopCount: 90,
   },
@@ -423,12 +423,41 @@ function shuffleArray<T>(items: T[]): T[] {
   return copy;
 }
 
+let deezerThrottleChain: Promise<void> = Promise.resolve();
+let lastDeezerRequestAt = 0;
+const DEEZER_MIN_REQUEST_INTERVAL_MS = 130;
+
+async function waitForDeezerSlot(): Promise<void> {
+  const prev = deezerThrottleChain;
+  let release!: () => void;
+  deezerThrottleChain = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await prev;
+  try {
+    const now = Date.now();
+    const waitMs = Math.max(0, lastDeezerRequestAt + DEEZER_MIN_REQUEST_INTERVAL_MS - now);
+    if (waitMs > 0) {
+      await new Promise<void>((resolve) => setTimeout(resolve, waitMs));
+    }
+    lastDeezerRequestAt = Date.now();
+  } finally {
+    release();
+  }
+}
+
 async function fetchJsonTrackList(url: string): Promise<RawDeezerTrack[]> {
-  for (let attempt = 0; attempt < 3; attempt += 1) {
+  const retryDelays = [700, 1400, 2600];
+  for (let attempt = 0; attempt <= retryDelays.length; attempt += 1) {
+    await waitForDeezerSlot();
     const response = await fetch(url, {
       headers: { Accept: 'application/json' },
       signal: AbortSignal.timeout(9000),
     });
+    if (response.status === 429 && attempt < retryDelays.length) {
+      await new Promise<void>((resolve) => setTimeout(resolve, retryDelays[attempt]));
+      continue;
+    }
     if (!response.ok) {
       throw new Error(`Deezer API HTTP ${response.status}`);
     }
@@ -436,8 +465,8 @@ async function fetchJsonTrackList(url: string): Promise<RawDeezerTrack[]> {
       data?: RawDeezerTrack[];
       error?: { code?: number; message?: string };
     };
-    if (json.error?.code === 4 && attempt < 2) {
-      await new Promise<void>((resolve) => setTimeout(resolve, attempt === 0 ? 450 : 1000));
+    if (json.error?.code === 4 && attempt < retryDelays.length) {
+      await new Promise<void>((resolve) => setTimeout(resolve, retryDelays[attempt]));
       continue;
     }
     if (json.error) {
@@ -492,7 +521,8 @@ async function loadGenreTopPoolFromDeezer(genreId: string): Promise<GenreTrackEn
       try {
         return await fetchPlaylistTracksCached(playlistId);
       } catch (err) {
-        console.warn(`[deezer] playlist ${playlistId} (${genreId}) failed:`, err);
+        const message = err instanceof Error ? err.message : String(err);
+        console.warn(`[deezer] playlist ${playlistId} (${genreId}) failed: ${message}`);
         return [] as RawDeezerTrack[];
       }
     }),
@@ -515,7 +545,8 @@ async function loadGenreTopPoolFromDeezer(genreId: string): Promise<GenreTrackEn
         if (mapped) collected.push(mapped);
       }
     } catch (err) {
-      console.warn(`[deezer] fallback search (${genreId}) failed:`, err);
+      const message = err instanceof Error ? err.message : String(err);
+      console.warn(`[deezer] fallback search (${genreId}) failed: ${message}`);
     }
   }
 
@@ -650,7 +681,7 @@ export async function warmBlindtestV2Cache(onComplete?: () => void): Promise<voi
         return;
       }
 
-      const batchSize = 2;
+      const batchSize = 1;
       const failedGenres: string[] = [];
       for (let i = 0; i < missingOrExpired.length; i += batchSize) {
         const batch = missingOrExpired.slice(i, i + batchSize);
@@ -661,7 +692,7 @@ export async function warmBlindtestV2Cache(onComplete?: () => void): Promise<voi
           }
         });
         if (i + batchSize < missingOrExpired.length) {
-          await new Promise<void>((resolve) => setTimeout(resolve, 250));
+          await new Promise<void>((resolve) => setTimeout(resolve, 150));
         }
       }
 
