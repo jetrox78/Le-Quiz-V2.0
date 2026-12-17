@@ -5,6 +5,11 @@ const ORDER_SFX_URLS = {
   perfect: '/media/sfx/order-perfect.mp3',
 } as const;
 
+const PODIUM_SFX_URLS = {
+  step: '/media/sfx/podium-step.mp3',
+  victory: '/media/sfx/podium-victory.mp3',
+} as const;
+
 class SoundEngine {
   private ctx: AudioContext | null = null;
   private muted = false;
@@ -14,6 +19,7 @@ class SoundEngine {
   private sfxLoading = new Set<string>();
   private sfxFallbackEls = new Map<string, HTMLAudioElement>();
   private activeOrderVoice: { source: AudioBufferSourceNode; gain: GainNode } | null = null;
+  private activePodiumVoice: { source: AudioBufferSourceNode; gain: GainNode } | null = null;
 
   constructor() {
     try {
@@ -78,6 +84,12 @@ class SoundEngine {
     this.preloadSfxBuffer(ORDER_SFX_URLS.perfect);
   }
 
+  public preloadPodiumSfx(): void {
+    if (this.muted) return;
+    this.preloadSfxBuffer(PODIUM_SFX_URLS.step);
+    this.preloadSfxBuffer(PODIUM_SFX_URLS.victory);
+  }
+
   public stopOrderSfx(): void {
     const active = this.activeOrderVoice;
     this.activeOrderVoice = null;
@@ -95,6 +107,29 @@ class SoundEngine {
     for (const el of this.sfxFallbackEls.values()) {
       el.pause();
       el.currentTime = 0;
+    }
+  }
+
+  public stopPodiumSfx(): void {
+    const active = this.activePodiumVoice;
+    this.activePodiumVoice = null;
+    if (active && this.ctx) {
+      try {
+        const now = this.ctx.currentTime;
+        active.gain.gain.cancelScheduledValues(now);
+        active.gain.gain.setValueAtTime(Math.max(0.0001, active.gain.gain.value), now);
+        active.gain.gain.linearRampToValueAtTime(0.0001, now + 0.04);
+        active.source.stop(now + 0.045);
+      } catch {
+        // ignore stopped source
+      }
+    }
+    for (const url of Object.values(PODIUM_SFX_URLS)) {
+      const el = this.sfxFallbackEls.get(url);
+      if (el) {
+        el.pause();
+        el.currentTime = 0;
+      }
     }
   }
 
@@ -200,6 +235,7 @@ class SoundEngine {
         this.wrongAudio.currentTime = 0;
       }
       this.stopOrderSfx();
+      this.stopPodiumSfx();
     }
     try {
       localStorage.setItem('lequiz_muted', String(val));
@@ -346,31 +382,123 @@ class SoundEngine {
     this.tone(180, 0.22, 'sawtooth', 0.06, 0.13, 140);
   }
 
+  private playPodiumBuffer(
+    url: string,
+    opts: { volume: number; playbackRate?: number; fallback: () => void },
+  ): void {
+    if (this.muted || typeof window === 'undefined') return;
+    const playbackRate = opts.playbackRate ?? 1;
+    const ctx = this.getCtx();
+    const cachedBuffer = ctx ? this.sfxBuffers.get(url) : undefined;
+
+    if (ctx && cachedBuffer) {
+      try {
+        if (ctx.state === 'suspended') {
+          void ctx.resume();
+        }
+        if (this.activePodiumVoice) {
+          const prev = this.activePodiumVoice;
+          const t = ctx.currentTime;
+          try {
+            prev.gain.gain.cancelScheduledValues(t);
+            prev.gain.gain.setValueAtTime(Math.max(0.0001, prev.gain.gain.value), t);
+            prev.gain.gain.linearRampToValueAtTime(0.0001, t + 0.04);
+            prev.source.stop(t + 0.045);
+          } catch {
+            // ignore
+          }
+          this.activePodiumVoice = null;
+        }
+
+        const source = ctx.createBufferSource();
+        const gain = ctx.createGain();
+        source.buffer = cachedBuffer;
+        source.playbackRate.value = playbackRate;
+        gain.gain.setValueAtTime(opts.volume, ctx.currentTime);
+        source.connect(gain);
+        gain.connect(ctx.destination);
+        this.activePodiumVoice = { source, gain };
+        source.onended = () => {
+          if (this.activePodiumVoice?.source === source) {
+            this.activePodiumVoice = null;
+          }
+        };
+        source.start(0);
+        return;
+      } catch {
+        // fall through to HTMLAudio / synth fallback
+      }
+    }
+
+    this.preloadSfxBuffer(url);
+    try {
+      for (const otherUrl of Object.values(PODIUM_SFX_URLS)) {
+        const other = this.sfxFallbackEls.get(otherUrl);
+        if (other && !other.paused) {
+          other.pause();
+          other.currentTime = 0;
+        }
+      }
+      let el = this.sfxFallbackEls.get(url);
+      if (!el) {
+        el = new Audio(url);
+        el.preload = 'auto';
+        this.sfxFallbackEls.set(url, el);
+      }
+      el.volume = opts.volume;
+      el.playbackRate = playbackRate;
+      el.currentTime = 0;
+      const p = el.play();
+      if (p && typeof p.catch === 'function') {
+        p.catch(() => opts.fallback());
+      }
+    } catch {
+      opts.fallback();
+    }
+  }
+
   public playDrumrollPulse(step: number) {
-    const freq = 180 + Math.min(8, Math.max(0, step)) * 22;
-    this.tone(freq, 0.06, 'triangle', 0.08, 0, freq * 0.85);
+    const freq = 140 + Math.min(8, Math.max(0, step)) * 14;
+    this.tone(freq, 0.05, 'sine', 0.04, 0, freq * 0.88);
   }
 
   public playPodiumReveal(place: 1 | 2 | 3) {
     if (place === 3) {
-      this.tone(392, 0.11, 'triangle', 0.12, 0);
-      this.tone(523.25, 0.22, 'triangle', 0.13, 0.09);
+      this.playPodiumBuffer(PODIUM_SFX_URLS.step, {
+        volume: 0.16,
+        playbackRate: 0.94,
+        fallback: () => {
+          this.tone(392, 0.1, 'sine', 0.06, 0);
+          this.tone(523.25, 0.18, 'sine', 0.06, 0.08);
+        },
+      });
       return;
     }
     if (place === 2) {
-      this.tone(493.88, 0.11, 'triangle', 0.12, 0);
-      this.tone(659.25, 0.24, 'triangle', 0.14, 0.09);
+      this.playPodiumBuffer(PODIUM_SFX_URLS.step, {
+        volume: 0.19,
+        playbackRate: 1.04,
+        fallback: () => {
+          this.tone(493.88, 0.1, 'sine', 0.06, 0);
+          this.tone(659.25, 0.2, 'sine', 0.07, 0.08);
+        },
+      });
       return;
     }
     this.playVictory();
   }
 
   public playVictory() {
-    const notes = [523.25, 659.25, 783.99, 1046.5, 783.99, 1046.5];
-    const delays = [0, 0.1, 0.2, 0.3, 0.46, 0.58];
-    const durs = [0.1, 0.1, 0.1, 0.15, 0.1, 0.42];
-    notes.forEach((f, i) => {
-      this.tone(f, durs[i], 'triangle', 0.13, delays[i]);
+    this.playPodiumBuffer(PODIUM_SFX_URLS.victory, {
+      volume: 0.24,
+      playbackRate: 1,
+      fallback: () => {
+        const notes = [523.25, 659.25, 783.99, 1046.5];
+        const delays = [0, 0.09, 0.18, 0.28];
+        notes.forEach((f, i) => {
+          this.tone(f, i === 3 ? 0.34 : 0.11, 'sine', 0.07, delays[i]);
+        });
+      },
     });
   }
 }
