@@ -349,6 +349,7 @@ interface InternalRoom {
   chat: ChatMessage[];
   customQuestions: QuizQuestion[];
   sessionBlindtestQuestions?: QuizQuestion[];
+  sessionBlindtestVersion?: number;
   useCustomBankOnly: boolean;
   deck: QuizQuestion[];
   usedQuestionIds: Set<string>;
@@ -701,6 +702,15 @@ function buildBalancedDeck(pool: QuizQuestion[], count: number): QuizQuestion[] 
   return ordered;
 }
 
+function normalizeOrderReplacementText(value: string): string {
+  return value
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+
 function pickReplacementQuestion(
   room: InternalRoom,
   skippedQuestion: QuizQuestion,
@@ -709,6 +719,19 @@ function pickReplacementQuestion(
   const filtered = filterQuestionsBySettings(pool, room.settings);
   const unused = filtered.filter((q) => !room.usedQuestionIds.has(q.id));
   if (unused.length === 0) return null;
+
+  const usedOrderItemIds = new Set<string>();
+  const usedOrderItemKeys = new Set<string>();
+  for (const q of pool) {
+    if (q.category !== ORDER_MUSIC_CATEGORY || !q.orderItems) continue;
+    if (!room.usedQuestionIds.has(q.id) && !room.deck.some((dq) => dq.id === q.id)) continue;
+    for (const item of q.orderItems) {
+      usedOrderItemIds.add(String(item.id));
+      usedOrderItemKeys.add(
+        `${normalizeOrderReplacementText(item.artist)}::${normalizeOrderReplacementText(item.title)}`,
+      );
+    }
+  }
 
   const deckCategoryCounts = new Map<string, number>();
   room.deck.forEach((q, idx) => {
@@ -731,7 +754,18 @@ function pickReplacementQuestion(
     const sameAsSkippedPenalty = q.category === skippedQuestion.category ? 0.45 : 0;
     const adjacentPenalty =
       q.category === prevCat || q.category === nextCat ? 0.25 : 0;
-    const score = countInDeck + sameAsSkippedPenalty + adjacentPenalty;
+    let orderOverlapPenalty = 0;
+    if (q.category === ORDER_MUSIC_CATEGORY && q.orderItems) {
+      const hasOverlap = q.orderItems.some(
+        (item) =>
+          usedOrderItemIds.has(String(item.id)) ||
+          usedOrderItemKeys.has(
+            `${normalizeOrderReplacementText(item.artist)}::${normalizeOrderReplacementText(item.title)}`,
+          ),
+      );
+      if (hasOverlap) orderOverlapPenalty = 1000;
+    }
+    const score = countInDeck + sameAsSkippedPenalty + adjacentPenalty + orderOverlapPenalty;
 
     if (score < bestScore - 1e-6) {
       bestScore = score;
@@ -778,7 +812,12 @@ function getCachedQuestionStats(room: InternalRoom) {
   const diffs = room.settings.selectedDifficulties ?? ALL_DIFFICULTIES;
   const btGenres = room.settings.blindtestV2Genres ?? ALL_BLINDTEST_V2_GENRE_IDS;
   const orderGenres = room.settings.orderMusicGenres ?? ALL_BLINDTEST_V2_GENRE_IDS;
-  const statsKey = `${questionBankVersion}:${deezerCacheVersion}:${room.useCustomBankOnly ? 1 : 0}:${room.customQuestions.length}:${room.settings.ravusMode ? 1 : 0}:${room.settings.selectedCategories.join('\u0001')}:${diffs.join(',')}:${btGenres.join(',')}:${orderGenres.join(',')}`;
+  const sessionBtCount = room.sessionBlindtestQuestions?.length ?? 0;
+  const sessionBtVersion = room.sessionBlindtestVersion ?? 0;
+  const orderCriterion = room.settings.orderMusicCriterion ?? 'mixed';
+  const btAnswerMode = room.settings.blindtestV2AnswerMode ?? 'mixed';
+  const btGuessTarget = room.settings.blindtestV2GuessTarget ?? 'artist';
+  const statsKey = `${questionBankVersion}:${deezerCacheVersion}:${sessionBtVersion}:${sessionBtCount}:${room.mode}:${room.useCustomBankOnly ? 1 : 0}:${room.customQuestions.length}:${room.settings.ravusMode ? 1 : 0}:${room.settings.selectedCategories.join('\u0001')}:${diffs.join(',')}:${btGenres.join(',')}:${btAnswerMode}:${btGuessTarget}:${orderGenres.join(',')}:${orderCriterion}`;
   if (room.cachedQuestionStatsKey === statsKey && room.cachedQuestionStats) {
     return room.cachedQuestionStats;
   }
@@ -5882,7 +5921,9 @@ async function startServer() {
 
   async function prepareSessionBlindtestForRoom(room: InternalRoom): Promise<void> {
     room.sessionBlindtestQuestions = undefined;
+    room.sessionBlindtestVersion = (room.sessionBlindtestVersion ?? 0) + 1;
     room.cachedAmbiguousKey = undefined;
+    room.cachedQuestionStatsKey = undefined;
     if (room.useCustomBankOnly && room.customQuestions.length > 0) return;
 
     const wantBlindtestV2 = room.settings.selectedCategories.includes('Blindtest V2 (Bêta)');
@@ -5901,8 +5942,8 @@ async function startServer() {
           room.settings.selectedCategories.length === 1 &&
           room.settings.selectedCategories[0] === 'Blindtest V2 (Bêta)';
         const targetCount = onlyBlindtestV2
-          ? Math.min(80, room.settings.questionCount + 8)
-          : Math.min(60, Math.max(room.settings.questionCount + 6, 24));
+          ? Math.min(96, room.settings.questionCount + 12)
+          : Math.min(64, Math.max(room.settings.questionCount + 8, 24));
 
         const generated = await buildBlindtestV2QuestionsForGame({
           genreIds: genres,
@@ -5923,8 +5964,8 @@ async function startServer() {
           room.settings.selectedCategories.length === 1 &&
           room.settings.selectedCategories[0] === ORDER_MUSIC_CATEGORY;
         const orderTargetCount = onlyOrderMusic
-          ? Math.min(80, room.settings.questionCount + 6)
-          : Math.min(36, Math.max(Math.ceil(room.settings.questionCount * 0.6), 12));
+          ? Math.min(96, room.settings.questionCount + 12)
+          : Math.min(48, Math.max(Math.ceil(room.settings.questionCount * 0.75), 16));
 
         const generatedOrder = await buildOrderMusicQuestionsForGame({
           genreIds: orderGenres,
@@ -5943,7 +5984,9 @@ async function startServer() {
         const resolvedShort = shortIdById.get(q.id);
         return resolvedShort ? { ...q, shortId: resolvedShort } : q;
       });
+      room.sessionBlindtestVersion = (room.sessionBlindtestVersion ?? 0) + 1;
       room.cachedAmbiguousKey = undefined;
+      room.cachedQuestionStatsKey = undefined;
     }
   }
 
@@ -7577,8 +7620,10 @@ async function startServer() {
       room.phase = 'LOBBY';
       room.deck = [];
       room.sessionBlindtestQuestions = undefined;
+      room.sessionBlindtestVersion = (room.sessionBlindtestVersion ?? 0) + 1;
       room.usedQuestionIds.clear();
       room.cachedAmbiguousKey = undefined;
+      room.cachedQuestionStatsKey = undefined;
       room.currentQuestionIndex = 0;
       room.countdownEndsAt = null;
       room.questionStartedAt = null;

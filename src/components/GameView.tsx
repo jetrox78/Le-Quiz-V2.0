@@ -272,6 +272,12 @@ export function GameView({
   }, [room.serverTime]);
 
   useEffect(() => {
+    if (room.phase !== 'QUESTION') {
+      setSkipping(false);
+    }
+  }, [room.phase]);
+
+  useEffect(() => {
     if (!question) return;
     setSelectedOption(null);
     setFreeDraft('');

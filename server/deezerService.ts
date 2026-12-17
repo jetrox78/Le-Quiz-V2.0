@@ -863,18 +863,30 @@ function buildYearScoredPool(tracks: GenreTrackEntry[]): ScoredOrderTrack[] {
   return list;
 }
 
+function buildOrderTrackKey(artist: string, title: string): string {
+  return `${normalizeDedupKey(cleanArtistForQuiz(artist))}::${normalizeDedupKey(cleanTrackTitleForQuiz(title))}`;
+}
+
 function pickFiveStreamsDeterministic(
   sortedPoolDesc: ScoredOrderTrack[],
   source: 'youtube' | 'deezer',
-  usageCounts: Map<number, number>,
+  excludedIds: Set<number>,
+  excludedKeys: Set<string>,
   seedStr: string,
 ): ScoredOrderTrack[] | null {
-  if (sortedPoolDesc.length < 5) return null;
+  const availablePool = sortedPoolDesc.filter(
+    (cand) =>
+      !excludedIds.has(cand.track.id) &&
+      !excludedKeys.has(buildOrderTrackKey(cand.track.cleanArtist, cand.track.cleanTitle)),
+  );
+  if (availablePool.length < 5) return null;
+
   const rng = createSeededRng(seedStr);
-  const total = sortedPoolDesc.length;
+  const total = availablePool.length;
   const selected: ScoredOrderTrack[] = [];
   const usedArtists = new Set<string>();
   const usedIds = new Set<number>();
+  const usedKeys = new Set<string>();
 
   const hasClearGap = (prevVal: number, candVal: number, strict: boolean): boolean => {
     if (candVal >= prevVal) return false;
@@ -888,12 +900,12 @@ function pickFiveStreamsDeterministic(
   for (let tier = 0; tier < 5; tier += 1) {
     const start = Math.floor((tier * total) / 5);
     const end = Math.max(start + 1, Math.floor(((tier + 1) * total) / 5));
-    const slice = seededShuffleArray(sortedPoolDesc.slice(start, end), rng);
-    slice.sort((a, b) => (usageCounts.get(a.track.id) ?? 0) - (usageCounts.get(b.track.id) ?? 0));
+    const slice = seededShuffleArray(availablePool.slice(start, end), rng);
 
     const prevSelected = selected[selected.length - 1];
     let chosen: ScoredOrderTrack | undefined = slice.find((cand) => {
-      if (usedIds.has(cand.track.id)) return false;
+      const trackKey = buildOrderTrackKey(cand.track.cleanArtist, cand.track.cleanTitle);
+      if (usedIds.has(cand.track.id) || usedKeys.has(trackKey)) return false;
       const artistKey = normalizeDedupKey(cand.track.cleanArtist);
       if (usedArtists.has(artistKey)) return false;
       if (prevSelected && !hasClearGap(prevSelected.metricValue, cand.metricValue, true)) return false;
@@ -902,7 +914,8 @@ function pickFiveStreamsDeterministic(
 
     if (!chosen) {
       chosen = slice.find((cand) => {
-        if (usedIds.has(cand.track.id)) return false;
+        const trackKey = buildOrderTrackKey(cand.track.cleanArtist, cand.track.cleanTitle);
+        if (usedIds.has(cand.track.id) || usedKeys.has(trackKey)) return false;
         const artistKey = normalizeDedupKey(cand.track.cleanArtist);
         if (usedArtists.has(artistKey)) return false;
         if (prevSelected && !hasClearGap(prevSelected.metricValue, cand.metricValue, false)) return false;
@@ -911,8 +924,9 @@ function pickFiveStreamsDeterministic(
     }
 
     if (!chosen) {
-      chosen = sortedPoolDesc.find((cand) => {
-        if (usedIds.has(cand.track.id)) return false;
+      chosen = availablePool.find((cand) => {
+        const trackKey = buildOrderTrackKey(cand.track.cleanArtist, cand.track.cleanTitle);
+        if (usedIds.has(cand.track.id) || usedKeys.has(trackKey)) return false;
         if (prevSelected && cand.metricValue >= prevSelected.metricValue) return false;
         return true;
       });
@@ -920,6 +934,7 @@ function pickFiveStreamsDeterministic(
 
     if (!chosen) return null;
     usedIds.add(chosen.track.id);
+    usedKeys.add(buildOrderTrackKey(chosen.track.cleanArtist, chosen.track.cleanTitle));
     usedArtists.add(normalizeDedupKey(chosen.track.cleanArtist));
     selected.push(chosen);
   }
@@ -935,34 +950,43 @@ function pickFiveStreamsDeterministic(
 
 function pickFiveYearDeterministic(
   sortedPoolAsc: ScoredOrderTrack[],
-  usageCounts: Map<number, number>,
+  excludedIds: Set<number>,
+  excludedKeys: Set<string>,
   seedStr: string,
 ): ScoredOrderTrack[] | null {
-  if (sortedPoolAsc.length < 5) return null;
-  const distinctYears = new Set(sortedPoolAsc.map((x) => x.metricValue));
+  const availablePool = sortedPoolAsc.filter(
+    (cand) =>
+      !excludedIds.has(cand.track.id) &&
+      !excludedKeys.has(buildOrderTrackKey(cand.track.cleanArtist, cand.track.cleanTitle)),
+  );
+  if (availablePool.length < 5) return null;
+  const distinctYears = new Set(availablePool.map((x) => x.metricValue));
   if (distinctYears.size < 5) return null;
 
-  const minYear = sortedPoolAsc[0].metricValue;
-  const maxYear = sortedPoolAsc[sortedPoolAsc.length - 1].metricValue;
+  const minYear = availablePool[0].metricValue;
+  const maxYear = availablePool[availablePool.length - 1].metricValue;
   const span = maxYear - minYear;
   const preferredGap = span >= 16 ? 3 : span >= 10 ? 2 : 1;
 
   const rng = createSeededRng(seedStr);
-  const total = sortedPoolAsc.length;
+  const total = availablePool.length;
   const selected: ScoredOrderTrack[] = [];
   const usedArtists = new Set<string>();
   const usedIds = new Set<number>();
+  const usedKeys = new Set<string>();
   const usedYears = new Set<number>();
 
   for (let tier = 0; tier < 5; tier += 1) {
     const start = Math.floor((tier * total) / 5);
     const end = Math.max(start + 1, Math.floor(((tier + 1) * total) / 5));
-    const slice = seededShuffleArray(sortedPoolAsc.slice(start, end), rng);
-    slice.sort((a, b) => (usageCounts.get(a.track.id) ?? 0) - (usageCounts.get(b.track.id) ?? 0));
+    const slice = seededShuffleArray(availablePool.slice(start, end), rng);
 
     const prevSelected = selected[selected.length - 1];
     let chosen: ScoredOrderTrack | undefined = slice.find((cand) => {
-      if (usedIds.has(cand.track.id) || usedYears.has(cand.metricValue)) return false;
+      const trackKey = buildOrderTrackKey(cand.track.cleanArtist, cand.track.cleanTitle);
+      if (usedIds.has(cand.track.id) || usedKeys.has(trackKey) || usedYears.has(cand.metricValue)) {
+        return false;
+      }
       const artistKey = normalizeDedupKey(cand.track.cleanArtist);
       if (usedArtists.has(artistKey)) return false;
       if (prevSelected && cand.metricValue - prevSelected.metricValue < preferredGap) return false;
@@ -971,7 +995,10 @@ function pickFiveYearDeterministic(
 
     if (!chosen) {
       chosen = slice.find((cand) => {
-        if (usedIds.has(cand.track.id) || usedYears.has(cand.metricValue)) return false;
+        const trackKey = buildOrderTrackKey(cand.track.cleanArtist, cand.track.cleanTitle);
+        if (usedIds.has(cand.track.id) || usedKeys.has(trackKey) || usedYears.has(cand.metricValue)) {
+          return false;
+        }
         const artistKey = normalizeDedupKey(cand.track.cleanArtist);
         if (usedArtists.has(artistKey)) return false;
         if (prevSelected && cand.metricValue <= prevSelected.metricValue) return false;
@@ -980,8 +1007,11 @@ function pickFiveYearDeterministic(
     }
 
     if (!chosen) {
-      chosen = sortedPoolAsc.find((cand) => {
-        if (usedIds.has(cand.track.id) || usedYears.has(cand.metricValue)) return false;
+      chosen = availablePool.find((cand) => {
+        const trackKey = buildOrderTrackKey(cand.track.cleanArtist, cand.track.cleanTitle);
+        if (usedIds.has(cand.track.id) || usedKeys.has(trackKey) || usedYears.has(cand.metricValue)) {
+          return false;
+        }
         const artistKey = normalizeDedupKey(cand.track.cleanArtist);
         if (usedArtists.has(artistKey)) return false;
         if (prevSelected && cand.metricValue <= prevSelected.metricValue) return false;
@@ -990,8 +1020,11 @@ function pickFiveYearDeterministic(
     }
 
     if (!chosen) {
-      chosen = sortedPoolAsc.find((cand) => {
-        if (usedIds.has(cand.track.id) || usedYears.has(cand.metricValue)) return false;
+      chosen = availablePool.find((cand) => {
+        const trackKey = buildOrderTrackKey(cand.track.cleanArtist, cand.track.cleanTitle);
+        if (usedIds.has(cand.track.id) || usedKeys.has(trackKey) || usedYears.has(cand.metricValue)) {
+          return false;
+        }
         if (prevSelected && cand.metricValue <= prevSelected.metricValue) return false;
         return true;
       });
@@ -999,6 +1032,7 @@ function pickFiveYearDeterministic(
 
     if (!chosen) return null;
     usedIds.add(chosen.track.id);
+    usedKeys.add(buildOrderTrackKey(chosen.track.cleanArtist, chosen.track.cleanTitle));
     usedYears.add(chosen.metricValue);
     usedArtists.add(normalizeDedupKey(chosen.track.cleanArtist));
     selected.push(chosen);
@@ -1013,163 +1047,202 @@ function pickFiveYearDeterministic(
   return strictlySorted;
 }
 
-function buildDeterministicOrderRoundsForGenre(
-  genreId: string,
-  tracks: GenreTrackEntry[],
-  ravusIds?: Set<string>,
-  shortIdById?: Map<string, string>,
-  criterion: OrderMusicCriterion = 'mixed',
-): QuizQuestion[] {
-  if (tracks.length < 5) return [];
+function buildGlobalDeterministicOrderCatalog(opts?: {
+  genrePools?: Map<string, GenreTrackEntry[]>;
+  ravusIds?: Set<string>;
+  shortIdById?: Map<string, string>;
+  criterion?: OrderMusicCriterion;
+}): Map<string, QuizQuestion[]> {
+  const criterion: OrderMusicCriterion = opts?.criterion ?? 'mixed';
+  const roundsByGenre = new Map<string, QuizQuestion[]>();
 
-  const streamsInfo = buildStreamsScoredPool(tracks);
-  const yearPool = criterion !== 'streams' ? buildYearScoredPool(tracks) : [];
-
-  const meta = GENRE_META_BY_ID.get(genreId);
-  const genreLabel = meta ? meta.label : genreId;
-  const genreLegacyRavus = Boolean(ravusIds?.has(`deezer-order-${genreId}`));
-  const usageCounts = new Map<number, number>();
-  const rounds: QuizQuestion[] = [];
+  // Règle globale par critère : une musique ne doit jamais revenir deux fois
+  // dans les manches "plus ancien -> plus récent" ni deux fois dans les manches "plus populaire",
+  // même entre catégories différentes (elle peut toutefois apparaître 1 fois dans chaque critère).
+  const globalYearUsedIds = new Set<number>();
+  const globalYearUsedKeys = new Set<string>();
+  const globalPopularUsedIds = new Set<number>();
+  const globalPopularUsedKeys = new Set<string>();
   const seenSignatures = new Set<string>();
 
-  const targetRounds = getDefaultOrderMusicRoundsForGenre(genreId);
-  for (let r = 0; r < targetRounds; r += 1) {
-    const wantYear =
-      criterion === 'year' || (criterion === 'mixed' && r % 2 === 1);
-
-    let activeMode: 'streams' | 'views' | 'year' = wantYear
-      ? 'year'
-      : streamsInfo.source === 'youtube'
-        ? 'views'
-        : 'streams';
-    let sorted5: ScoredOrderTrack[] | null = null;
-
-    if (wantYear && yearPool.length >= 5) {
-      for (let attempt = 0; attempt < 8; attempt += 1) {
-        const candidate = pickFiveYearDeterministic(
-          yearPool,
-          usageCounts,
-          `${genreId}#year-r${r + 1}#a${attempt}`,
-        );
-        if (!candidate) continue;
-        const sig = `year:${candidate.map((t) => t.track.id).join(',')}`;
-        if (!seenSignatures.has(sig)) {
-          seenSignatures.add(sig);
-          sorted5 = candidate;
-          break;
-        }
-      }
-    }
-
-    if (!sorted5 && criterion === 'year') {
-      continue;
-    }
-
-    if (!sorted5) {
-      activeMode = streamsInfo.source === 'youtube' ? 'views' : 'streams';
-      for (let attempt = 0; attempt < 8; attempt += 1) {
-        const candidate = pickFiveStreamsDeterministic(
-          streamsInfo.pool,
-          streamsInfo.source,
-          usageCounts,
-          `${genreId}#order-r${r + 1}#a${attempt}`,
-        );
-        if (!candidate) continue;
-        const sig = `streams:${candidate.map((t) => t.track.id).join(',')}`;
-        if (!seenSignatures.has(sig)) {
-          seenSignatures.add(sig);
-          sorted5 = candidate;
-          break;
-        }
-      }
-    }
-
-    if (!sorted5) continue;
-
-    for (const entry of sorted5) {
-      usageCounts.set(entry.track.id, (usageCounts.get(entry.track.id) ?? 0) + 1);
-    }
-
-    const correctOrderIds = sorted5.map((entry) => String(entry.track.id));
-    const shuffleRng = createSeededRng(`${genreId}#order-shuffle-r${r + 1}`);
-    let shuffled5 = seededShuffleArray(sorted5, shuffleRng);
-    for (let attempt = 0; attempt < 6; attempt += 1) {
-      const sameAsAnswer = shuffled5.every(
-        (entry, idx) => String(entry.track.id) === correctOrderIds[idx],
-      );
-      if (!sameAsAnswer) break;
-      shuffled5 = seededShuffleArray(sorted5, shuffleRng);
-    }
-
-    const orderItems: OrderMusicItem[] = shuffled5.map((entry) => ({
-      id: String(entry.track.id),
-      title: entry.track.cleanTitle,
-      artist: entry.track.cleanArtist,
-      coverUrl:
-        entry.track.coverMedium || entry.track.coverSmall || entry.track.coverBig || undefined,
-      previewUrl: entry.track.previewUrl,
-      genreLabel,
-      rank: entry.metricValue,
-      metricValue: entry.metricValue,
-      metricDisplay: entry.metricDisplay,
-    }));
-
-    const id = `deezer-order-${genreId}-r${r + 1}`;
-    const diff = ORDER_MUSIC_ROUND_DIFFICULTIES[r % ORDER_MUSIC_ROUND_DIFFICULTIES.length] ?? 'moyen';
-    const shortId = shortIdById?.get(id);
-
-    const isYearRound = activeMode === 'year';
-    const isYoutubeRound = activeMode === 'views';
-    const prompt = isYearRound
-      ? `${genreLabel} — Rangez ces 5 musiques de la plus ancienne à la plus récente`
-      : isYoutubeRound
-        ? `${genreLabel} — Rangez ces 5 musiques de la plus vue à la moins vue sur YouTube`
-        : `${genreLabel} — Rangez ces 5 musiques de la plus écoutée à la moins écoutée all-time`;
-
-    const correctAnswerDisplay =
-      isYearRound || isYoutubeRound
-        ? `#1 ${sorted5[0].track.cleanTitle} (${sorted5[0].metricDisplay}) → #5 ${sorted5[4].track.cleanTitle} (${sorted5[4].metricDisplay})`
-        : `#1 ${sorted5[0].track.cleanTitle} → #5 ${sorted5[4].track.cleanTitle}`;
-
-    const explanation = isYearRound
-      ? `Années de sortie (${genreLabel}) : ${sorted5
-          .map((entry, i) => `#${i + 1} ${entry.track.cleanTitle} (${entry.metricDisplay})`)
-          .join(' · ')}`
-      : isYoutubeRound
-        ? `Vues YouTube (${genreLabel}) : ${sorted5
-            .map((entry, i) => `#${i + 1} ${entry.track.cleanTitle} (${entry.metricDisplay})`)
-            .join(' · ')}`
-        : `Classement Deezer (${genreLabel}) : ${sorted5
-            .map((entry, i) => `#${i + 1} ${entry.track.cleanTitle}`)
-            .join(' · ')}`;
-
-    const author = isYearRound
-      ? 'Sorties originales'
-      : isYoutubeRound
-        ? 'Vues YouTube'
-        : 'API Deezer';
-
-    rounds.push({
-      id,
-      ...(shortId ? { shortId } : {}),
-      theme: 'Divertissement',
-      category: ORDER_MUSIC_CATEGORY,
-      difficulty: diff,
-      prompt,
-      answerMode: 'order',
-      mediaType: 'none',
-      orderItems,
-      correctOrderIds,
-      orderGenreLabel: genreLabel,
-      orderCriterion: activeMode,
-      correctAnswerDisplay,
-      explanation,
-      author,
-      isRavus: genreLegacyRavus || Boolean(ravusIds?.has(id)) || undefined,
-    });
+  interface PreparedGenreState {
+    genreId: string;
+    genreLabel: string;
+    targetRounds: number;
+    genreLegacyRavus: boolean;
+    streamsInfo: { source: 'youtube' | 'deezer'; pool: ScoredOrderTrack[] };
+    yearPool: ScoredOrderTrack[];
   }
 
-  return rounds;
+  const genreStates: PreparedGenreState[] = [];
+  let maxTargetRounds = 0;
+
+  for (const genreId of ALL_BLINDTEST_V2_GENRE_IDS) {
+    const tracks = opts?.genrePools?.get(genreId) ?? genrePoolCache.get(genreId)?.tracks;
+    if (!tracks || tracks.length < 5) continue;
+
+    const targetRounds = getDefaultOrderMusicRoundsForGenre(genreId);
+    if (targetRounds > maxTargetRounds) maxTargetRounds = targetRounds;
+
+    const meta = GENRE_META_BY_ID.get(genreId);
+    genreStates.push({
+      genreId,
+      genreLabel: meta ? meta.label : genreId,
+      targetRounds,
+      genreLegacyRavus: Boolean(opts?.ravusIds?.has(`deezer-order-${genreId}`)),
+      streamsInfo: buildStreamsScoredPool(tracks),
+      yearPool: criterion !== 'streams' ? buildYearScoredPool(tracks) : [],
+    });
+    roundsByGenre.set(genreId, []);
+  }
+
+  for (let r = 0; r < maxTargetRounds; r += 1) {
+    for (const state of genreStates) {
+      if (r >= state.targetRounds) continue;
+
+      const wantYear =
+        criterion === 'year' || (criterion === 'mixed' && r % 2 === 1);
+
+      let activeMode: 'streams' | 'views' | 'year' = wantYear
+        ? 'year'
+        : state.streamsInfo.source === 'youtube'
+          ? 'views'
+          : 'streams';
+      let sorted5: ScoredOrderTrack[] | null = null;
+
+      if (wantYear && state.yearPool.length >= 5) {
+        for (let attempt = 0; attempt < 8; attempt += 1) {
+          const candidate = pickFiveYearDeterministic(
+            state.yearPool,
+            globalYearUsedIds,
+            globalYearUsedKeys,
+            `${state.genreId}#year-r${r + 1}#a${attempt}`,
+          );
+          if (!candidate) continue;
+          const sig = `year:${candidate.map((t) => t.track.id).join(',')}`;
+          if (!seenSignatures.has(sig)) {
+            seenSignatures.add(sig);
+            sorted5 = candidate;
+            break;
+          }
+        }
+      }
+
+      if (!sorted5 && criterion === 'year') {
+        continue;
+      }
+
+      if (!sorted5) {
+        activeMode = state.streamsInfo.source === 'youtube' ? 'views' : 'streams';
+        for (let attempt = 0; attempt < 8; attempt += 1) {
+          const candidate = pickFiveStreamsDeterministic(
+            state.streamsInfo.pool,
+            state.streamsInfo.source,
+            globalPopularUsedIds,
+            globalPopularUsedKeys,
+            `${state.genreId}#order-r${r + 1}#a${attempt}`,
+          );
+          if (!candidate) continue;
+          const sig = `streams:${candidate.map((t) => t.track.id).join(',')}`;
+          if (!seenSignatures.has(sig)) {
+            seenSignatures.add(sig);
+            sorted5 = candidate;
+            break;
+          }
+        }
+      }
+
+      if (!sorted5) continue;
+
+      const targetIdSet = activeMode === 'year' ? globalYearUsedIds : globalPopularUsedIds;
+      const targetKeySet = activeMode === 'year' ? globalYearUsedKeys : globalPopularUsedKeys;
+      for (const entry of sorted5) {
+        targetIdSet.add(entry.track.id);
+        targetKeySet.add(buildOrderTrackKey(entry.track.cleanArtist, entry.track.cleanTitle));
+      }
+
+      const correctOrderIds = sorted5.map((entry) => String(entry.track.id));
+      const shuffleRng = createSeededRng(`${state.genreId}#order-shuffle-r${r + 1}`);
+      let shuffled5 = seededShuffleArray(sorted5, shuffleRng);
+      for (let attempt = 0; attempt < 6; attempt += 1) {
+        const sameAsAnswer = shuffled5.every(
+          (entry, idx) => String(entry.track.id) === correctOrderIds[idx],
+        );
+        if (!sameAsAnswer) break;
+        shuffled5 = seededShuffleArray(sorted5, shuffleRng);
+      }
+
+      const orderItems: OrderMusicItem[] = shuffled5.map((entry) => ({
+        id: String(entry.track.id),
+        title: entry.track.cleanTitle,
+        artist: entry.track.cleanArtist,
+        coverUrl:
+          entry.track.coverMedium || entry.track.coverSmall || entry.track.coverBig || undefined,
+        previewUrl: entry.track.previewUrl,
+        genreLabel: state.genreLabel,
+        rank: entry.metricValue,
+        metricValue: entry.metricValue,
+        metricDisplay: entry.metricDisplay,
+      }));
+
+      const id = `deezer-order-${state.genreId}-r${r + 1}`;
+      const diff =
+        ORDER_MUSIC_ROUND_DIFFICULTIES[r % ORDER_MUSIC_ROUND_DIFFICULTIES.length] ?? 'moyen';
+      const shortId = opts?.shortIdById?.get(id);
+
+      const isYearRound = activeMode === 'year';
+      const isYoutubeRound = activeMode === 'views';
+      const prompt = isYearRound
+        ? `${state.genreLabel} — Rangez ces 5 musiques de la plus ancienne à la plus récente`
+        : isYoutubeRound
+          ? `${state.genreLabel} — Rangez ces 5 musiques de la plus vue à la moins vue sur YouTube`
+          : `${state.genreLabel} — Rangez ces 5 musiques de la plus écoutée à la moins écoutée all-time`;
+
+      const correctAnswerDisplay =
+        isYearRound || isYoutubeRound
+          ? `#1 ${sorted5[0].track.cleanTitle} (${sorted5[0].metricDisplay}) → #5 ${sorted5[4].track.cleanTitle} (${sorted5[4].metricDisplay})`
+          : `#1 ${sorted5[0].track.cleanTitle} → #5 ${sorted5[4].track.cleanTitle}`;
+
+      const explanation = isYearRound
+        ? `Années de sortie (${state.genreLabel}) : ${sorted5
+            .map((entry, i) => `#${i + 1} ${entry.track.cleanTitle} (${entry.metricDisplay})`)
+            .join(' · ')}`
+        : isYoutubeRound
+          ? `Vues YouTube (${state.genreLabel}) : ${sorted5
+              .map((entry, i) => `#${i + 1} ${entry.track.cleanTitle} (${entry.metricDisplay})`)
+              .join(' · ')}`
+          : `Classement Deezer (${state.genreLabel}) : ${sorted5
+              .map((entry, i) => `#${i + 1} ${entry.track.cleanTitle}`)
+              .join(' · ')}`;
+
+      const author = isYearRound
+        ? 'Sorties originales'
+        : isYoutubeRound
+          ? 'Vues YouTube'
+          : 'API Deezer';
+
+      roundsByGenre.get(state.genreId)!.push({
+        id,
+        ...(shortId ? { shortId } : {}),
+        theme: 'Divertissement',
+        category: ORDER_MUSIC_CATEGORY,
+        difficulty: diff,
+        prompt,
+        answerMode: 'order',
+        mediaType: 'none',
+        orderItems,
+        correctOrderIds,
+        orderGenreLabel: state.genreLabel,
+        orderCriterion: activeMode,
+        correctAnswerDisplay,
+        explanation,
+        author,
+        isRavus: state.genreLegacyRavus || Boolean(opts?.ravusIds?.has(id)) || undefined,
+      });
+    }
+  }
+
+  return roundsByGenre;
 }
 
 export function isDeezerCatalogQuestionId(questionId: string): boolean {
@@ -1178,6 +1251,10 @@ export function isDeezerCatalogQuestionId(questionId: string): boolean {
 
 export function getAdminDeezerCatalogQuestions(ravusIds: Set<string>): QuizQuestion[] {
   const result: QuizQuestion[] = [];
+  const catalogByGenre = buildGlobalDeterministicOrderCatalog({
+    ravusIds,
+    criterion: 'mixed',
+  });
 
   for (const genreId of ALL_BLINDTEST_V2_GENRE_IDS) {
     const cached = genrePoolCache.get(genreId);
@@ -1187,11 +1264,7 @@ export function getAdminDeezerCatalogQuestions(ravusIds: Set<string>): QuizQuest
     const genreLabel = meta ? meta.label : genreId;
     const genreEmoji = meta ? meta.emoji : '💿';
 
-    const orderRounds = buildDeterministicOrderRoundsForGenre(
-      genreId,
-      cached.tracks,
-      ravusIds,
-    );
+    const orderRounds = catalogByGenre.get(genreId) ?? [];
     for (const round of orderRounds) {
       result.push(round);
     }
@@ -1229,14 +1302,14 @@ export function getAdminDeezerCatalogQuestions(ravusIds: Set<string>): QuizQuest
 export function getLoadedDeezerRavusCount(ravusIds: Set<string>): number {
   if (ravusIds.size === 0) return 0;
   let count = 0;
+  const catalogByGenre = buildGlobalDeterministicOrderCatalog({
+    ravusIds,
+    criterion: 'mixed',
+  });
   for (const genreId of ALL_BLINDTEST_V2_GENRE_IDS) {
     const cached = genrePoolCache.get(genreId);
     if (!cached || cached.tracks.length === 0) continue;
-    const orderRounds = buildDeterministicOrderRoundsForGenre(
-      genreId,
-      cached.tracks,
-      ravusIds,
-    );
+    const orderRounds = catalogByGenre.get(genreId) ?? [];
     for (const round of orderRounds) {
       if (round.isRavus) count += 1;
     }
@@ -1593,6 +1666,11 @@ export function getOrderMusicAvailableStats(
     difficile: 0,
   };
 
+  const catalogByGenre = buildGlobalDeterministicOrderCatalog({
+    ravusIds: excludedRavusIds,
+    criterion: 'mixed',
+  });
+
   let totalRounds = 0;
   let matchingRounds = 0;
 
@@ -1629,11 +1707,7 @@ export function getOrderMusicAvailableStats(
       continue;
     }
 
-    const rounds = buildDeterministicOrderRoundsForGenre(
-      genreId,
-      cached.tracks,
-      excludedRavusIds,
-    );
+    const rounds = catalogByGenre.get(genreId) ?? [];
     let validForGenre = 0;
 
     for (const round of rounds) {
@@ -1666,23 +1740,30 @@ function pickFiveSeparatedStreams(
   sortedPoolDesc: ScoredOrderTrack[],
   source: 'youtube' | 'deezer',
   sessionUsedIds: Set<number>,
+  sessionUsedKeys: Set<string>,
 ): ScoredOrderTrack[] | null {
-  if (sortedPoolDesc.length < 5) return null;
+  const availablePool = sortedPoolDesc.filter(
+    (cand) =>
+      !sessionUsedIds.has(cand.track.id) &&
+      !sessionUsedKeys.has(buildOrderTrackKey(cand.track.cleanArtist, cand.track.cleanTitle)),
+  );
+  if (availablePool.length < 5) return null;
 
-  const total = sortedPoolDesc.length;
+  const total = availablePool.length;
   const selected: ScoredOrderTrack[] = [];
   const usedArtists = new Set<string>();
   const usedIds = new Set<number>();
+  const usedKeys = new Set<string>();
 
   for (let tier = 0; tier < 5; tier++) {
     const start = Math.floor((tier * total) / 5);
     const end = Math.max(start + 1, Math.floor(((tier + 1) * total) / 5));
-    const slice = shuffleArray(sortedPoolDesc.slice(start, end));
-    slice.sort((a, b) => Number(sessionUsedIds.has(a.track.id)) - Number(sessionUsedIds.has(b.track.id)));
+    const slice = shuffleArray(availablePool.slice(start, end));
 
     const prevSelected = selected[selected.length - 1];
     let chosen: ScoredOrderTrack | undefined = slice.find((cand) => {
-      if (usedIds.has(cand.track.id)) return false;
+      const trackKey = buildOrderTrackKey(cand.track.cleanArtist, cand.track.cleanTitle);
+      if (usedIds.has(cand.track.id) || usedKeys.has(trackKey)) return false;
       const artistKey = normalizeDedupKey(cand.track.cleanArtist);
       if (usedArtists.has(artistKey)) return false;
       if (prevSelected) {
@@ -1698,7 +1779,8 @@ function pickFiveSeparatedStreams(
 
     if (!chosen) {
       chosen = slice.find((cand) => {
-        if (usedIds.has(cand.track.id)) return false;
+        const trackKey = buildOrderTrackKey(cand.track.cleanArtist, cand.track.cleanTitle);
+        if (usedIds.has(cand.track.id) || usedKeys.has(trackKey)) return false;
         const artistKey = normalizeDedupKey(cand.track.cleanArtist);
         if (usedArtists.has(artistKey)) return false;
         if (prevSelected && cand.metricValue >= prevSelected.metricValue) return false;
@@ -1707,8 +1789,9 @@ function pickFiveSeparatedStreams(
     }
 
     if (!chosen) {
-      chosen = sortedPoolDesc.find((cand) => {
-        if (usedIds.has(cand.track.id)) return false;
+      chosen = availablePool.find((cand) => {
+        const trackKey = buildOrderTrackKey(cand.track.cleanArtist, cand.track.cleanTitle);
+        if (usedIds.has(cand.track.id) || usedKeys.has(trackKey)) return false;
         if (prevSelected && cand.metricValue >= prevSelected.metricValue) return false;
         return true;
       });
@@ -1716,6 +1799,7 @@ function pickFiveSeparatedStreams(
 
     if (!chosen) return null;
     usedIds.add(chosen.track.id);
+    usedKeys.add(buildOrderTrackKey(chosen.track.cleanArtist, chosen.track.cleanTitle));
     usedArtists.add(normalizeDedupKey(chosen.track.cleanArtist));
     selected.push(chosen);
   }
@@ -1732,25 +1816,34 @@ function pickFiveSeparatedStreams(
 function pickFiveSeparatedYears(
   sortedPoolAsc: ScoredOrderTrack[],
   sessionUsedIds: Set<number>,
+  sessionUsedKeys: Set<string>,
 ): ScoredOrderTrack[] | null {
-  if (sortedPoolAsc.length < 5) return null;
-  if (new Set(sortedPoolAsc.map((x) => x.metricValue)).size < 5) return null;
+  const availablePool = sortedPoolAsc.filter(
+    (cand) =>
+      !sessionUsedIds.has(cand.track.id) &&
+      !sessionUsedKeys.has(buildOrderTrackKey(cand.track.cleanArtist, cand.track.cleanTitle)),
+  );
+  if (availablePool.length < 5) return null;
+  if (new Set(availablePool.map((x) => x.metricValue)).size < 5) return null;
 
-  const total = sortedPoolAsc.length;
+  const total = availablePool.length;
   const selected: ScoredOrderTrack[] = [];
   const usedArtists = new Set<string>();
   const usedIds = new Set<number>();
+  const usedKeys = new Set<string>();
   const usedYears = new Set<number>();
 
   for (let tier = 0; tier < 5; tier++) {
     const start = Math.floor((tier * total) / 5);
     const end = Math.max(start + 1, Math.floor(((tier + 1) * total) / 5));
-    const slice = shuffleArray(sortedPoolAsc.slice(start, end));
-    slice.sort((a, b) => Number(sessionUsedIds.has(a.track.id)) - Number(sessionUsedIds.has(b.track.id)));
+    const slice = shuffleArray(availablePool.slice(start, end));
 
     const prevSelected = selected[selected.length - 1];
     let chosen: ScoredOrderTrack | undefined = slice.find((cand) => {
-      if (usedIds.has(cand.track.id) || usedYears.has(cand.metricValue)) return false;
+      const trackKey = buildOrderTrackKey(cand.track.cleanArtist, cand.track.cleanTitle);
+      if (usedIds.has(cand.track.id) || usedKeys.has(trackKey) || usedYears.has(cand.metricValue)) {
+        return false;
+      }
       const artistKey = normalizeDedupKey(cand.track.cleanArtist);
       if (usedArtists.has(artistKey)) return false;
       if (prevSelected && cand.metricValue - prevSelected.metricValue < 2) return false;
@@ -1759,7 +1852,10 @@ function pickFiveSeparatedYears(
 
     if (!chosen) {
       chosen = slice.find((cand) => {
-        if (usedIds.has(cand.track.id) || usedYears.has(cand.metricValue)) return false;
+        const trackKey = buildOrderTrackKey(cand.track.cleanArtist, cand.track.cleanTitle);
+        if (usedIds.has(cand.track.id) || usedKeys.has(trackKey) || usedYears.has(cand.metricValue)) {
+          return false;
+        }
         const artistKey = normalizeDedupKey(cand.track.cleanArtist);
         if (usedArtists.has(artistKey)) return false;
         if (prevSelected && cand.metricValue <= prevSelected.metricValue) return false;
@@ -1768,8 +1864,11 @@ function pickFiveSeparatedYears(
     }
 
     if (!chosen) {
-      chosen = sortedPoolAsc.find((cand) => {
-        if (usedIds.has(cand.track.id) || usedYears.has(cand.metricValue)) return false;
+      chosen = availablePool.find((cand) => {
+        const trackKey = buildOrderTrackKey(cand.track.cleanArtist, cand.track.cleanTitle);
+        if (usedIds.has(cand.track.id) || usedKeys.has(trackKey) || usedYears.has(cand.metricValue)) {
+          return false;
+        }
         if (prevSelected && cand.metricValue <= prevSelected.metricValue) return false;
         return true;
       });
@@ -1777,6 +1876,7 @@ function pickFiveSeparatedYears(
 
     if (!chosen) return null;
     usedIds.add(chosen.track.id);
+    usedKeys.add(buildOrderTrackKey(chosen.track.cleanArtist, chosen.track.cleanTitle));
     usedYears.add(chosen.metricValue);
     usedArtists.add(normalizeDedupKey(chosen.track.cleanArtist));
     selected.push(chosen);
@@ -1859,17 +1959,22 @@ export async function buildOrderMusicQuestionsForGame(opts: {
     allowMusicBrainzFallback: false,
   });
 
-  // 1. Draw primarily from the deterministic catalog rounds
+  // 1. Draw primarily from the globally deduplicated deterministic catalog rounds
+  const poolOverrides = new Map<string, GenreTrackEntry[]>();
+  for (const { genreId, filteredTracks } of genrePools) {
+    poolOverrides.set(genreId, filteredTracks);
+  }
+  const catalogByGenre = buildGlobalDeterministicOrderCatalog({
+    genrePools: poolOverrides,
+    ravusIds: opts.excludedRavusIds,
+    shortIdById: opts.shortIdById,
+    criterion,
+  });
+
   const deterministicByGenre: Array<{ genreId: string; rounds: QuizQuestion[] }> = [];
-  for (const { genreId, tracks } of genrePools) {
-    if (tracks.length < 5) continue;
-    const rounds = buildDeterministicOrderRoundsForGenre(
-      genreId,
-      tracks,
-      opts.excludedRavusIds,
-      opts.shortIdById,
-      criterion,
-    ).filter((round) => {
+  for (const { genreId, filteredTracks } of genrePools) {
+    if (filteredTracks.length < 5) continue;
+    const rounds = (catalogByGenre.get(genreId) ?? []).filter((round) => {
       if (round.isRavus) return false;
       if (!activeDiffSet.has(round.difficulty ?? 'moyen')) return false;
       if (
@@ -1888,20 +1993,59 @@ export async function buildOrderMusicQuestionsForGame(opts: {
 
   const questions: QuizQuestion[] = [];
   const sessionUsedTrackIds = new Set<number>();
+  const sessionUsedTrackKeys = new Set<string>();
+  let yearPickedCount = 0;
+  let popularPickedCount = 0;
+
+  const roundConflictsWithSession = (round: QuizQuestion): boolean => {
+    for (const item of round.orderItems ?? []) {
+      const numId = Number(item.id);
+      if (Number.isFinite(numId) && sessionUsedTrackIds.has(numId)) return true;
+      if (sessionUsedTrackKeys.has(buildOrderTrackKey(item.artist, item.title))) return true;
+    }
+    return false;
+  };
+
+  const markRoundTracksUsed = (round: QuizQuestion): void => {
+    for (const item of round.orderItems ?? []) {
+      const numId = Number(item.id);
+      if (Number.isFinite(numId)) sessionUsedTrackIds.add(numId);
+      sessionUsedTrackKeys.add(buildOrderTrackKey(item.artist, item.title));
+    }
+    if (round.orderCriterion === 'year') {
+      yearPickedCount += 1;
+    } else {
+      popularPickedCount += 1;
+    }
+  };
 
   let detQueue = shuffleArray(deterministicByGenre);
   while (questions.length < opts.count && detQueue.length > 0) {
     const nextQueue: Array<{ genreId: string; rounds: QuizQuestion[] }> = [];
     for (const bucket of detQueue) {
       if (questions.length >= opts.count) break;
-      const picked = bucket.rounds.pop();
-      if (picked) {
-        questions.push(picked);
-        for (const item of picked.orderItems ?? []) {
-          const numId = Number(item.id);
-          if (Number.isFinite(numId)) sessionUsedTrackIds.add(numId);
+      // Purge permanently conflicting rounds (sessionUsedTrack* is monotonic)
+      bucket.rounds = bucket.rounds.filter((cand) => !roundConflictsWithSession(cand));
+      if (bucket.rounds.length === 0) continue;
+
+      let chosenIdx = bucket.rounds.length - 1;
+      if (criterion === 'mixed') {
+        const preferYear = yearPickedCount <= popularPickedCount;
+        const preferredIdx = bucket.rounds.findIndex(
+          (cand) => (cand.orderCriterion === 'year') === preferYear,
+        );
+        if (preferredIdx !== -1) {
+          chosenIdx = preferredIdx;
         }
       }
+
+      const [picked] = bucket.rounds.splice(chosenIdx, 1);
+      if (picked && !roundConflictsWithSession(picked)) {
+        questions.push(picked);
+        markRoundTracksUsed(picked);
+      }
+
+      bucket.rounds = bucket.rounds.filter((cand) => !roundConflictsWithSession(cand));
       if (bucket.rounds.length > 0) {
         nextQueue.push(bucket);
       }
@@ -1909,7 +2053,7 @@ export async function buildOrderMusicQuestionsForGame(opts: {
     detQueue = shuffleArray(nextQueue);
   }
 
-  // 2. Fallback synthesis only if the host requested more rounds than exist in the deterministic pool
+  // 2. Fallback synthesis from strictly unused tracks across selected genres (never repeats a song in the same game)
   const validPools = genrePools
     .filter((p) => p.filteredTracks.length >= 5)
     .map((p) => ({ genreId: p.genreId, tracks: p.filteredTracks }));
@@ -1917,109 +2061,120 @@ export async function buildOrderMusicQuestionsForGame(opts: {
     return questions;
   }
 
-  let genreQueue = shuffleArray(validPools);
-  let cursor = 0;
+  let activePools = shuffleArray(validPools);
+  while (questions.length < opts.count && activePools.length > 0) {
+    const nextPools: Array<{ genreId: string; tracks: GenreTrackEntry[] }> = [];
+    for (const bucket of activePools) {
+      if (questions.length >= opts.count) break;
 
-  while (questions.length < opts.count && cursor < opts.count * 4) {
-    if (genreQueue.length === 0) {
-      genreQueue = shuffleArray(validPools);
-    }
-    const bucket = genreQueue.pop()!;
-    cursor += 1;
+      const wantYear =
+        criterion === 'year' ||
+        (criterion === 'mixed' && yearPickedCount <= popularPickedCount);
+      let activeMode: 'streams' | 'views' | 'year' = wantYear ? 'year' : 'streams';
+      let sorted5: ScoredOrderTrack[] | null = null;
+      let streamsSource: 'youtube' | 'deezer' = 'deezer';
 
-    const wantYear =
-      criterion === 'year' || (criterion === 'mixed' && questions.length % 2 === 1);
-    let activeMode: 'streams' | 'views' | 'year' = wantYear ? 'year' : 'streams';
-    let sorted5: ScoredOrderTrack[] | null = null;
-    let streamsSource: 'youtube' | 'deezer' = 'deezer';
+      if (wantYear) {
+        const yearPool = buildYearScoredPool(bucket.tracks);
+        sorted5 = pickFiveSeparatedYears(yearPool, sessionUsedTrackIds, sessionUsedTrackKeys);
+      }
+      if (!sorted5 && criterion !== 'year') {
+        const streamsInfo = buildStreamsScoredPool(bucket.tracks);
+        streamsSource = streamsInfo.source;
+        activeMode = streamsInfo.source === 'youtube' ? 'views' : 'streams';
+        sorted5 = pickFiveSeparatedStreams(
+          streamsInfo.pool,
+          streamsInfo.source,
+          sessionUsedTrackIds,
+          sessionUsedTrackKeys,
+        );
+      }
+      if (!sorted5) {
+        continue;
+      }
 
-    if (wantYear) {
-      const yearPool = buildYearScoredPool(bucket.tracks);
-      sorted5 = pickFiveSeparatedYears(yearPool, sessionUsedTrackIds);
-    }
-    if (!sorted5 && criterion === 'year') {
-      continue;
-    }
-    if (!sorted5) {
-      const streamsInfo = buildStreamsScoredPool(bucket.tracks);
-      streamsSource = streamsInfo.source;
-      activeMode = streamsInfo.source === 'youtube' ? 'views' : 'streams';
-      sorted5 = pickFiveSeparatedStreams(streamsInfo.pool, streamsInfo.source, sessionUsedTrackIds);
-    }
-    if (!sorted5) continue;
+      for (const entry of sorted5) {
+        sessionUsedTrackIds.add(entry.track.id);
+        sessionUsedTrackKeys.add(buildOrderTrackKey(entry.track.cleanArtist, entry.track.cleanTitle));
+      }
+      if (activeMode === 'year') {
+        yearPickedCount += 1;
+      } else {
+        popularPickedCount += 1;
+      }
 
-    for (const entry of sorted5) {
-      sessionUsedTrackIds.add(entry.track.id);
-    }
+      const meta = GENRE_META_BY_ID.get(bucket.genreId);
+      const genreLabel = meta ? meta.label : bucket.genreId;
+      const correctOrderIds = sorted5.map((entry) => String(entry.track.id));
 
-    const meta = GENRE_META_BY_ID.get(bucket.genreId);
-    const genreLabel = meta ? meta.label : bucket.genreId;
-    const correctOrderIds = sorted5.map((entry) => String(entry.track.id));
+      let shuffled5 = shuffleArray(sorted5);
+      for (let attempt = 0; attempt < 6; attempt++) {
+        const sameAsAnswer = shuffled5.every(
+          (entry, idx) => String(entry.track.id) === correctOrderIds[idx],
+        );
+        if (!sameAsAnswer) break;
+        shuffled5 = shuffleArray(sorted5);
+      }
 
-    let shuffled5 = shuffleArray(sorted5);
-    for (let attempt = 0; attempt < 6; attempt++) {
-      const sameAsAnswer = shuffled5.every(
-        (entry, idx) => String(entry.track.id) === correctOrderIds[idx],
-      );
-      if (!sameAsAnswer) break;
-      shuffled5 = shuffleArray(sorted5);
-    }
+      const orderItems: OrderMusicItem[] = shuffled5.map((entry) => ({
+        id: String(entry.track.id),
+        title: entry.track.cleanTitle,
+        artist: entry.track.cleanArtist,
+        coverUrl:
+          entry.track.coverMedium || entry.track.coverSmall || entry.track.coverBig || undefined,
+        previewUrl: entry.track.previewUrl,
+        genreLabel,
+        rank: entry.metricValue,
+        metricValue: entry.metricValue,
+        metricDisplay: entry.metricDisplay,
+      }));
 
-    const orderItems: OrderMusicItem[] = shuffled5.map((entry) => ({
-      id: String(entry.track.id),
-      title: entry.track.cleanTitle,
-      artist: entry.track.cleanArtist,
-      coverUrl:
-        entry.track.coverMedium || entry.track.coverSmall || entry.track.coverBig || undefined,
-      previewUrl: entry.track.previewUrl,
-      genreLabel,
-      rank: entry.metricValue,
-      metricValue: entry.metricValue,
-      metricDisplay: entry.metricDisplay,
-    }));
+      const diff = activeDiffs[questions.length % activeDiffs.length] ?? 'moyen';
+      const id = `order-${bucket.genreId}-${crypto.randomBytes(3).toString('hex')}`;
+      const isYearRound = activeMode === 'year';
+      const isYoutubeRound = activeMode === 'views';
 
-    const diff = activeDiffs[questions.length % activeDiffs.length] ?? 'moyen';
-    const id = `order-${bucket.genreId}-${crypto.randomBytes(3).toString('hex')}`;
-    const isYearRound = activeMode === 'year';
-    const isYoutubeRound = activeMode === 'views';
-
-    questions.push({
-      id,
-      theme: 'Divertissement',
-      category: ORDER_MUSIC_CATEGORY,
-      difficulty: diff,
-      prompt: isYearRound
-        ? `${genreLabel} — Rangez ces 5 musiques de la plus ancienne à la plus récente`
-        : isYoutubeRound
-          ? `${genreLabel} — Rangez ces 5 musiques de la plus vue à la moins vue sur YouTube`
-          : `${genreLabel} — Rangez ces 5 musiques de la plus écoutée à la moins écoutée all-time`,
-      answerMode: 'order',
-      mediaType: 'none',
-      orderItems,
-      correctOrderIds,
-      orderGenreLabel: genreLabel,
-      orderCriterion: activeMode,
-      correctAnswerDisplay:
-        isYearRound || isYoutubeRound
-          ? `#1 ${sorted5[0].track.cleanTitle} (${sorted5[0].metricDisplay}) → #5 ${sorted5[4].track.cleanTitle} (${sorted5[4].metricDisplay})`
-          : `#1 ${sorted5[0].track.cleanTitle} → #5 ${sorted5[4].track.cleanTitle}`,
-      explanation: isYearRound
-        ? `Années de sortie (${genreLabel}) : ${sorted5
-            .map((entry, i) => `#${i + 1} ${entry.track.cleanTitle} (${entry.metricDisplay})`)
-            .join(' · ')}`
-        : isYoutubeRound
-          ? `Vues YouTube (${genreLabel}) : ${sorted5
+      questions.push({
+        id,
+        theme: 'Divertissement',
+        category: ORDER_MUSIC_CATEGORY,
+        difficulty: diff,
+        prompt: isYearRound
+          ? `${genreLabel} — Rangez ces 5 musiques de la plus ancienne à la plus récente`
+          : isYoutubeRound
+            ? `${genreLabel} — Rangez ces 5 musiques de la plus vue à la moins vue sur YouTube`
+            : `${genreLabel} — Rangez ces 5 musiques de la plus écoutée à la moins écoutée all-time`,
+        answerMode: 'order',
+        mediaType: 'none',
+        orderItems,
+        correctOrderIds,
+        orderGenreLabel: genreLabel,
+        orderCriterion: activeMode,
+        correctAnswerDisplay:
+          isYearRound || isYoutubeRound
+            ? `#1 ${sorted5[0].track.cleanTitle} (${sorted5[0].metricDisplay}) → #5 ${sorted5[4].track.cleanTitle} (${sorted5[4].metricDisplay})`
+            : `#1 ${sorted5[0].track.cleanTitle} → #5 ${sorted5[4].track.cleanTitle}`,
+        explanation: isYearRound
+          ? `Années de sortie (${genreLabel}) : ${sorted5
               .map((entry, i) => `#${i + 1} ${entry.track.cleanTitle} (${entry.metricDisplay})`)
               .join(' · ')}`
-          : `Classement Deezer (${genreLabel}) : ${sorted5
-              .map((entry, i) => `#${i + 1} ${entry.track.cleanTitle}`)
-              .join(' · ')}`,
-      author: isYearRound
-        ? 'Sorties originales'
-        : streamsSource === 'youtube'
-          ? 'Vues YouTube'
-          : 'Top Deezer',
-    });
+          : isYoutubeRound
+            ? `Vues YouTube (${genreLabel}) : ${sorted5
+                .map((entry, i) => `#${i + 1} ${entry.track.cleanTitle} (${entry.metricDisplay})`)
+                .join(' · ')}`
+            : `Classement Deezer (${genreLabel}) : ${sorted5
+                .map((entry, i) => `#${i + 1} ${entry.track.cleanTitle}`)
+                .join(' · ')}`,
+        author: isYearRound
+          ? 'Sorties originales'
+          : streamsSource === 'youtube'
+            ? 'Vues YouTube'
+            : 'Top Deezer',
+      });
+
+      nextPools.push(bucket);
+    }
+    activePools = shuffleArray(nextPools);
   }
 
   return questions;
