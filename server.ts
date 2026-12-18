@@ -1656,8 +1656,14 @@ async function startServer() {
     },
   });
 
-  const MAINTENANCE_BLANK_HTML =
-    '<!doctype html><html lang="fr"><head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1.0" /><title></title></head><body style="margin:0;background:#ffffff;"></body></html>';
+  const MAINTENANCE_HTML =
+    '<html>\r\n' +
+    '<head><title>503 Service Temporarily Unavailable</title></head>\r\n' +
+    '<body>\r\n' +
+    '<center><h1>503 Service Temporarily Unavailable</h1></center>\r\n' +
+    '<hr><center>nginx</center>\r\n' +
+    '</body>\r\n' +
+    '</html>\r\n';
 
   const isMaintenanceModeEnabled = (): boolean => {
     const raw = process.env['MAINTENANCE_MODE']?.trim().toLowerCase();
@@ -1727,7 +1733,7 @@ async function startServer() {
       return;
     }
     if (req.method === 'GET' || req.method === 'HEAD') {
-      res.status(503).type('html').send(MAINTENANCE_BLANK_HTML);
+      res.status(503).type('html').send(MAINTENANCE_HTML);
       return;
     }
     res.status(503).json({ error: 'Site en maintenance' });
