@@ -1656,8 +1656,82 @@ async function startServer() {
     },
   });
 
+  const MAINTENANCE_BLANK_HTML =
+    '<!doctype html><html lang="fr"><head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1.0" /><title></title></head><body style="margin:0;background:#ffffff;"></body></html>';
+
+  const isMaintenanceModeEnabled = (): boolean => {
+    const raw = process.env['MAINTENANCE_MODE']?.trim().toLowerCase();
+    return raw === 'true' || raw === '1' || raw === 'on' || raw === 'yes';
+  };
+
+  const isAllowedDuringMaintenance = (reqPath: string, method: string): boolean => {
+    const lower = reqPath.toLowerCase();
+    const normalized = lower.replace(/\/+$/, '') || '/';
+
+    if (normalized === '/humograph' || normalized.startsWith('/humograph/')) {
+      return true;
+    }
+    if (normalized === '/api/humograph' || normalized.startsWith('/api/humograph/')) {
+      return true;
+    }
+    if (normalized === '/api/health') {
+      return true;
+    }
+
+    if (method === 'GET' || method === 'HEAD') {
+      if (lower.startsWith('/assets/')) {
+        return !lower.endsWith('.html');
+      }
+      if (process.env.NODE_ENV !== 'production') {
+        if (
+          lower.startsWith('/@vite/') ||
+          lower.startsWith('/@react-refresh') ||
+          lower.startsWith('/@fs/') ||
+          lower.startsWith('/@id/') ||
+          lower.startsWith('/src/') ||
+          lower.startsWith('/node_modules/')
+        ) {
+          return true;
+        }
+      }
+      if (/\.(?:js|mjs|css|map|svg|png|jpe?g|webp|ico|woff2?|ttf|otf|webmanifest)$/.test(lower)) {
+        return true;
+      }
+    }
+
+    return false;
+  };
+
+  io.use((_socket, next) => {
+    if (isMaintenanceModeEnabled()) {
+      next(new Error('MAINTENANCE_MODE'));
+      return;
+    }
+    next();
+  });
+
   app.use(express.json({ limit: '5mb' }));
   app.use(cookieParser());
+  app.use((req, res, next) => {
+    if (!isMaintenanceModeEnabled()) {
+      next();
+      return;
+    }
+    if (isAllowedDuringMaintenance(req.path, req.method)) {
+      next();
+      return;
+    }
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    if (req.path.startsWith('/api/') || req.path.startsWith('/socket.io/')) {
+      res.status(503).json({ error: 'Site en maintenance' });
+      return;
+    }
+    if (req.method === 'GET' || req.method === 'HEAD') {
+      res.status(503).type('html').send(MAINTENANCE_BLANK_HTML);
+      return;
+    }
+    res.status(503).json({ error: 'Site en maintenance' });
+  });
   app.use('/api/humograph', humographRouter);
 
   app.get('/api/version', (_req, res) => {
