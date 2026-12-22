@@ -12,6 +12,7 @@ import {
 } from '../src/shared/shortId.ts';
 import {
   ALL_DIFFICULTIES,
+  FOOTBALL_CLUBS_CATEGORY,
   GUESS_LANGUAGE_CATEGORY,
   HISTORY_ORDER_CATEGORY,
   MAP_COUNTRY_CATEGORY,
@@ -19,6 +20,7 @@ import {
   ORDER_GENERAL_CATEGORY,
   ORDER_MUSIC_CATEGORY,
   THEME_GROUPS,
+  isFootballClubsQuestion,
 } from '../src/shared/types.ts';
 import type {
   AnswerMode,
@@ -28,6 +30,9 @@ import type {
   OrderMusicItem,
   QuestionDifficulty,
   QuizQuestion,
+  QuizReportRecord,
+  ReportStatus,
+  ReportType,
   StreamerWinnerEntry,
 } from '../src/shared/types.ts';
 
@@ -53,6 +58,7 @@ const CATEGORY_TO_SLUG: Record<string, string> = {
   [ORDER_MUSIC_CATEGORY]: 'rangedanslordremusique',
   Sport: 'sport',
   Football: 'football',
+  [FOOTBALL_CLUBS_CATEGORY]: 'quisuisjefoot',
   Cuisine: 'cuisine',
   Animaux: 'animaux',
   Drapeaux: 'drapeaux',
@@ -81,12 +87,14 @@ const globalAdminStore = globalThis as typeof globalThis & {
   __adminLoginAttempts?: Map<string, LoginAttemptEntry>;
   __adminFallbackPasswordHash?: string | null;
   __adminFallbackHistory?: GameHistoryRecord[];
+  __adminFallbackReports?: QuizReportRecord[];
   __adminFallbackDeezerRavusIds?: Set<string>;
 };
 
 const adminSessions = (globalAdminStore.__adminSessions ??= new Map());
 const loginAttempts = (globalAdminStore.__adminLoginAttempts ??= new Map());
 const fallbackHistory = (globalAdminStore.__adminFallbackHistory ??= []);
+const fallbackReports = (globalAdminStore.__adminFallbackReports ??= []);
 const deezerRavusIdSet = (globalAdminStore.__adminFallbackDeezerRavusIds ??= new Set<string>());
 const DEEZER_RAVUS_CONFIG_KEY = 'deezer_ravus_ids';
 
@@ -158,6 +166,41 @@ export async function initAdminSchema(): Promise<void> {
         value TEXT NOT NULL,
         updated_at BIGINT NOT NULL
       )
+    `);
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS public.quiz_reports (
+        id TEXT PRIMARY KEY,
+        ref_code TEXT NOT NULL,
+        type TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'open',
+        reasons JSONB NOT NULL DEFAULT '[]'::jsonb,
+        message TEXT NOT NULL DEFAULT '',
+        suggested_category TEXT,
+        suggested_difficulty TEXT,
+        question_id TEXT,
+        question_short_id TEXT,
+        question_prompt TEXT,
+        question_category TEXT,
+        question_difficulty TEXT,
+        question_answer_mode TEXT,
+        question_expected_answer TEXT,
+        room_code TEXT,
+        page_path TEXT,
+        reporter_nickname TEXT,
+        viewport TEXT,
+        admin_note TEXT,
+        created_at BIGINT NOT NULL,
+        updated_at BIGINT NOT NULL,
+        resolved_at BIGINT
+      )
+    `);
+    await pool.query(`
+      CREATE INDEX IF NOT EXISTS idx_quiz_reports_status_created
+      ON public.quiz_reports (status, created_at DESC)
+    `);
+    await pool.query(`
+      CREATE INDEX IF NOT EXISTS idx_quiz_reports_question_id
+      ON public.quiz_reports (question_id)
     `);
     schemaInitialized = true;
   } catch (err) {
@@ -1553,6 +1596,115 @@ export async function ensurePostgresQuestionIds(): Promise<number> {
   }
 }
 
+export async function migrateFootballClubsQuestionsInPostgres(): Promise<number> {
+  const pool = getPool();
+  if (!pool) return 0;
+
+  const normalizeCatKey = (val: string): string =>
+    val
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]/g, '');
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const res = await client.query<{ id: number; content: unknown; col_type: string }>(
+      `SELECT id, content, pg_typeof(content)::text AS col_type FROM public.quiz_content ORDER BY id ASC LIMIT 1 FOR UPDATE`,
+    );
+    const row = res.rows[0];
+    const parsedContent = parseJsonObjectColumn(row?.content);
+    if (!row || !parsedContent || !Array.isArray(parsedContent['questions'])) {
+      await client.query('ROLLBACK');
+      return 0;
+    }
+
+    const categoryLabelsById = new Map<string, string>();
+    const rawCategories = Array.isArray(parsedContent['categories'])
+      ? [...parsedContent['categories']]
+      : null;
+    if (rawCategories) {
+      for (const catObj of rawCategories) {
+        if (catObj && typeof catObj === 'object' && !Array.isArray(catObj)) {
+          const c = catObj as Record<string, unknown>;
+          if (typeof c['id'] === 'string' && typeof c['label'] === 'string') {
+            categoryLabelsById.set(c['id'], c['label']);
+          }
+        }
+      }
+    }
+
+    const TARGET_SLUG = 'quisuisjefoot';
+    const questionsArr = [...parsedContent['questions']];
+    let movedCount = 0;
+
+    for (let i = 0; i < questionsArr.length; i++) {
+      const item = questionsArr[i];
+      if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+      const obj = item as Record<string, unknown>;
+
+      const rawCat = typeof obj['category'] === 'string' ? obj['category'].trim() : '';
+      if (!rawCat) continue;
+      const labelFromId = categoryLabelsById.get(rawCat);
+      const isFootball =
+        normalizeCatKey(rawCat) === 'football' ||
+        (typeof labelFromId === 'string' && normalizeCatKey(labelFromId) === 'football');
+      if (!isFootball) continue;
+
+      const promptRaw = obj['text'] ?? obj['prompt'] ?? obj['question'];
+      const prompt = typeof promptRaw === 'string' ? promptRaw.trim() : '';
+      if (!prompt || !isFootballClubsQuestion(prompt)) continue;
+
+      questionsArr[i] = { ...obj, category: TARGET_SLUG };
+      movedCount += 1;
+    }
+
+    let categoriesChanged = false;
+    let nextCategories = rawCategories;
+    if (movedCount > 0 && nextCategories) {
+      const hasTargetCat = nextCategories.some((catObj) => {
+        if (!catObj || typeof catObj !== 'object' || Array.isArray(catObj)) return false;
+        const c = catObj as Record<string, unknown>;
+        return (
+          (typeof c['id'] === 'string' && normalizeCatKey(c['id']) === TARGET_SLUG) ||
+          (typeof c['label'] === 'string' &&
+            normalizeCatKey(c['label']) === normalizeCatKey(FOOTBALL_CLUBS_CATEGORY))
+        );
+      });
+      if (!hasTargetCat) {
+        nextCategories = [
+          ...nextCategories,
+          { id: TARGET_SLUG, label: FOOTBALL_CLUBS_CATEGORY },
+        ];
+        categoriesChanged = true;
+      }
+    }
+
+    if (movedCount > 0 || categoriesChanged) {
+      const nextContent: Record<string, unknown> = {
+        ...parsedContent,
+        questions: questionsArr,
+        ...(nextCategories ? { categories: nextCategories } : {}),
+      };
+      const valueExpr = sqlCastExprForType(row.col_type);
+      await client.query(
+        `UPDATE public.quiz_content SET content = ${valueExpr} WHERE id = $2`,
+        [JSON.stringify(nextContent), row.id],
+      );
+    }
+
+    await client.query('COMMIT');
+    return movedCount;
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => undefined);
+    console.error('[admin] Failed to migrate Football club career questions:', err);
+    return 0;
+  } finally {
+    client.release();
+  }
+}
+
 export async function adminCreateQuestionInPostgres(
   data: AdminQuestionInput,
 ): Promise<{ ok: true; id: string } | { ok: false; error: string }> {
@@ -2370,3 +2522,398 @@ export async function listChannelWinnerHistory(
     return [];
   }
 }
+
+interface ReportDbRow {
+  id: string;
+  ref_code: string;
+  type: string;
+  status: string;
+  reasons: unknown;
+  message: string;
+  suggested_category: string | null;
+  suggested_difficulty: string | null;
+  question_id: string | null;
+  question_short_id: string | null;
+  question_prompt: string | null;
+  question_category: string | null;
+  question_difficulty: string | null;
+  question_answer_mode: string | null;
+  question_expected_answer: string | null;
+  room_code: string | null;
+  page_path: string | null;
+  reporter_nickname: string | null;
+  viewport: string | null;
+  admin_note: string | null;
+  created_at: string | number;
+  updated_at: string | number;
+  resolved_at: string | number | null;
+}
+
+function mapReportRow(r: ReportDbRow): QuizReportRecord {
+  const validStatus: ReportStatus =
+    r.status === 'in_progress' || r.status === 'resolved' || r.status === 'dismissed'
+      ? r.status
+      : 'open';
+  const validType: ReportType = r.type === 'bug' ? 'bug' : 'question';
+  const reasons = Array.isArray(r.reasons)
+    ? r.reasons.filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+    : [];
+  const validDiff = (v: string | null): QuestionDifficulty | undefined =>
+    v === 'facile' || v === 'moyen' || v === 'difficile' ? v : undefined;
+  const validMode = (v: string | null): AnswerMode | undefined =>
+    v === 'qcm' || v === 'free' || v === 'order' || v === 'map' ? v : undefined;
+
+  return {
+    id: r.id,
+    refCode: r.ref_code,
+    type: validType,
+    status: validStatus,
+    reasons,
+    message: r.message ?? '',
+    suggestedCategory: r.suggested_category ?? undefined,
+    suggestedDifficulty: validDiff(r.suggested_difficulty),
+    questionId: r.question_id ?? undefined,
+    questionShortId: r.question_short_id ?? undefined,
+    questionPrompt: r.question_prompt ?? undefined,
+    questionCategory: r.question_category ?? undefined,
+    questionDifficulty: validDiff(r.question_difficulty),
+    questionAnswerMode: validMode(r.question_answer_mode),
+    questionExpectedAnswer: r.question_expected_answer ?? undefined,
+    roomCode: r.room_code ?? undefined,
+    pagePath: r.page_path ?? undefined,
+    reporterNickname: r.reporter_nickname ?? undefined,
+    viewport: r.viewport ?? undefined,
+    adminNote: r.admin_note ?? undefined,
+    createdAt: Number(r.created_at),
+    updatedAt: Number(r.updated_at),
+    resolvedAt: r.resolved_at !== null && r.resolved_at !== undefined ? Number(r.resolved_at) : undefined,
+  };
+}
+
+export interface CreateReportInput {
+  type: ReportType;
+  reasons: string[];
+  message: string;
+  suggestedCategory?: string;
+  suggestedDifficulty?: QuestionDifficulty;
+  questionId?: string;
+  questionShortId?: string;
+  questionPrompt?: string;
+  questionCategory?: string;
+  questionDifficulty?: QuestionDifficulty;
+  questionAnswerMode?: AnswerMode;
+  questionExpectedAnswer?: string;
+  roomCode?: string;
+  pagePath?: string;
+  reporterNickname?: string;
+  viewport?: string;
+}
+
+export async function createReportRecord(input: CreateReportInput): Promise<QuizReportRecord> {
+  const now = Date.now();
+  const id = `rpt-${now}-${crypto.randomBytes(4).toString('hex')}`;
+  const refCode = `SIG-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
+  const record: QuizReportRecord = {
+    id,
+    refCode,
+    type: input.type,
+    status: 'open',
+    reasons: input.reasons,
+    message: input.message,
+    suggestedCategory: input.suggestedCategory,
+    suggestedDifficulty: input.suggestedDifficulty,
+    questionId: input.questionId,
+    questionShortId: input.questionShortId,
+    questionPrompt: input.questionPrompt,
+    questionCategory: input.questionCategory,
+    questionDifficulty: input.questionDifficulty,
+    questionAnswerMode: input.questionAnswerMode,
+    questionExpectedAnswer: input.questionExpectedAnswer,
+    roomCode: input.roomCode,
+    pagePath: input.pagePath,
+    reporterNickname: input.reporterNickname,
+    viewport: input.viewport,
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  const pool = getPool();
+  if (!pool) {
+    fallbackReports.unshift(record);
+    if (fallbackReports.length > 600) {
+      fallbackReports.length = 600;
+    }
+    return record;
+  }
+
+  await initAdminSchema();
+  try {
+    await pool.query(
+      `INSERT INTO public.quiz_reports (
+         id, ref_code, type, status, reasons, message,
+         suggested_category, suggested_difficulty,
+         question_id, question_short_id, question_prompt, question_category,
+         question_difficulty, question_answer_mode, question_expected_answer,
+         room_code, page_path, reporter_nickname, viewport,
+         created_at, updated_at
+       ) VALUES (
+         $1, $2, $3, $4, $5::jsonb, $6,
+         $7, $8,
+         $9, $10, $11, $12,
+         $13, $14, $15,
+         $16, $17, $18, $19,
+         $20, $21
+       )`,
+      [
+        record.id,
+        record.refCode,
+        record.type,
+        record.status,
+        JSON.stringify(record.reasons),
+        record.message,
+        record.suggestedCategory ?? null,
+        record.suggestedDifficulty ?? null,
+        record.questionId ?? null,
+        record.questionShortId ?? null,
+        record.questionPrompt ?? null,
+        record.questionCategory ?? null,
+        record.questionDifficulty ?? null,
+        record.questionAnswerMode ?? null,
+        record.questionExpectedAnswer ?? null,
+        record.roomCode ?? null,
+        record.pagePath ?? null,
+        record.reporterNickname ?? null,
+        record.viewport ?? null,
+        record.createdAt,
+        record.updatedAt,
+      ],
+    );
+    return record;
+  } catch (err) {
+    console.error('[admin] Failed to persist report in Postgres, falling back to memory:', err);
+    fallbackReports.unshift(record);
+    if (fallbackReports.length > 600) {
+      fallbackReports.length = 600;
+    }
+    return record;
+  }
+}
+
+export async function listReportRecords(limit = 500): Promise<QuizReportRecord[]> {
+  const safeLimit = Math.max(1, Math.min(1000, Math.trunc(limit)));
+  const pool = getPool();
+  if (!pool) {
+    return fallbackReports.slice(0, safeLimit);
+  }
+  await initAdminSchema();
+  try {
+    const res = await pool.query<ReportDbRow>(
+      `SELECT * FROM public.quiz_reports ORDER BY created_at DESC LIMIT $1`,
+      [safeLimit],
+    );
+    return res.rows.map(mapReportRow);
+  } catch (err) {
+    console.error('[admin] Failed to list reports:', err);
+    return fallbackReports.slice(0, safeLimit);
+  }
+}
+
+export async function getOpenReportsSummary(): Promise<{
+  totalOpen: number;
+  questionOpen: number;
+  bugOpen: number;
+}> {
+  const pool = getPool();
+  if (!pool) {
+    let questionOpen = 0;
+    let bugOpen = 0;
+    for (const r of fallbackReports) {
+      if (r.status === 'open' || r.status === 'in_progress') {
+        if (r.type === 'bug') bugOpen += 1;
+        else questionOpen += 1;
+      }
+    }
+    return { totalOpen: questionOpen + bugOpen, questionOpen, bugOpen };
+  }
+  await initAdminSchema();
+  try {
+    const res = await pool.query<{ type: string; cnt: string }>(
+      `SELECT type, COUNT(*)::text AS cnt
+       FROM public.quiz_reports
+       WHERE status IN ('open', 'in_progress')
+       GROUP BY type`,
+    );
+    let questionOpen = 0;
+    let bugOpen = 0;
+    for (const row of res.rows) {
+      if (row.type === 'bug') bugOpen += Number(row.cnt) || 0;
+      else questionOpen += Number(row.cnt) || 0;
+    }
+    return { totalOpen: questionOpen + bugOpen, questionOpen, bugOpen };
+  } catch {
+    return { totalOpen: 0, questionOpen: 0, bugOpen: 0 };
+  }
+}
+
+export async function updateReportRecord(
+  id: string,
+  patch: { status?: ReportStatus; adminNote?: string | null },
+): Promise<QuizReportRecord | null> {
+  const now = Date.now();
+  const isResolvedStatus = patch.status === 'resolved' || patch.status === 'dismissed';
+  const pool = getPool();
+  if (!pool) {
+    const idx = fallbackReports.findIndex((r) => r.id === id);
+    if (idx < 0) return null;
+    const prev = fallbackReports[idx];
+    const nextStatus = patch.status ?? prev.status;
+    const next: QuizReportRecord = {
+      ...prev,
+      status: nextStatus,
+      adminNote:
+        patch.adminNote === undefined
+          ? prev.adminNote
+          : patch.adminNote === null || patch.adminNote === ''
+            ? undefined
+            : patch.adminNote,
+      updatedAt: now,
+      resolvedAt:
+        patch.status === undefined
+          ? prev.resolvedAt
+          : nextStatus === 'resolved' || nextStatus === 'dismissed'
+            ? now
+            : undefined,
+    };
+    fallbackReports[idx] = next;
+    return next;
+  }
+
+  await initAdminSchema();
+  try {
+    const setParts: string[] = ['updated_at = $2'];
+    const params: unknown[] = [id, now];
+    if (patch.status !== undefined) {
+      params.push(patch.status);
+      setParts.push(`status = $${params.length}`);
+      if (isResolvedStatus) {
+        params.push(now);
+        setParts.push(`resolved_at = $${params.length}`);
+      } else {
+        setParts.push('resolved_at = NULL');
+      }
+    }
+    if (patch.adminNote !== undefined) {
+      params.push(patch.adminNote && patch.adminNote.trim() ? patch.adminNote.trim() : null);
+      setParts.push(`admin_note = $${params.length}`);
+    }
+    const res = await pool.query<ReportDbRow>(
+      `UPDATE public.quiz_reports
+       SET ${setParts.join(', ')}
+       WHERE id = $1
+       RETURNING *`,
+      params,
+    );
+    if (res.rows.length === 0) return null;
+    return mapReportRow(res.rows[0]);
+  } catch (err) {
+    console.error('[admin] Failed to update report:', err);
+    return null;
+  }
+}
+
+export async function bulkUpdateReportStatus(opts: {
+  questionId?: string;
+  ids?: string[];
+  status: ReportStatus;
+  adminNote?: string;
+}): Promise<number> {
+  const now = Date.now();
+  const isResolvedStatus = opts.status === 'resolved' || opts.status === 'dismissed';
+  const cleanNote = opts.adminNote?.trim() || undefined;
+  const pool = getPool();
+
+  if (!pool) {
+    let count = 0;
+    const idSet = opts.ids ? new Set(opts.ids) : null;
+    for (let i = 0; i < fallbackReports.length; i++) {
+      const r = fallbackReports[i];
+      const matches =
+        (opts.questionId && r.type === 'question' && r.questionId === opts.questionId) ||
+        (idSet && idSet.has(r.id));
+      if (!matches) continue;
+      fallbackReports[i] = {
+        ...r,
+        status: opts.status,
+        adminNote: cleanNote !== undefined ? cleanNote : r.adminNote,
+        updatedAt: now,
+        resolvedAt: isResolvedStatus ? now : undefined,
+      };
+      count += 1;
+    }
+    return count;
+  }
+
+  await initAdminSchema();
+  try {
+    const params: unknown[] = [opts.status, now];
+    const resolvedClause = isResolvedStatus
+      ? (() => {
+          params.push(now);
+          return `resolved_at = $${params.length}`;
+        })()
+      : 'resolved_at = NULL';
+    const noteClause =
+      cleanNote !== undefined
+        ? (() => {
+            params.push(cleanNote);
+            return `, admin_note = $${params.length}`;
+          })()
+        : '';
+
+    if (opts.questionId) {
+      params.push(opts.questionId);
+      const res = await pool.query(
+        `UPDATE public.quiz_reports
+         SET status = $1, updated_at = $2, ${resolvedClause}${noteClause}
+         WHERE type = 'question' AND question_id = $${params.length}`,
+        params,
+      );
+      return res.rowCount ?? 0;
+    }
+
+    if (opts.ids && opts.ids.length > 0) {
+      params.push(opts.ids);
+      const res = await pool.query(
+        `UPDATE public.quiz_reports
+         SET status = $1, updated_at = $2, ${resolvedClause}${noteClause}
+         WHERE id = ANY($${params.length}::text[])`,
+        params,
+      );
+      return res.rowCount ?? 0;
+    }
+
+    return 0;
+  } catch (err) {
+    console.error('[admin] Failed to bulk update reports:', err);
+    return 0;
+  }
+}
+
+export async function deleteReportRecord(id: string): Promise<boolean> {
+  const pool = getPool();
+  if (!pool) {
+    const idx = fallbackReports.findIndex((r) => r.id === id);
+    if (idx < 0) return false;
+    fallbackReports.splice(idx, 1);
+    return true;
+  }
+  await initAdminSchema();
+  try {
+    const res = await pool.query(`DELETE FROM public.quiz_reports WHERE id = $1`, [id]);
+    return (res.rowCount ?? 0) > 0;
+  } catch (err) {
+    console.error('[admin] Failed to delete report:', err);
+    return false;
+  }
+}
+

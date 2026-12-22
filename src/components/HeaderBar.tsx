@@ -1,4 +1,4 @@
-import { Heart, LogOut, Volume2, VolumeX } from 'lucide-react';
+import { Bug, Heart, LogOut, Volume2, VolumeX } from 'lucide-react';
 import { TwitchViewerBadge } from './TwitchViewerBadge.tsx';
 
 interface HeaderBarProps {
@@ -12,6 +12,7 @@ interface HeaderBarProps {
   twitchViewerCount?: number;
   twitchStreamLive?: boolean;
   onLeaveRoom?: () => void;
+  onReportBug?: () => void;
 }
 
 export function HeaderBar({
@@ -25,6 +26,7 @@ export function HeaderBar({
   twitchViewerCount = 0,
   twitchStreamLive = false,
   onLeaveRoom,
+  onReportBug,
 }: HeaderBarProps) {
   return (
     <header
@@ -153,6 +155,19 @@ export function HeaderBar({
             {muted ? <VolumeX className="h-4 w-4 text-slate-400" /> : <Volume2 className="h-4 w-4 text-amber-400" />}
             <span className="hidden sm:inline">{muted ? 'Muet' : 'Son'}</span>
           </button>
+
+          {onReportBug && (
+            <button
+              type="button"
+              onClick={onReportBug}
+              title="Signaler un bug"
+              aria-label="Signaler un bug"
+              className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1.5 rounded-xl border border-white/12 bg-white/5 px-2 py-1.5 text-xs font-medium text-slate-300 hover:border-amber-400/45 hover:bg-amber-400/10 hover:text-amber-200 transition-colors whitespace-nowrap shrink-0 cursor-pointer sm:min-h-[38px] sm:min-w-[38px] sm:px-2.5 sm:py-2"
+            >
+              <Bug className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
+              <span className="hidden lg:inline">Bug</span>
+            </button>
+          )}
 
           {roomCode && onLeaveRoom && (
             <button

@@ -482,6 +482,23 @@
   animation: lequiz-admin-eq 680ms ease-in-out infinite;
 }
 
+@keyframes lequiz-studio-wave {
+  0%, 100% {
+    opacity: 0;
+  }
+  16% {
+    opacity: 1;
+  }
+  36% {
+    opacity: 0;
+  }
+}
+
+.lequiz-studio-wave {
+  opacity: 0;
+  animation: lequiz-studio-wave 10.5s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .lequiz-vinyl-spin,
   .lequiz-cat-sheen,
@@ -496,12 +513,14 @@
   .lequiz-map-pop,
   .lequiz-map-arc-glint,
   .lequiz-map-hover-fade,
-  .lequiz-admin-eq-bar {
+  .lequiz-admin-eq-bar,
+  .lequiz-studio-wave {
     animation: none !important;
   }
 
   .lequiz-map-ring-out,
-  .lequiz-map-arc-glint {
+  .lequiz-map-arc-glint,
+  .lequiz-studio-wave {
     display: none !important;
   }
 

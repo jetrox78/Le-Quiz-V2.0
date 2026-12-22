@@ -1,4 +1,5 @@
 import {
+  FOOTBALL_CLUBS_CATEGORY,
   GUESS_LANGUAGE_CATEGORY,
   HISTORY_ORDER_CATEGORY,
   MAP_COUNTRY_CATEGORY,
@@ -358,6 +359,33 @@ export function CategoryIllustration({
           <path d="M25.5 13.2L23.6 11.8L24.5 9.6" fill="#1E293B" />
           <path d="M9.6 22.4L11.5 22L12.5 24.2" fill="#1E293B" />
           <path d="M22.4 22.4L20.5 22L19.5 24.2" fill="#1E293B" />
+        </svg>
+      );
+
+    case FOOTBALL_CLUBS_CATEGORY:
+      return (
+        <svg viewBox="0 0 32 32" fill="none" className={className} aria-hidden="true">
+          {/* Jersey body & sleeves */}
+          <path
+            d="M11.5 6.5L6.5 9.2L4.2 14.2L8.4 16.4L9.8 13.6V25.5C9.8 26.1 10.3 26.5 10.8 26.5H21.2C21.7 26.5 22.2 26.1 22.2 25.5V13.6L23.6 16.4L27.8 14.2L25.5 9.2L20.5 6.5H18.4C18 7.8 17.1 8.6 16 8.6C14.9 8.6 14 7.8 13.6 6.5H11.5Z"
+            fill="#10B981"
+            stroke="#047857"
+            strokeWidth="1.2"
+            strokeLinejoin="round"
+          />
+          {/* Collar trim */}
+          <path d="M13.5 6.5C13.9 8 14.8 8.8 16 8.8C17.2 8.8 18.1 8 18.5 6.5" stroke="#ECFDF5" strokeWidth="1.6" strokeLinecap="round" />
+          {/* Sleeve stripes */}
+          <path d="M5.4 11.7L9.3 13.7" stroke="#ECFDF5" strokeWidth="1.4" strokeLinecap="round" />
+          <path d="M26.6 11.7L22.7 13.7" stroke="#ECFDF5" strokeWidth="1.4" strokeLinecap="round" />
+          {/* Question mark emblem */}
+          <path
+            d="M13.6 14.6C13.6 13.1 14.7 12.1 16 12.1C17.4 12.1 18.5 13 18.5 14.3C18.5 15.5 17.6 16.1 16.7 16.6C16.2 16.9 16 17.3 16 18"
+            stroke="#090C15"
+            strokeWidth="2.1"
+            strokeLinecap="round"
+          />
+          <circle cx="16" cy="21" r="1.25" fill="#090C15" />
         </svg>
       );
 

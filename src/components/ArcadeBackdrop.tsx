@@ -1,35 +1,35 @@
 import { AnimatePresence, motion } from 'motion/react';
-import { useEffect, useRef } from 'react';
-import { isLowPowerDevice } from '../utils/perfMode.ts';
 
 export interface BackdropFlash {
   type: 'correct' | 'wrong';
   key: string;
 }
 
-type ShapeKind =
-  | 'circle'
-  | 'triangle'
-  | 'square'
-  | 'diamond'
-  | 'question'
-  | 'chatBubble'
-  | 'snowflake'
-  | 'candyCane';
-
-interface FloatingGlyph {
-  x: number;
-  y: number;
-  vx: number;
-  vy: number;
-  size: number;
-  rot: number;
-  vrot: number;
-  kind: ShapeKind;
-  color: string;
-  alpha: number;
-  swayPhase: number;
+interface TierSpec {
+  rx: number;
+  ry: number;
+  opacity: number;
+  width: number;
+  accent?: boolean;
 }
+
+const STAGE_CX = 720;
+const STAGE_CY = 545;
+
+// Seven spacious amphitheater curves framed calmly around content (balanced presence, zero clutter)
+const AMPHITHEATER_TIERS: TierSpec[] = [
+  { rx: 380, ry: 240, opacity: 0.13, width: 1.2, accent: true },
+  { rx: 505, ry: 318, opacity: 0.08, width: 1 },
+  { rx: 635, ry: 400, opacity: 0.14, width: 1.25, accent: true },
+  { rx: 770, ry: 485, opacity: 0.075, width: 1 },
+  { rx: 910, ry: 573, opacity: 0.085, width: 1.05 },
+  { rx: 1055, ry: 665, opacity: 0.068, width: 1 },
+  { rx: 1205, ry: 759, opacity: 0.055, width: 1 },
+];
+
+// Subtle matte velvet / paper grain encoded as static SVG data URI (zero runtime JS loop)
+const VELVET_GRAIN_DATA_URI =
+  "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180' viewBox='0 0 180 180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='180' height='180' filter='url(%23n)' opacity='1'/%3E%3C/svg%3E\")";
 
 export function ArcadeBackdrop({
   flash,
@@ -38,422 +38,171 @@ export function ArcadeBackdrop({
   flash?: BackdropFlash | null;
   streamerMode?: boolean;
 }) {
-  const canvasRef = useRef<HTMLCanvasElement>(null);
-
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const prefersReduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    const isMobilePerf = isLowPowerDevice();
-    const staticOnly = prefersReduced || isMobilePerf;
-
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-
-    let animId = 0;
-    let lastDrawTs = 0;
-    let resizeTimer: ReturnType<typeof setTimeout> | null = null;
-    let lastW = window.innerWidth;
-    let lastH = window.innerHeight;
-    const resize = () => {
-      lastW = window.innerWidth;
-      lastH = window.innerHeight;
-      canvas.width = lastW;
-      canvas.height = lastH;
-    };
-    resize();
-
-    const kinds: ShapeKind[] = streamerMode
-      ? [
-          'chatBubble',
-          'snowflake',
-          'diamond',
-          'candyCane',
-          'circle',
-          'snowflake',
-          'triangle',
-          'question',
-          'snowflake',
-          'candyCane',
-        ]
-      : [
-          'circle',
-          'snowflake',
-          'triangle',
-          'candyCane',
-          'square',
-          'snowflake',
-          'diamond',
-          'question',
-          'snowflake',
-          'candyCane',
-        ];
-    const colors = streamerMode
-      ? ['#9146FF', '#C49BFF', '#A970FF', '#FBBF24', '#818CF8']
-      : ['#FBBF24', '#38BDF8', '#34D399', '#FB7185'];
-
-    const glyphCount = isMobilePerf ? 14 : 26;
-    const glyphs: FloatingGlyph[] = Array.from({ length: glyphCount }, (_, i) => {
-      const kind = kinds[i % kinds.length];
-      const isSnowflake = kind === 'snowflake';
-      const isCandyCane = kind === 'candyCane';
-      return {
-        x: Math.random() * canvas.width,
-        y: Math.random() * canvas.height,
-        vx: isSnowflake ? (Math.random() - 0.5) * 0.24 : (Math.random() - 0.5) * 0.28,
-        vy: isSnowflake
-          ? 0.24 + Math.random() * 0.26
-          : -0.18 - Math.random() * 0.22,
-        size: isSnowflake
-          ? 13 + (i % 4) * 3.5
-          : isCandyCane
-            ? 18 + (i % 3) * 4
-            : 16 + (i % 4) * 7,
-        rot: Math.random() * Math.PI * 2,
-        vrot: isSnowflake
-          ? (Math.random() - 0.5) * 0.005
-          : (Math.random() - 0.5) * 0.006,
-        kind,
-        color: isSnowflake
-          ? streamerMode
-            ? '#DDD6FE'
-            : '#BAE6FD'
-          : isCandyCane
-            ? streamerMode
-              ? '#F472B6'
-              : '#FB7185'
-            : colors[i % colors.length],
-        alpha: isSnowflake
-          ? streamerMode
-            ? 0.1 + (i % 3) * 0.03
-            : 0.09 + (i % 3) * 0.03
-          : isCandyCane
-            ? streamerMode
-              ? 0.095 + (i % 2) * 0.025
-              : 0.085 + (i % 2) * 0.025
-            : streamerMode
-              ? 0.075 + (i % 3) * 0.03
-              : 0.055 + (i % 3) * 0.025,
-        swayPhase: Math.random() * Math.PI * 2,
-      };
-    });
-
-    const drawCandyCanePath = (size: number) => {
-      const h = size * 0.48;
-      const hookR = size * 0.18;
-      const stemX = size * 0.12;
-      ctx.beginPath();
-      ctx.moveTo(stemX, h);
-      ctx.lineTo(stemX, -h * 0.35);
-      ctx.arc(stemX - hookR, -h * 0.35, hookR, 0, Math.PI, true);
-      ctx.lineTo(stemX - hookR * 2, -h * 0.12);
-    };
-
-    const drawGlyph = (g: FloatingGlyph) => {
-      ctx.save();
-      ctx.translate(g.x, g.y);
-      ctx.rotate(g.rot);
-      ctx.globalAlpha = g.alpha;
-      ctx.strokeStyle = g.color;
-      ctx.fillStyle = g.color;
-      ctx.lineWidth = 2;
-
-      const s = g.size * 0.5;
-      if (g.kind === 'snowflake') {
-        ctx.lineWidth = 1.5;
-        ctx.lineCap = 'round';
-        for (let arm = 0; arm < 6; arm++) {
-          ctx.save();
-          ctx.rotate((arm * Math.PI) / 3);
-          ctx.beginPath();
-          ctx.moveTo(0, 0);
-          ctx.lineTo(0, -s);
-          // Delicate side branches near the tip
-          ctx.moveTo(0, -s * 0.55);
-          ctx.lineTo(-s * 0.24, -s * 0.77);
-          ctx.moveTo(0, -s * 0.55);
-          ctx.lineTo(s * 0.24, -s * 0.77);
-          ctx.stroke();
-          ctx.restore();
-        }
-      } else if (g.kind === 'candyCane') {
-        const thickness = Math.max(3, g.size * 0.18);
-        ctx.lineCap = 'round';
-        ctx.lineJoin = 'round';
-        // Soft white base cane
-        ctx.strokeStyle = '#F8FAFC';
-        ctx.lineWidth = thickness;
-        drawCandyCanePath(g.size);
-        ctx.stroke();
-        // Peppermint stripes along the same cane path
-        ctx.strokeStyle = g.color;
-        ctx.lineWidth = thickness;
-        ctx.setLineDash([thickness * 1.15, thickness * 1.15]);
-        drawCandyCanePath(g.size);
-        ctx.stroke();
-        ctx.setLineDash([]);
-      } else if (g.kind === 'circle') {
-        ctx.beginPath();
-        ctx.arc(0, 0, s, 0, Math.PI * 2);
-        ctx.stroke();
-      } else if (g.kind === 'square') {
-        ctx.strokeRect(-s, -s, g.size, g.size);
-      } else if (g.kind === 'chatBubble') {
-        const w = g.size * 1.1;
-        const h = g.size * 0.85;
-        ctx.beginPath();
-        ctx.moveTo(-w * 0.5, -h * 0.5);
-        ctx.lineTo(w * 0.5, -h * 0.5);
-        ctx.lineTo(w * 0.5, h * 0.35);
-        ctx.lineTo(w * 0.1, h * 0.35);
-        ctx.lineTo(-w * 0.2, h * 0.65);
-        ctx.lineTo(-w * 0.2, h * 0.35);
-        ctx.lineTo(-w * 0.5, h * 0.35);
-        ctx.closePath();
-        ctx.stroke();
-      } else if (g.kind === 'diamond') {
-        ctx.beginPath();
-        ctx.moveTo(0, -s * 1.15);
-        ctx.lineTo(s * 1.15, 0);
-        ctx.lineTo(0, s * 1.15);
-        ctx.lineTo(-s * 1.15, 0);
-        ctx.closePath();
-        ctx.stroke();
-      } else if (g.kind === 'triangle') {
-        ctx.beginPath();
-        ctx.moveTo(0, -s);
-        ctx.lineTo(s, s * 0.85);
-        ctx.lineTo(-s, s * 0.85);
-        ctx.closePath();
-        ctx.stroke();
-      } else {
-        ctx.font = `800 ${Math.round(g.size * 1.15)}px Outfit, sans-serif`;
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText('?', 0, 1);
-      }
-      ctx.restore();
-    };
-
-    const drawStaticOnce = () => {
-      ctx.clearRect(0, 0, canvas.width, canvas.height);
-      for (const g of glyphs) {
-        drawGlyph(g);
-      }
-    };
-
-    const render = (ts = 0) => {
-      if (document.hidden) return;
-      if (ts && ts - lastDrawTs < 33) {
-        animId = requestAnimationFrame(render);
-        return;
-      }
-      lastDrawTs = ts;
-
-      ctx.clearRect(0, 0, canvas.width, canvas.height);
-      for (const g of glyphs) {
-        if (!staticOnly) {
-          if (g.kind === 'snowflake') {
-            g.swayPhase += 0.015;
-            g.x += g.vx + Math.sin(g.swayPhase) * 0.18;
-          } else {
-            g.x += g.vx;
-          }
-          g.y += g.vy;
-          g.rot += g.vrot;
-          if (g.vy < 0 && g.y < -40) {
-            g.y = canvas.height + 40;
-            g.x = Math.random() * canvas.width;
-          } else if (g.vy > 0 && g.y > canvas.height + 40) {
-            g.y = -40;
-            g.x = Math.random() * canvas.width;
-          }
-          if (g.x < -40) g.x = canvas.width + 40;
-          if (g.x > canvas.width + 40) g.x = -40;
-        }
-        drawGlyph(g);
-      }
-      if (!staticOnly) {
-        animId = requestAnimationFrame(render);
-      }
-    };
-
-    const handleResize = () => {
-      if (resizeTimer) clearTimeout(resizeTimer);
-      resizeTimer = setTimeout(() => {
-        resizeTimer = null;
-        const nextW = window.innerWidth;
-        const nextH = window.innerHeight;
-        if (staticOnly && nextW === lastW && Math.abs(nextH - lastH) < 90) {
-          return;
-        }
-        resize();
-        if (staticOnly) drawStaticOnce();
-      }, 150);
-    };
-
-    const handleVisibility = () => {
-      if (staticOnly) return;
-      cancelAnimationFrame(animId);
-      if (!document.hidden) {
-        lastDrawTs = 0;
-        animId = requestAnimationFrame(render);
-      }
-    };
-
-    window.addEventListener('resize', handleResize);
-    document.addEventListener('visibilitychange', handleVisibility);
-
-    if (staticOnly) {
-      drawStaticOnce();
-    } else {
-      animId = requestAnimationFrame(render);
-    }
-
-    return () => {
-      cancelAnimationFrame(animId);
-      if (resizeTimer) clearTimeout(resizeTimer);
-      window.removeEventListener('resize', handleResize);
-      document.removeEventListener('visibilitychange', handleVisibility);
-    };
-  }, [streamerMode]);
+  const tierStroke = streamerMode ? '#D8CCFF' : '#CBD5E1';
+  const accentStroke = streamerMode ? '#A970FF' : '#DFC180';
+  const bandColor = streamerMode ? '#C4B5FD' : '#DFC180';
+  const waveColor = flash?.type === 'wrong' ? '#FB7185' : '#34D399';
 
   return (
     <div
       className={`pointer-events-none fixed inset-0 z-0 overflow-hidden transition-colors duration-300 ${
-        streamerMode ? 'bg-[#0B0914]' : 'bg-[#090C15]'
+        streamerMode ? 'bg-[#0C0916]' : 'bg-[#0A0D16]'
       }`}
       aria-hidden="true"
     >
-      {streamerMode ? (
-        <>
-          {/* Layered Twitch ambient radial washes (zero CSS blur cost) */}
-          <div
-            className="absolute -top-40 left-1/2 h-[640px] w-[960px] -translate-x-1/2 rounded-full opacity-55 transition-all duration-500"
-            style={{
-              background:
-                'radial-gradient(circle, rgba(145, 70, 255, 0.24) 0%, rgba(169, 112, 255, 0.10) 46%, transparent 72%)',
-            }}
-          />
-          <div
-            className="hidden sm:block absolute -bottom-44 -right-28 h-[560px] w-[700px] rounded-full opacity-45 transition-all duration-500"
-            style={{
-              background:
-                'radial-gradient(circle, rgba(119, 44, 232, 0.22) 0%, rgba(196, 155, 255, 0.06) 46%, transparent 72%)',
-            }}
-          />
-          <div
-            className="hidden sm:block absolute -bottom-36 -left-28 h-[500px] w-[620px] rounded-full opacity-35 transition-all duration-500"
-            style={{
-              background:
-                'radial-gradient(circle, rgba(99, 102, 241, 0.18) 0%, transparent 70%)',
-            }}
-          />
-          <div
-            className="absolute inset-0 opacity-60"
-            style={{
-              backgroundImage: 'radial-gradient(rgba(196, 181, 253, 0.14) 1px, transparent 1px)',
-              backgroundSize: '28px 28px',
-            }}
-          />
-        </>
-      ) : (
-        <>
-          {/* Subtle architectural radial washes (zero CSS blur cost) */}
-          <div
-            className="absolute -top-40 left-1/2 h-[640px] w-[920px] -translate-x-1/2 rounded-full opacity-45 transition-all duration-500"
-            style={{
-              background:
-                'radial-gradient(circle, rgba(251, 191, 36, 0.16) 0%, rgba(56, 189, 248, 0.10) 48%, transparent 72%)',
-            }}
-          />
-          <div
-            className="hidden sm:block absolute -bottom-48 -right-32 h-[560px] w-[680px] rounded-full opacity-35 transition-all duration-500"
-            style={{
-              background: 'radial-gradient(circle, rgba(56, 189, 248, 0.18) 0%, transparent 70%)',
-            }}
-          />
-          <div
-            className="hidden sm:block absolute -bottom-40 -left-32 h-[500px] w-[620px] rounded-full opacity-25 transition-all duration-500"
-            style={{
-              background: 'radial-gradient(circle, rgba(16, 185, 129, 0.14) 0%, transparent 70%)',
-            }}
-          />
-
-          {/* Crisp subtle dot-matrix grid */}
-          <div
-            className="absolute inset-0 opacity-60"
-            style={{
-              backgroundImage: 'radial-gradient(rgba(148, 163, 184, 0.13) 1px, transparent 1px)',
-              backgroundSize: '28px 28px',
-            }}
-          />
-        </>
-      )}
-
-      {/* Geometric quiz symbols (static on mobile, 30fps on desktop) */}
-      <canvas
-        ref={canvasRef}
-        className={`absolute inset-0 h-full w-full transition-opacity duration-300 ${
-          streamerMode ? 'opacity-90' : 'opacity-100'
-        }`}
+      {/* Restrained warm zenithal spotlight + soft perimeter vignette */}
+      <div
+        className="absolute inset-0 transition-opacity duration-500"
+        style={{
+          background: streamerMode
+            ? 'radial-gradient(ellipse 84% 52% at 50% -6%, rgba(145, 70, 255, 0.115) 0%, rgba(119, 44, 232, 0.03) 48%, transparent 74%), radial-gradient(ellipse 104% 94% at 50% 56%, transparent 40%, rgba(4, 3, 10, 0.58) 100%)'
+            : 'radial-gradient(ellipse 82% 50% at 50% -6%, rgba(223, 193, 128, 0.095) 0%, rgba(214, 180, 108, 0.025) 48%, transparent 74%), radial-gradient(ellipse 104% 94% at 50% 56%, transparent 40%, rgba(4, 6, 12, 0.60) 100%)',
+        }}
       />
 
-      {/* Dynamic Outcome Flash Overlay */}
+      {/* Calm TV Studio amphitheater curves (no crossing aisles, gentle outer presence) */}
+      <svg
+        className="absolute inset-0 h-full w-full"
+        viewBox="0 0 1440 900"
+        preserveAspectRatio="xMidYMid slice"
+        fill="none"
+      >
+        <defs>
+          {/* Dimmed softly behind center text, nicely visible on outer curves */}
+          <radialGradient id="studio-balanced-fade" cx="50%" cy="60%" r="72%">
+            <stop offset="0%" stopColor="white" stopOpacity="0.28" />
+            <stop offset="44%" stopColor="white" stopOpacity="0.72" />
+            <stop offset="76%" stopColor="white" stopOpacity="0.96" />
+            <stop offset="100%" stopColor="white" stopOpacity="0.46" />
+          </radialGradient>
+          <mask id="studio-balanced-mask">
+            <rect width="1440" height="900" fill="url(#studio-balanced-fade)" />
+          </mask>
+        </defs>
+
+        <g mask="url(#studio-balanced-mask)">
+          {/* Two whisper-subtle terraced tonal bands for sculptural depth */}
+          <ellipse
+            cx={STAGE_CX}
+            cy={STAGE_CY}
+            rx={570}
+            ry={359}
+            fill="none"
+            stroke={bandColor}
+            strokeWidth="126"
+            strokeOpacity="0.015"
+          />
+          <ellipse
+            cx={STAGE_CX}
+            cy={STAGE_CY}
+            rx={982}
+            ry={619}
+            fill="none"
+            stroke={tierStroke}
+            strokeWidth="140"
+            strokeOpacity="0.014"
+          />
+
+          {/* Clean concentric seating tier curves */}
+          {AMPHITHEATER_TIERS.map((tier, idx) => (
+            <ellipse
+              key={idx}
+              cx={STAGE_CX}
+              cy={STAGE_CY}
+              rx={tier.rx}
+              ry={tier.ry}
+              stroke={tier.accent ? accentStroke : tierStroke}
+              strokeWidth={tier.width}
+              strokeOpacity={tier.opacity}
+            />
+          ))}
+
+          {/* Quiet, slow ambient wave breathing gently outward along the curves */}
+          {AMPHITHEATER_TIERS.map((tier, idx) => (
+            <ellipse
+              key={`ambient-${idx}`}
+              cx={STAGE_CX}
+              cy={STAGE_CY}
+              rx={tier.rx}
+              ry={tier.ry}
+              stroke={accentStroke}
+              strokeWidth={tier.accent ? 1.8 : 1.4}
+              strokeOpacity={Math.max(0.11, 0.19 - idx * 0.011)}
+              className="lequiz-studio-wave"
+              style={{ animationDelay: `${(idx * 0.34).toFixed(2)}s` }}
+            />
+          ))}
+        </g>
+      </svg>
+
+      {/* Matte velvet / fine paper grain to keep the canvas warm and tactile */}
+      <div
+        className="absolute inset-0 opacity-[0.03]"
+        style={{
+          backgroundImage: VELVET_GRAIN_DATA_URI,
+          backgroundRepeat: 'repeat',
+          backgroundSize: '180px 180px',
+        }}
+      />
+
+      {/* Interactive Studio Wave travelling outward on correct / wrong answers */}
       <AnimatePresence>
         {flash && (
           <motion.div
             key={flash.key}
             initial={{ opacity: 0 }}
-            animate={
-              flash.type === 'correct'
-                ? { opacity: [0, 1, 0.72, 0] }
-                : { opacity: [0, 1, 0.22, 0.92, 0] }
-            }
+            animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            transition={{
-              duration: flash.type === 'correct' ? 1.1 : 0.95,
-              ease: 'easeOut',
-            }}
+            transition={{ duration: 0.22 }}
             className="absolute inset-0"
           >
-            <div
+            {/* Subtle stadium light wash */}
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={
+                flash.type === 'correct'
+                  ? { opacity: [0, 0.85, 0.45, 0] }
+                  : { opacity: [0, 0.82, 0.25, 0.62, 0] }
+              }
+              transition={{
+                duration: flash.type === 'correct' ? 1.05 : 0.9,
+                ease: 'easeOut',
+              }}
               className="absolute inset-0"
               style={{
                 background:
                   flash.type === 'correct'
-                    ? streamerMode
-                      ? 'radial-gradient(circle at 50% 40%, rgba(16, 185, 129, 0.28) 0%, transparent 72%)'
-                      : 'radial-gradient(circle at 50% 42%, rgba(16, 185, 129, 0.42) 0%, rgba(52, 211, 153, 0.18) 42%, rgba(6, 78, 59, 0) 78%)'
-                    : streamerMode
-                      ? 'radial-gradient(circle at 50% 40%, rgba(244, 63, 94, 0.28) 0%, transparent 72%)'
-                      : 'radial-gradient(circle at 50% 42%, rgba(244, 63, 94, 0.44) 0%, rgba(225, 29, 72, 0.2) 42%, rgba(76, 5, 25, 0) 78%)',
+                    ? 'radial-gradient(ellipse 86% 66% at 50% 56%, rgba(16, 185, 129, 0.20) 0%, rgba(16, 185, 129, 0.06) 54%, transparent 86%)'
+                    : 'radial-gradient(ellipse 86% 66% at 50% 56%, rgba(244, 63, 94, 0.22) 0%, rgba(225, 29, 72, 0.07) 54%, transparent 86%)',
               }}
             />
 
-            {!streamerMode && (
-              <>
-                <div
-                  className="hidden sm:block absolute inset-0"
-                  style={{
-                    boxShadow:
-                      flash.type === 'correct'
-                        ? 'inset 0 0 140px rgba(16, 185, 129, 0.62)'
-                        : 'inset 0 0 150px rgba(244, 63, 94, 0.68)',
+            {/* Smooth cascading ripple along the 7 amphitheater curves */}
+            <svg
+              className="absolute inset-0 h-full w-full"
+              viewBox="0 0 1440 900"
+              preserveAspectRatio="xMidYMid slice"
+              fill="none"
+            >
+              {AMPHITHEATER_TIERS.map((tier, idx) => (
+                <motion.ellipse
+                  key={idx}
+                  cx={STAGE_CX}
+                  cy={STAGE_CY}
+                  rx={tier.rx}
+                  ry={tier.ry}
+                  stroke={waveColor}
+                  strokeWidth={tier.accent ? 2.2 : 1.7}
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: [0, Math.max(0.28, 0.68 - idx * 0.055), 0] }}
+                  transition={{
+                    duration: 0.65,
+                    delay: idx * 0.075,
+                    ease: [0.16, 1, 0.3, 1],
                   }}
                 />
-                <div className="hidden sm:flex absolute inset-0 items-center justify-center">
-                  <motion.div
-                    initial={{ scale: 0.3, opacity: 0.75 }}
-                    animate={{ scale: 1.9, opacity: 0 }}
-                    transition={{ duration: 0.9, ease: [0.16, 1, 0.3, 1] }}
-                    className={`h-[420px] w-[420px] rounded-full border-4 ${
-                      flash.type === 'correct' ? 'border-emerald-400/60' : 'border-rose-500/65'
-                    }`}
-                  />
-                </div>
-              </>
-            )}
+              ))}
+            </svg>
           </motion.div>
         )}
       </AnimatePresence>

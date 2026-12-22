@@ -33,6 +33,53 @@ export const HISTORY_ORDER_CATEGORY = "Replace l'Histoire";
 export const GUESS_LANGUAGE_CATEGORY = 'Devine la langue';
 export const MATH_CATEGORY = 'Mathématiques';
 export const MAP_COUNTRY_CATEGORY = 'Carte du monde';
+export const FOOTBALL_CLUBS_CATEGORY = 'Qui suis-je ? (Foot)';
+
+export function isFootballClubsQuestion(prompt: string): boolean {
+  const normalized = prompt
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[’‘`]/g, "'")
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (!normalized) return false;
+
+  if (
+    /\bclubs?\s+(dans\s+lesquels?|ou)\s+(j'ai|il\s+a|elle\s+a|on\s+a)\s+(joue|evolue|ete|passe)\b/.test(
+      normalized,
+    )
+  ) {
+    return true;
+  }
+
+  if (
+    /\bvoici\s+(les\s+|mes\s+|ses\s+)?(anciens\s+)?(clubs?|equipes?|maillots?)\b/.test(normalized) &&
+    /\b(qui\s+suis[-\s]?je|qui\s+est[-\s]?ce|quel\s+joueur|joue|evolue|carriere|parcours)\b/.test(
+      normalized,
+    )
+  ) {
+    return true;
+  }
+
+  if (
+    /\b(parcours|carriere)\s+(en\s+)?clubs?\b/.test(normalized) &&
+    /\b(qui\s+suis[-\s]?je|qui\s+est[-\s]?ce|quel\s+joueur)\b/.test(normalized)
+  ) {
+    return true;
+  }
+
+  if (
+    /\bj'ai\s+(joue|evolue|porte\s+les?\s+maillots?)\b/.test(normalized) &&
+    /\bclubs?\b/.test(normalized) &&
+    /\bqui\s+suis[-\s]?je\b/.test(normalized)
+  ) {
+    return true;
+  }
+
+  return false;
+}
 
 export const STREAMER_DISABLED_CATEGORIES = new Set<string>([MAP_COUNTRY_CATEGORY]);
 
@@ -66,7 +113,7 @@ export const THEME_GROUPS: ThemeGroup[] = [
   {
     id: 'Sport',
     label: 'Sport',
-    categories: ['Sport', 'Football'],
+    categories: ['Sport', 'Football', FOOTBALL_CLUBS_CATEGORY],
   },
   {
     id: 'Thématiques',
@@ -102,6 +149,7 @@ export const CATEGORY_EMOJIS: Record<string, string> = {
   [ORDER_MUSIC_CATEGORY]: '🎚️',
   Sport: '🏅',
   Football: '⚽',
+  [FOOTBALL_CLUBS_CATEGORY]: '👕',
   Cuisine: '🍽️',
   Animaux: '🐾',
   Drapeaux: '🚩',
@@ -766,4 +814,154 @@ export interface GameHistoryRecord {
   autoRavusQuestionIds?: string[];
   autoRavusRevertedAt?: number;
 }
+
+export type ReportType = 'question' | 'bug';
+export type ReportStatus = 'open' | 'in_progress' | 'resolved' | 'dismissed';
+
+export type QuestionReportReason =
+  | 'wrong_answer'
+  | 'wrong_category'
+  | 'wrong_difficulty'
+  | 'typo_clarity'
+  | 'broken_media'
+  | 'other';
+
+export type BugReportCategory =
+  | 'display'
+  | 'audio_media'
+  | 'gameplay'
+  | 'connection'
+  | 'twitch'
+  | 'other';
+
+export interface ReportOptionMeta<T extends string> {
+  id: T;
+  label: string;
+  shortLabel: string;
+  description: string;
+}
+
+export const QUESTION_REPORT_REASONS: ReportOptionMeta<QuestionReportReason>[] = [
+  {
+    id: 'wrong_answer',
+    label: 'Fausse réponse',
+    shortLabel: 'Réponse',
+    description: 'Réponse incorrecte, obsolète ou variante manquante',
+  },
+  {
+    id: 'wrong_category',
+    label: 'Mauvaise catégorie',
+    shortLabel: 'Catégorie',
+    description: 'La question devrait être rangée ailleurs',
+  },
+  {
+    id: 'wrong_difficulty',
+    label: 'Mauvaise difficulté',
+    shortLabel: 'Difficulté',
+    description: 'Niveau facile / moyen / difficile mal calibré',
+  },
+  {
+    id: 'typo_clarity',
+    label: 'Faute ou formulation',
+    shortLabel: 'Formulation',
+    description: 'Orthographe, ambiguïté ou énoncé incomplet',
+  },
+  {
+    id: 'broken_media',
+    label: 'Média cassé',
+    shortLabel: 'Média',
+    description: 'Image absente, son coupé ou vidéo illisible',
+  },
+  {
+    id: 'other',
+    label: 'Autre souci',
+    shortLabel: 'Autre',
+    description: 'Un autre problème à signaler sur cette question',
+  },
+];
+
+export const BUG_REPORT_CATEGORIES: ReportOptionMeta<BugReportCategory>[] = [
+  {
+    id: 'display',
+    label: 'Affichage / Design',
+    shortLabel: 'Affichage',
+    description: 'Bouton coupé, texte illisible ou bug visuel',
+  },
+  {
+    id: 'audio_media',
+    label: 'Audio / Média',
+    shortLabel: 'Audio',
+    description: 'Son absent, blindtest bloqué ou vidéo lente',
+  },
+  {
+    id: 'gameplay',
+    label: 'Partie / Règles',
+    shortLabel: 'Partie',
+    description: 'Chrono, score, classement ou passage bloqué',
+  },
+  {
+    id: 'connection',
+    label: 'Connexion / Lag',
+    shortLabel: 'Réseau',
+    description: 'Déconnexion, salon introuvable ou latence',
+  },
+  {
+    id: 'twitch',
+    label: 'Mode Streamer',
+    shortLabel: 'Twitch',
+    description: 'Problème de chat Twitch, viewers ou OAuth',
+  },
+  {
+    id: 'other',
+    label: 'Autre bug',
+    shortLabel: 'Autre',
+    description: 'Comportement inattendu ailleurs sur le site',
+  },
+];
+
+export const QUESTION_REPORT_REASON_LABELS: Record<QuestionReportReason, string> =
+  Object.fromEntries(QUESTION_REPORT_REASONS.map((r) => [r.id, r.label])) as Record<
+    QuestionReportReason,
+    string
+  >;
+
+export const BUG_REPORT_CATEGORY_LABELS: Record<BugReportCategory, string> =
+  Object.fromEntries(BUG_REPORT_CATEGORIES.map((r) => [r.id, r.label])) as Record<
+    BugReportCategory,
+    string
+  >;
+
+export const REPORT_STATUS_LABELS: Record<ReportStatus, string> = {
+  open: 'À traiter',
+  in_progress: 'En cours',
+  resolved: 'Résolu',
+  dismissed: 'Ignoré',
+};
+
+export interface QuizReportRecord {
+  id: string;
+  refCode: string;
+  type: ReportType;
+  status: ReportStatus;
+  reasons: string[];
+  message: string;
+  suggestedCategory?: string;
+  suggestedDifficulty?: QuestionDifficulty;
+  questionId?: string;
+  questionShortId?: string;
+  questionPrompt?: string;
+  questionCategory?: string;
+  questionDifficulty?: QuestionDifficulty;
+  questionAnswerMode?: AnswerMode;
+  questionExpectedAnswer?: string;
+  roomCode?: string;
+  pagePath?: string;
+  reporterNickname?: string;
+  viewport?: string;
+  adminNote?: string;
+  createdAt: number;
+  updatedAt: number;
+  resolvedAt?: number;
+}
+
 

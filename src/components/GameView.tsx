@@ -15,6 +15,7 @@ import { CategoryIllustration } from './CategoryIllustration.tsx';
 import { HistoryNotebookFrame } from './HistoryOrderStage.tsx';
 import { LeaderboardPanel } from './LeaderboardPanel.tsx';
 import { MathChalkboardFrame } from './MathOrderStage.tsx';
+import type { ReportQuestionContext } from './ReportModal.tsx';
 import { QuestionMedia } from './QuestionMedia.tsx';
 
 const RevealStage = lazy(() =>
@@ -60,6 +61,8 @@ interface GameViewProps {
     offset?: number;
     limit?: number;
   }) => Promise<{ ok: boolean; results: PlayerRoundResult[]; total: number }>;
+  onReportQuestion?: (ctx: ReportQuestionContext) => void;
+  reportedQuestionIds?: Set<string>;
 }
 
 const OPTION_LABELS = ['A', 'B', 'C', 'D'];
@@ -248,6 +251,8 @@ export function GameView({
   onSkipQuestion,
   onOverrideAnswer,
   onListRevealResults,
+  onReportQuestion,
+  reportedQuestionIds,
 }: GameViewProps) {
   const question = room.currentQuestion;
   const reveal = room.reveal;
@@ -797,6 +802,21 @@ export function GameView({
                   onNextQuestion={onNextQuestion}
                   onOverrideAnswer={onOverrideAnswer}
                   onListRevealResults={onListRevealResults}
+                  onReportQuestion={
+                    onReportQuestion
+                      ? () =>
+                          onReportQuestion({
+                            id: question.id,
+                            shortId: question.shortId,
+                            prompt: question.prompt,
+                            category: question.category,
+                            difficulty: question.difficulty ?? 'moyen',
+                            answerMode: question.answerMode,
+                            expectedAnswer: reveal.correctAnswerDisplay,
+                          })
+                      : undefined
+                  }
+                  isQuestionReported={Boolean(reportedQuestionIds?.has(question.id))}
                 />
               </Suspense>
             ) : (

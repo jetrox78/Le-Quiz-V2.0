@@ -7,11 +7,12 @@ import type {
   OrderItemKind,
   QuestionDifficulty,
   QuizQuestion,
+  QuizReportRecord,
   RoomMode,
   RoomPhase,
 } from '../../shared/types.ts';
 
-export type AdminTab = 'overview' | 'live' | 'questions' | 'categories' | 'history';
+export type AdminTab = 'overview' | 'live' | 'questions' | 'categories' | 'history' | 'reports';
 
 export type AdminSocketStatus = 'connecting' | 'connected' | 'reconnecting' | 'disconnected';
 
@@ -142,7 +143,7 @@ export interface AdminRoomDetail {
 
 export interface AdminActivityEvent {
   id: string;
-  kind: 'room' | 'game' | 'question' | 'ravus' | 'admin';
+  kind: 'room' | 'game' | 'question' | 'ravus' | 'admin' | 'report';
   title: string;
   detail?: string;
   roomCode?: string;
@@ -197,6 +198,9 @@ export interface AdminOverviewData {
   serverTime: number;
   connectedAdminConsoles: number;
   historyCount: number;
+  openReportsCount?: number;
+  openQuestionReportsCount?: number;
+  openBugReportsCount?: number;
   historyAnalytics: AdminHistoryAnalytics;
   latestGame: GameHistoryRecord | null;
   recentGames: GameHistoryRecord[];
@@ -234,6 +238,20 @@ export interface QuestionsListResponse {
   totalPages: number;
   categories: string[];
   deezer: DeezerWarmupStatus;
+}
+
+export interface AdminReportsResponse {
+  items: QuizReportRecord[];
+  counts: {
+    total: number;
+    open: number;
+    inProgress: number;
+    unresolved: number;
+    openQuestions: number;
+    openBugs: number;
+    resolved: number;
+    dismissed: number;
+  };
 }
 
 export interface QualityPromptItem {

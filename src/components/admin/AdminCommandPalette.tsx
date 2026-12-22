@@ -4,6 +4,7 @@ import {
   Disc3,
   Eye,
   EyeOff,
+  Flag,
   FolderKanban,
   History,
   LayoutDashboard,
@@ -162,6 +163,7 @@ export function AdminCommandPalette({
       { tab: 'questions', label: 'Questions', icon: <ListChecks className="h-4 w-4" />, kw: 'questions banque ravus' },
       { tab: 'categories', label: 'Catégories', icon: <FolderKanban className="h-4 w-4" />, kw: 'categories themes dossiers' },
       { tab: 'history', label: 'Historique', icon: <History className="h-4 w-4" />, kw: 'historique parties passees csv' },
+      { tab: 'reports', label: 'Signalements', icon: <Flag className="h-4 w-4 text-rose-400" />, kw: 'signalements bug erreur question reporter moderation' },
     ];
     for (const n of navDefs) {
       items.push({

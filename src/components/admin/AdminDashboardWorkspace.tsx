@@ -2,6 +2,7 @@ import {
   ArrowLeft,
   Eye,
   EyeOff,
+  Flag,
   FolderKanban,
   History,
   LayoutDashboard,
@@ -29,6 +30,7 @@ import { AdminOverviewTab } from './AdminOverviewTab.tsx';
 import { AdminQuestionEditorModal } from './AdminQuestionEditorModal.tsx';
 import { AdminQuestionPreviewModal } from './AdminQuestionPreviewModal.tsx';
 import { AdminQuestionsTab } from './AdminQuestionsTab.tsx';
+import { AdminReportsTab } from './AdminReportsTab.tsx';
 import type {
   AdminActivityEvent,
   AdminAuthStatus,
@@ -54,6 +56,7 @@ const NAV_ITEMS: Array<{ id: AdminTab; label: string; icon: React.ReactNode }> =
   { id: 'questions', label: 'Questions', icon: <ListChecks className="h-4 w-4" /> },
   { id: 'categories', label: 'Catégories', icon: <FolderKanban className="h-4 w-4" /> },
   { id: 'history', label: 'Historique', icon: <History className="h-4 w-4" /> },
+  { id: 'reports', label: 'Signalements', icon: <Flag className="h-4 w-4" /> },
 ];
 
 const TAB_TITLES: Record<AdminTab, string> = {
@@ -62,16 +65,20 @@ const TAB_TITLES: Record<AdminTab, string> = {
   questions: 'Banque de questions',
   categories: 'Catégories',
   history: 'Historique des parties',
+  reports: 'Signalements',
 };
 
 export function AdminDashboardWorkspace() {
   const [authStatus, setAuthStatus] = useState<AdminAuthStatus | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
   const [authSubmitting, setAuthSubmitting] = useState(false);
-  // Session token stays strictly in React memory (never persisted in web storage)
+  // Session persists securely across tabs via an HttpOnly server cookie; token is kept in memory only as optional fallback
   const [token, setToken] = useState<string | null>(null);
+  const [authenticated, setAuthenticated] = useState(false);
   const tokenRef = useRef<string | null>(null);
   tokenRef.current = token;
+  const authenticatedRef = useRef(false);
+  authenticatedRef.current = authenticated;
 
   const [activeTab, setActiveTab] = useState<AdminTab>('overview');
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
@@ -94,6 +101,7 @@ export function AdminDashboardWorkspace() {
   );
   const [questionsRefreshSignal, setQuestionsRefreshSignal] = useState(0);
   const [historyRefreshSignal, setHistoryRefreshSignal] = useState(0);
+  const [reportsRefreshSignal, setReportsRefreshSignal] = useState(0);
   const [qualityOpen, setQualityOpen] = useState(false);
 
   const [editorOpen, setEditorOpen] = useState(false);
@@ -122,13 +130,17 @@ export function AdminDashboardWorkspace() {
     [],
   );
 
-  // Check initial admin auth status
+  // Check initial admin auth status (automatically resumes HttpOnly cookie session across tabs)
   useEffect(() => {
     let active = true;
-    void fetch('/api/admin/status', { cache: 'no-store' })
+    void fetch('/api/admin/status', { cache: 'no-store', credentials: 'same-origin' })
       .then((r) => r.json())
       .then((data: AdminAuthStatus) => {
-        if (active) setAuthStatus(data);
+        if (!active) return;
+        setAuthStatus(data);
+        if (data.authenticated) {
+          setAuthenticated(true);
+        }
       })
       .catch(() => {
         if (active) setAuthError('Impossible de joindre le serveur.');
@@ -140,6 +152,7 @@ export function AdminDashboardWorkspace() {
 
   const handleSessionExpired = useCallback(() => {
     setToken(null);
+    setAuthenticated(false);
     setOverview(null);
     setRoomsSnapshot(null);
     setEvents([]);
@@ -155,12 +168,13 @@ export function AdminDashboardWorkspace() {
   const adminFetch = useCallback<AdminFetchFn>(
     async (url, options = {}) => {
       const currentToken = tokenRef.current;
-      if (!currentToken) {
+      if (!authenticatedRef.current) {
         return { ok: false, error: 'Non authentifié.', status: 401 };
       }
-      const headers: Record<string, string> = {
-        Authorization: `Bearer ${currentToken}`,
-      };
+      const headers: Record<string, string> = {};
+      if (currentToken) {
+        headers.Authorization = `Bearer ${currentToken}`;
+      }
       let body: string | undefined;
       if (options.body !== undefined) {
         headers['Content-Type'] = 'application/json';
@@ -173,6 +187,7 @@ export function AdminDashboardWorkspace() {
           body,
           signal: options.signal,
           cache: 'no-store',
+          credentials: 'same-origin',
         });
         const parsed = await res.json().catch(() => ({}));
         if (res.status === 401) {
@@ -221,12 +236,13 @@ export function AdminDashboardWorkspace() {
 
   // Connect real-time /admin Socket.IO namespace & load overview when authenticated
   useEffect(() => {
-    if (!token) return;
+    if (!authenticated) return;
     void loadOverview();
 
     setSocketStatus('connecting');
     const sock = io('/admin', {
-      auth: { token },
+      ...(tokenRef.current ? { auth: { token: tokenRef.current } } : {}),
+      withCredentials: true,
       transports: ['websocket', 'polling'],
       reconnection: true,
       reconnectionDelay: 1200,
@@ -275,17 +291,21 @@ export function AdminDashboardWorkspace() {
       setHistoryRefreshSignal((n) => n + 1);
       void loadOverview();
     });
+    sock.on('admin:reportsUpdated', () => {
+      setReportsRefreshSignal((n) => n + 1);
+      void loadOverview();
+    });
 
     return () => {
       sock.disconnect();
       socketRef.current = null;
       setSocketStatus('disconnected');
     };
-  }, [token, loadOverview, handleSessionExpired]);
+  }, [authenticated, loadOverview, handleSessionExpired]);
 
   // Global Ctrl+K / Cmd+K shortcut
   useEffect(() => {
-    if (!token) return;
+    if (!authenticated) return;
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
@@ -294,7 +314,7 @@ export function AdminDashboardWorkspace() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [token]);
+  }, [authenticated]);
 
   const handleAuthSubmit = async (password: string) => {
     if (!authStatus) return;
@@ -307,6 +327,7 @@ export function AdminDashboardWorkspace() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ password }),
         cache: 'no-store',
+        credentials: 'same-origin',
       });
       const data = await res.json().catch(() => ({}));
       setAuthSubmitting(false);
@@ -319,6 +340,7 @@ export function AdminDashboardWorkspace() {
         return;
       }
       setToken((data as { token: string }).token);
+      setAuthenticated(true);
       setAuthStatus({ secretConfigured: authStatus.secretConfigured, needsSetup: false, authenticated: true });
     } catch {
       setAuthSubmitting(false);
@@ -327,18 +349,18 @@ export function AdminDashboardWorkspace() {
   };
 
   const handleLogout = async () => {
-    if (tokenRef.current) {
-      await fetch('/api/admin/logout', {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${tokenRef.current}` },
-      }).catch(() => undefined);
-    }
+    await fetch('/api/admin/logout', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: tokenRef.current ? { Authorization: `Bearer ${tokenRef.current}` } : undefined,
+    }).catch(() => undefined);
     if (socketRef.current) {
       socketRef.current.disconnect();
       socketRef.current = null;
     }
     setSocketStatus('disconnected');
     setToken(null);
+    setAuthenticated(false);
     setOverview(null);
     setRoomsSnapshot(null);
     setEvents([]);
@@ -467,6 +489,31 @@ export function AdminDashboardWorkspace() {
     setMobileNavOpen(false);
   }, []);
 
+  const openEditQuestionById = useCallback(
+    async (questionId: string, shortId?: string) => {
+      const lookup = shortId || questionId;
+      const res = await adminFetch<{ items: QuizQuestion[] }>(
+        `/api/admin/questions?id=${encodeURIComponent(lookup)}&limit=10`,
+      );
+      if (!res.ok) {
+        pushToast('error', res.error);
+        return;
+      }
+      const match =
+        res.data.items.find((q) => q.id === questionId) ??
+        res.data.items.find((q) => shortId && q.shortId === shortId) ??
+        res.data.items[0];
+      if (!match) {
+        pushToast('info', 'Question introuvable dans la banque actuelle.');
+        return;
+      }
+      setEditingQuestion(match);
+      setDuplicateSource(null);
+      setEditorOpen(true);
+    },
+    [adminFetch, pushToast],
+  );
+
   const filterQuestionsFromOverview = useCallback(
     (patch: { answerMode?: AnswerMode; difficulty?: QuestionDifficulty; ravus?: 'only' }) => {
       setQuestionFilters({ ...DEFAULT_QUESTIONS_FILTER, ...patch });
@@ -513,7 +560,7 @@ export function AdminDashboardWorkspace() {
   }
 
   // Auth / Setup Screen
-  if (!token) {
+  if (!authenticated) {
     return (
       <MotionConfig reducedMotion="user">
         <AdminAuthScreen
@@ -527,6 +574,7 @@ export function AdminDashboardWorkspace() {
   }
 
   const liveActiveCount = roomsSnapshot?.summary.realActive ?? overview?.roomsSummary.realActive ?? 0;
+  const openReportsCount = overview?.openReportsCount ?? 0;
   const emptyRoomsCount = roomsSnapshot?.summary.emptyIdle ?? overview?.roomsSummary.emptyIdle ?? 0;
 
   const streamStatusText =
@@ -598,6 +646,11 @@ export function AdminDashboardWorkspace() {
               {item.id === 'live' && liveActiveCount > 0 && (
                 <span className="relative z-10 font-mono text-xs font-semibold text-emerald-400 tabular-nums">
                   {liveActiveCount}
+                </span>
+              )}
+              {item.id === 'reports' && openReportsCount > 0 && (
+                <span className="relative z-10 font-mono text-xs font-semibold text-rose-400 tabular-nums">
+                  {openReportsCount}
                 </span>
               )}
             </button>
@@ -821,6 +874,17 @@ export function AdminDashboardWorkspace() {
                       setQuestionsRefreshSignal((n) => n + 1);
                       void loadOverview();
                     }}
+                    adminFetch={adminFetch}
+                    pushToast={pushToast}
+                  />
+                )}
+
+                {activeTab === 'reports' && (
+                  <AdminReportsTab
+                    refreshSignal={reportsRefreshSignal}
+                    onJumpToQuestionId={jumpToQuestionId}
+                    onEditQuestionById={(qId, sId) => void openEditQuestionById(qId, sId)}
+                    onReportsMutated={() => void loadOverview()}
                     adminFetch={adminFetch}
                     pushToast={pushToast}
                   />

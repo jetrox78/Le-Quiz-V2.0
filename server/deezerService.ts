@@ -63,7 +63,7 @@ const PREVIEW_EXPIRY_SAFETY_MARGIN_MS = 60 * 1000;
 const PREVIEW_REFRESH_COOLDOWN_MS = 8 * 1000;
 const PREVIEW_CACHE_MAX_SIZE = 2500;
 const PREVIEW_CACHE_PRUNE_TARGET = 1800;
-const GENRE_POOL_CACHE_TTL_MS = 30 * 60 * 1000;
+const GENRE_POOL_CACHE_TTL_MS = 2 * 60 * 60 * 1000;
 const DEFAULT_ESTIMATED_GENRE_COUNT = 50;
 const MIN_RELIABLE_TRACK_RANK = 120_000;
 const DEFAULT_MAX_TRACKS_PER_ARTIST = 4;
@@ -446,14 +446,43 @@ async function waitForDeezerSlot(): Promise<void> {
   }
 }
 
+const DEEZER_BLOCKED_COOLDOWN_MS = 5 * 60 * 1000;
+let deezerBlockedUntil = 0;
+let deezerBlockedLoggedForWindow = 0;
+
+function isDeezerTemporarilyBlocked(): boolean {
+  return Date.now() < deezerBlockedUntil;
+}
+
+function markDeezerBlocked(): void {
+  const now = Date.now();
+  deezerBlockedUntil = now + DEEZER_BLOCKED_COOLDOWN_MS;
+  if (now - deezerBlockedLoggedForWindow > DEEZER_BLOCKED_COOLDOWN_MS) {
+    deezerBlockedLoggedForWindow = now;
+    console.info(
+      '[deezer] API returned HTTP 403 (access blocked from this host) — pausing Blindtest V2 warmup for 5 min.',
+    );
+  }
+}
+
 async function fetchJsonTrackList(url: string): Promise<RawDeezerTrack[]> {
+  if (isDeezerTemporarilyBlocked()) {
+    return [];
+  }
   const retryDelays = [700, 1400, 2600];
   for (let attempt = 0; attempt <= retryDelays.length; attempt += 1) {
     await waitForDeezerSlot();
+    if (isDeezerTemporarilyBlocked()) {
+      return [];
+    }
     const response = await fetch(url, {
       headers: { Accept: 'application/json' },
       signal: AbortSignal.timeout(9000),
     });
+    if (response.status === 403) {
+      markDeezerBlocked();
+      return [];
+    }
     if (response.status === 429 && attempt < retryDelays.length) {
       await new Promise<void>((resolve) => setTimeout(resolve, retryDelays[attempt]));
       continue;
@@ -512,7 +541,7 @@ async function fetchPlaylistTracksCached(playlistId: string): Promise<RawDeezerT
 
 async function loadGenreTopPoolFromDeezer(genreId: string): Promise<GenreTrackEntry[]> {
   const source = BLINDTEST_V2_SOURCES[genreId];
-  if (!source) return [];
+  if (!source || isDeezerTemporarilyBlocked()) return [];
 
   const collected: Array<DeezerTrackDto & { rank: number }> = [];
 
@@ -535,7 +564,7 @@ async function loadGenreTopPoolFromDeezer(genreId: string): Promise<GenreTrackEn
     }
   }
 
-  if (collected.length < 15) {
+  if (collected.length < 15 && !isDeezerTemporarilyBlocked()) {
     try {
       const rawSearch = await fetchJsonTrackList(
         `${DEEZER_API_BASE}/search?q=${encodeURIComponent(source.fallbackQuery)}&limit=50`,
@@ -665,6 +694,31 @@ function isGenreCacheFresh(genreId: string, now = Date.now()): boolean {
   return Boolean(cached && cached.tracks.length > 0 && cached.expiresAt > now);
 }
 
+async function getBlindtestV2GenrePoolFast(
+  genreId: string,
+  allowNetwork: boolean,
+): Promise<GenreTrackEntry[]> {
+  if (!BLINDTEST_V2_SOURCES[genreId]) return [];
+
+  const cached = genrePoolCache.get(genreId);
+  const now = Date.now();
+  if (cached && cached.tracks.length > 0) {
+    if (cached.expiresAt <= now && !isDeezerTemporarilyBlocked()) {
+      void getBlindtestV2GenrePool(genreId);
+    }
+    return cached.tracks;
+  }
+
+  if (!allowNetwork) {
+    if (!isDeezerTemporarilyBlocked() && !globalDeezer.__deezerWarmupPromise) {
+      void warmBlindtestV2Cache();
+    }
+    return [];
+  }
+
+  return getBlindtestV2GenrePool(genreId);
+}
+
 export async function warmBlindtestV2Cache(onComplete?: () => void): Promise<void> {
   if (globalDeezer.__deezerWarmupPromise) {
     return globalDeezer.__deezerWarmupPromise;
@@ -684,6 +738,7 @@ export async function warmBlindtestV2Cache(onComplete?: () => void): Promise<voi
       const batchSize = 1;
       const failedGenres: string[] = [];
       for (let i = 0; i < missingOrExpired.length; i += batchSize) {
+        if (isDeezerTemporarilyBlocked()) break;
         const batch = missingOrExpired.slice(i, i + batchSize);
         const results = await Promise.all(batch.map((id) => getBlindtestV2GenrePool(id)));
         batch.forEach((id, idx) => {
@@ -691,14 +746,15 @@ export async function warmBlindtestV2Cache(onComplete?: () => void): Promise<voi
             failedGenres.push(id);
           }
         });
-        if (i + batchSize < missingOrExpired.length) {
+        if (i + batchSize < missingOrExpired.length && !isDeezerTemporarilyBlocked()) {
           await new Promise<void>((resolve) => setTimeout(resolve, 150));
         }
       }
 
-      if (failedGenres.length > 0) {
+      if (failedGenres.length > 0 && !isDeezerTemporarilyBlocked()) {
         await new Promise<void>((resolve) => setTimeout(resolve, 350));
         for (const id of failedGenres) {
+          if (isDeezerTemporarilyBlocked()) break;
           await getBlindtestV2GenrePool(id);
         }
       }
@@ -1526,6 +1582,7 @@ export interface BuildBlindtestV2Options {
   difficulties?: QuestionDifficulty[];
   excludedRavusIds?: Set<string>;
   shortIdById?: Map<string, string>;
+  preferCache?: boolean;
 }
 
 export async function buildBlindtestV2QuestionsForGame(
@@ -1539,10 +1596,11 @@ export async function buildBlindtestV2QuestionsForGame(
     return [];
   }
 
+  const allowNetwork = !opts.preferCache;
   const pools = await Promise.all(
     validGenres.map(async (genreId) => ({
       genreId,
-      tracks: await getBlindtestV2GenrePool(genreId),
+      tracks: await getBlindtestV2GenrePoolFast(genreId, allowNetwork),
     })),
   );
 
@@ -1962,8 +2020,16 @@ export async function buildOrderMusicQuestionsForGame(opts: {
   difficulties?: QuestionDifficulty[];
   excludedRavusIds?: Set<string>;
   shortIdById?: Map<string, string>;
+  preferCache?: boolean;
 }): Promise<QuizQuestion[]> {
-  await initMusicMetadataStore();
+  if (opts.preferCache) {
+    void initMusicMetadataStore();
+  } else {
+    await Promise.race([
+      initMusicMetadataStore(),
+      new Promise<void>((resolve) => setTimeout(resolve, 600)),
+    ]);
+  }
   const criterion: OrderMusicCriterion = opts.criterion ?? 'mixed';
   const validGenres = Array.from(
     new Set(
@@ -1977,16 +2043,22 @@ export async function buildOrderMusicQuestionsForGame(opts: {
   const activeDiffSet = new Set(activeDiffs);
   if (validGenres.length === 0 || opts.count <= 0 || activeDiffs.length === 0) return [];
 
+  const allowNetwork = !opts.preferCache;
+  let hasPoolOverride = false;
   const genrePools = await Promise.all(
     validGenres.map(async (genreId) => {
       if (opts.excludedRavusIds?.has(`deezer-order-${genreId}`)) {
+        hasPoolOverride = true;
         return { genreId, tracks: [] as GenreTrackEntry[], filteredTracks: [] as GenreTrackEntry[] };
       }
-      const tracks = await getBlindtestV2GenrePool(genreId);
+      const tracks = await getBlindtestV2GenrePoolFast(genreId, allowNetwork);
       const filteredTracks =
         opts.excludedRavusIds && opts.excludedRavusIds.size > 0
           ? tracks.filter((t) => !opts.excludedRavusIds?.has(`deezer-btv2-${genreId}-${t.id}`))
           : tracks;
+      if (filteredTracks.length !== tracks.length) {
+        hasPoolOverride = true;
+      }
       return { genreId, tracks, filteredTracks };
     }),
   );
@@ -2001,32 +2073,22 @@ export async function buildOrderMusicQuestionsForGame(opts: {
       if (idx < slice.length) enrichmentCandidates.push(slice[idx]);
     }
   }
-  const hasAnyCachedYear =
-    criterion === 'year' &&
-    genrePools.some((p) => p.filteredTracks.length >= 5 && buildYearScoredPool(p.filteredTracks).length >= 5);
-
-  if (criterion === 'year' && !hasAnyCachedYear) {
-    await enrichTracksMetadata(enrichmentCandidates, {
-      needYoutubeViews: false,
-      needReleaseYear: true,
-      maxNewLookups: 12,
-      timeoutMs: 1200,
+  if (enrichmentCandidates.length > 0) {
+    void enrichTracksMetadata(enrichmentCandidates, {
+      needYoutubeViews: criterion !== 'year',
+      needReleaseYear: criterion !== 'streams',
+      maxNewLookups: 32,
+      timeoutMs: 18000,
       allowMusicBrainzFallback: false,
     });
   }
 
-  void enrichTracksMetadata(enrichmentCandidates, {
-    needYoutubeViews: criterion !== 'year',
-    needReleaseYear: criterion !== 'streams',
-    maxNewLookups: 32,
-    timeoutMs: 18000,
-    allowMusicBrainzFallback: false,
-  });
-
   // 1. Draw primarily from the globally deduplicated deterministic catalog rounds
-  const poolOverrides = new Map<string, GenreTrackEntry[]>();
-  for (const { genreId, filteredTracks } of genrePools) {
-    poolOverrides.set(genreId, filteredTracks);
+  const poolOverrides = hasPoolOverride ? new Map<string, GenreTrackEntry[]>() : undefined;
+  if (poolOverrides) {
+    for (const { genreId, filteredTracks } of genrePools) {
+      poolOverrides.set(genreId, filteredTracks);
+    }
   }
   const catalogByGenre = buildGlobalDeterministicOrderCatalog({
     genrePools: poolOverrides,

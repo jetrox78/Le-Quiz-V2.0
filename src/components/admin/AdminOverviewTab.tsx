@@ -732,7 +732,9 @@ export function AdminOverviewTab({
                           ? 'bg-[#A970FF]'
                           : evt.kind === 'question'
                             ? 'bg-amber-400'
-                            : 'bg-slate-400';
+                            : evt.kind === 'report'
+                              ? 'bg-rose-400'
+                              : 'bg-slate-400';
                   const roomStillLive = evt.roomCode
                     ? allRooms.some((r) => r.code === evt.roomCode)
                     : false;

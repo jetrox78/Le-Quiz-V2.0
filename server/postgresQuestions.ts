@@ -1,6 +1,7 @@
 import { Pool } from 'pg';
 import { deriveShortIdFromSeed, normalizeShortId } from '../src/shared/shortId.ts';
 import {
+  FOOTBALL_CLUBS_CATEGORY,
   GUESS_LANGUAGE_CATEGORY,
   HISTORY_ORDER_CATEGORY,
   MAP_COUNTRY_CATEGORY,
@@ -8,6 +9,7 @@ import {
   ORDER_GENERAL_CATEGORY,
   ORDER_MUSIC_CATEGORY,
   THEME_GROUPS,
+  isFootballClubsQuestion,
 } from '../src/shared/types.ts';
 import type {
   AnswerMode,
@@ -49,6 +51,8 @@ const SLUG_CATEGORY_MAP: Record<string, { category: string; theme: string }> = {
   blindtest2: { category: 'Blindtest V2 (Bêta)', theme: 'Divertissement' },
   sport: { category: 'Sport', theme: 'Sport' },
   football: { category: 'Football', theme: 'Sport' },
+  footballclubs: { category: FOOTBALL_CLUBS_CATEGORY, theme: 'Sport' },
+  quisuisjefoot: { category: FOOTBALL_CLUBS_CATEGORY, theme: 'Sport' },
   cuisine: { category: 'Cuisine', theme: 'Thématiques' },
   animaux: { category: 'Animaux', theme: 'Thématiques' },
   drapeaux: { category: 'Drapeaux', theme: 'Thématiques' },
@@ -228,7 +232,12 @@ function mapQuizContentItem(
       : fallbackId;
   const shortId = normalizeShortId(raw['shortId']) ?? deriveShortIdFromSeed(id);
   const rawType = typeof raw['type'] === 'string' ? raw['type'].trim() : 'qcm';
-  const { category, theme } = resolveCategoryAndTheme(raw['category'], categoryLabelsById);
+  const resolved = resolveCategoryAndTheme(raw['category'], categoryLabelsById);
+  const category =
+    resolved.category === 'Football' && isFootballClubsQuestion(prompt)
+      ? FOOTBALL_CLUBS_CATEGORY
+      : resolved.category;
+  const theme = category === FOOTBALL_CLUBS_CATEGORY ? 'Sport' : resolved.theme;
   if (
     rawType.toLowerCase().includes('prix_juste') ||
     EXCLUDED_CATEGORY_KEYS.has(normKey(category)) ||

@@ -12,6 +12,8 @@ import type { BackdropFlash } from './components/ArcadeBackdrop.tsx';
 import { HeaderBar } from './components/HeaderBar.tsx';
 import { LandingView } from './components/LandingView.tsx';
 import { LobbyView } from './components/LobbyView.tsx';
+import { ReportModal } from './components/ReportModal.tsx';
+import type { ReportQuestionContext } from './components/ReportModal.tsx';
 import type {
   ChatMessage,
   LobbyPresencePayload,
@@ -21,6 +23,7 @@ import type {
   PlayerMePayload,
   PlayerRoundResult,
   PlayersDeltaPayload,
+  ReportType,
   RoomDeltaPayload,
   RoomSettings,
   RoomSettingsUpdatePayload,
@@ -156,6 +159,12 @@ function QuizClientApp() {
   const [loading, setLoading] = useState(false);
   const [muted, setMuted] = useState(() => soundFx.isMuted());
   const [backdropFlash, setBackdropFlash] = useState<BackdropFlash | null>(null);
+  const [reportModal, setReportModal] = useState<{
+    open: boolean;
+    type: ReportType;
+    question: ReportQuestionContext | null;
+  }>({ open: false, type: 'bug', question: null });
+  const [reportedQuestionIds, setReportedQuestionIds] = useState<Set<string>>(() => new Set());
   const [twitchAuth, setTwitchAuth] = useState<TwitchAuthStatus>({
     configured: true,
     connected: false,
@@ -1169,6 +1178,7 @@ function QuizClientApp() {
         twitchViewerCount={room?.twitchViewerCount}
         twitchStreamLive={room?.twitchStreamLive}
         onLeaveRoom={room ? handleLeaveRoom : undefined}
+        onReportBug={() => setReportModal({ open: true, type: 'bug', question: null })}
       />
 
       {updateAvailable && !updateBannerDismissed && (
@@ -1275,6 +1285,10 @@ function QuizClientApp() {
               onSkipQuestion={handleSkipQuestion}
               onOverrideAnswer={handleOverrideAnswer}
               onListRevealResults={handleListRevealResults}
+              onReportQuestion={(q) =>
+                setReportModal({ open: true, type: 'question', question: q })
+              }
+              reportedQuestionIds={reportedQuestionIds}
             />
           </Suspense>
         ) : room && playerId ? (
@@ -1354,9 +1368,36 @@ function QuizClientApp() {
             <span>Jetrox</span>
           </a>
           <span aria-hidden="true" className="text-slate-600">·</span>
+          <button
+            type="button"
+            onClick={() => setReportModal({ open: true, type: 'bug', question: null })}
+            className="text-slate-400 underline decoration-white/20 underline-offset-4 transition-colors hover:text-amber-300 hover:decoration-amber-400/60 cursor-pointer"
+          >
+            Signaler un bug
+          </button>
+          <span aria-hidden="true" className="text-slate-600">·</span>
           <span>© 2026</span>
         </div>
       </footer>
+
+      <ReportModal
+        open={reportModal.open}
+        type={reportModal.type}
+        streamerMode={isStreamerMode}
+        roomCode={room?.code}
+        reporterNickname={me?.nickname}
+        question={reportModal.question}
+        onClose={() => setReportModal((prev) => ({ ...prev, open: false }))}
+        onSubmitted={({ type, questionId }) => {
+          if (type === 'question' && questionId) {
+            setReportedQuestionIds((prev) => {
+              const next = new Set(prev);
+              next.add(questionId);
+              return next;
+            });
+          }
+        }}
+      />
     </div>
   );
 }

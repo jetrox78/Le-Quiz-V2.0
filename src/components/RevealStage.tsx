@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   Crown,
   Eye,
+  Flag,
   Flame,
   ImageOff,
   MapPin,
@@ -78,6 +79,8 @@ interface RevealStageProps {
     offset?: number;
     limit?: number;
   }) => Promise<{ ok: boolean; results: PlayerRoundResult[]; total: number }>;
+  onReportQuestion?: () => void;
+  isQuestionReported?: boolean;
 }
 
 function formatChrono(ms?: number): string {
@@ -301,6 +304,8 @@ export const RevealStage = React.memo(function RevealStage({
   onNextQuestion,
   onOverrideAnswer,
   onListRevealResults,
+  onReportQuestion,
+  isQuestionReported = false,
 }: RevealStageProps) {
   const prefersReducedMotion = Boolean(useReducedMotion());
   const [isMobilePerf] = useState(() => isLowPowerDevice());
@@ -603,6 +608,35 @@ export const RevealStage = React.memo(function RevealStage({
                 <span className="text-[10px] font-bold tracking-normal text-slate-300">ID</span>
                 <span>{question.shortId ?? question.id}</span>
               </span>
+
+              {onReportQuestion && (
+                <button
+                  type="button"
+                  onClick={onReportQuestion}
+                  title={
+                    isQuestionReported
+                      ? 'Question déjà signalée — cliquer pour ajouter un détail'
+                      : 'Signaler un problème sur cette question'
+                  }
+                  className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[11px] font-semibold transition-colors cursor-pointer ${
+                    isQuestionReported
+                      ? 'border-emerald-400/35 bg-emerald-500/12 text-emerald-300 hover:bg-emerald-500/18'
+                      : 'border-white/[0.12] bg-white/[0.04] text-slate-300 hover:border-amber-400/45 hover:bg-amber-400/10 hover:text-amber-200'
+                  }`}
+                >
+                  {isQuestionReported ? (
+                    <>
+                      <Check className="h-3 w-3 shrink-0" />
+                      <span>Signalée</span>
+                    </>
+                  ) : (
+                    <>
+                      <Flag className="h-3 w-3 shrink-0" />
+                      <span>Signaler</span>
+                    </>
+                  )}
+                </button>
+              )}
             </div>
 
             {((myRevealResult && typeof myRevealResult.responseTimeMs === 'number') ||

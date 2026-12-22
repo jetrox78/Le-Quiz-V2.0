@@ -50,22 +50,29 @@ import {
   bulkSetDeezerRavusFlags,
   checkLoginRateLimit,
   claimInitialAdminPassword,
+  bulkUpdateReportStatus,
   clearLoginFailures,
   createAdminSessionToken,
+  createReportRecord,
   deleteGameHistoryRecord,
+  deleteReportRecord,
   ensurePostgresQuestionIds,
   getAdminAuthStatus,
   getDeezerRavusIdSet,
   getGameHistoryRecordById,
+  getOpenReportsSummary,
   initAdminSchema,
   initDeezerRavusIds,
   isValidAdminToken,
   listChannelWinnerHistory,
   listGameHistoryRecords,
+  listReportRecords,
   markGameHistoryAutoRavusReverted,
+  migrateFootballClubsQuestionsInPostgres,
   recordLoginFailure,
   revokeAdminToken,
   saveGameHistoryRecord,
+  updateReportRecord,
   seedDefaultGuessLanguageQuestionsIfNeeded,
   seedDefaultHistoryOrderQuestionsIfNeeded,
   seedDefaultMapQuestionsIfNeeded,
@@ -116,11 +123,17 @@ import {
   ALL_BLINDTEST_V2_GENRE_IDS,
   ALL_CATEGORIES,
   ALL_DIFFICULTIES,
+  BUG_REPORT_CATEGORIES,
   MAP_COUNTRY_CATEGORY,
   ORDER_MUSIC_CATEGORY,
+  QUESTION_REPORT_REASONS,
   STREAMER_DISABLED_CATEGORIES,
 } from './src/shared/types.ts';
 import type {
+  BugReportCategory,
+  QuestionReportReason,
+  ReportStatus,
+  ReportType,
   ChatMessage,
   FastestResponderInfo,
   FreeTextTolerance,
@@ -1432,6 +1445,7 @@ async function startServer() {
   const seededMap = await seedDefaultMapQuestionsIfNeeded();
   const seededHistoryOrder = await seedDefaultHistoryOrderQuestionsIfNeeded();
   const backfilledIds = await ensurePostgresQuestionIds();
+  const movedFootballClubs = await migrateFootballClubsQuestionsInPostgres();
   const pgLoaded = await loadQuestionsFromPostgres();
   postgresQuestions = ensureUniqueShortIds(pgLoaded.questions);
   postgresStatus = pgLoaded.status;
@@ -1452,6 +1466,11 @@ async function startServer() {
   }
   if (backfilledIds > 0) {
     console.log(`[postgres] Assigned permanent IDs to ${backfilledIds} questions`);
+  }
+  if (movedFootballClubs > 0) {
+    console.log(
+      `[postgres] Moved ${movedFootballClubs} Football club-career questions to "Qui suis-je ? (Foot)"`,
+    );
   }
   if (postgresQuestions.length > 0) {
     globalAmbiguousAnswerWords = buildAmbiguousAnswerWords(postgresQuestions);
@@ -2012,6 +2031,36 @@ async function startServer() {
     return match?.[1]?.trim();
   }
 
+  const ADMIN_SESSION_COOKIE_NAME = 'lequiz_admin_session';
+  const ADMIN_SESSION_COOKIE_MAX_AGE_MS = 12 * 60 * 60 * 1000;
+
+  function getAdminCookieOptions(req: express.Request) {
+    const forwardedProto = String(req.headers['x-forwarded-proto'] ?? '')
+      .split(',')[0]
+      .trim()
+      .toLowerCase();
+    const host = String(req.headers['x-forwarded-host'] || req.headers.host || '');
+    const isLocalHttp =
+      !req.secure &&
+      forwardedProto !== 'https' &&
+      /^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(host);
+    const appUrl = process.env['APP_URL']?.trim() || '';
+    const isHttps =
+      !isLocalHttp && (req.secure || forwardedProto === 'https' || appUrl.startsWith('https://'));
+    return {
+      ...BASE_COOKIE_OPTIONS,
+      secure: isHttps,
+      sameSite: (isHttps ? 'none' : 'lax') as 'none' | 'lax',
+    };
+  }
+
+  function extractAdminToken(req: express.Request): string | undefined {
+    const bearer = extractBearerToken(req.headers.authorization);
+    if (bearer) return bearer;
+    const cookieVal = req.cookies?.[ADMIN_SESSION_COOKIE_NAME];
+    return typeof cookieVal === 'string' && cookieVal.trim() ? cookieVal.trim() : undefined;
+  }
+
   function isAllowedAdminOrigin(
     origin: string | undefined,
     reqHost: string | undefined,
@@ -2039,8 +2088,15 @@ async function startServer() {
     res: express.Response,
     next: express.NextFunction,
   ): void {
-    const token = extractBearerToken(req.headers.authorization);
+    const method = req.method.toUpperCase();
+    if (method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS') {
+      if (!checkAdminOrigin(req, res)) return;
+    }
+    const token = extractAdminToken(req);
     if (!isValidAdminToken(token)) {
+      if (req.cookies?.[ADMIN_SESSION_COOKIE_NAME]) {
+        res.clearCookie(ADMIN_SESSION_COOKIE_NAME, getAdminCookieOptions(req));
+      }
       res.status(401).json({ error: 'Session administrateur invalide ou expirée.' });
       return;
     }
@@ -2050,7 +2106,7 @@ async function startServer() {
   // Real-time Admin Socket.IO Namespace (/admin) & Live Room Tracking
   interface AdminActivityEvent {
     id: string;
-    kind: 'room' | 'game' | 'question' | 'ravus' | 'admin';
+    kind: 'room' | 'game' | 'question' | 'ravus' | 'admin' | 'report';
     title: string;
     detail?: string;
     roomCode?: string;
@@ -2310,10 +2366,13 @@ async function startServer() {
       next(new Error('Origine non autorisée.'));
       return;
     }
-    const authToken =
-      typeof socket.handshake.auth?.token === 'string'
+    const handshakeBearer =
+      typeof socket.handshake.auth?.token === 'string' && socket.handshake.auth.token.trim()
         ? socket.handshake.auth.token.trim()
         : undefined;
+    const cookies = parseCookieHeader(socket.handshake.headers.cookie);
+    const cookieToken = cookies[ADMIN_SESSION_COOKIE_NAME]?.trim() || undefined;
+    const authToken = handshakeBearer ?? cookieToken;
     if (!isValidAdminToken(authToken)) {
       next(new Error('Session administrateur invalide ou expirée.'));
       return;
@@ -2634,10 +2693,14 @@ async function startServer() {
   app.get('/api/admin/status', async (req, res) => {
     try {
       const authStatus = await getAdminAuthStatus();
-      const token = extractBearerToken(req.headers.authorization);
+      const token = extractAdminToken(req);
+      const authenticated = isValidAdminToken(token);
+      if (!authenticated && req.cookies?.[ADMIN_SESSION_COOKIE_NAME]) {
+        res.clearCookie(ADMIN_SESSION_COOKIE_NAME, getAdminCookieOptions(req));
+      }
       res.json({
         ...authStatus,
-        authenticated: isValidAdminToken(token),
+        authenticated,
       });
     } catch {
       res.status(500).json({ error: 'Erreur lors de la vérification du statut admin.' });
@@ -2653,6 +2716,10 @@ async function startServer() {
       return;
     }
     const token = createAdminSessionToken();
+    res.cookie(ADMIN_SESSION_COOKIE_NAME, token, {
+      ...getAdminCookieOptions(req),
+      maxAge: ADMIN_SESSION_COOKIE_MAX_AGE_MS,
+    });
     res.json({ ok: true, token });
   });
 
@@ -2676,6 +2743,10 @@ async function startServer() {
     }
     clearLoginFailures(ipKey);
     const token = createAdminSessionToken();
+    res.cookie(ADMIN_SESSION_COOKIE_NAME, token, {
+      ...getAdminCookieOptions(req),
+      maxAge: ADMIN_SESSION_COOKIE_MAX_AGE_MS,
+    });
     res.json({ ok: true, token });
   });
 
@@ -2723,10 +2794,11 @@ async function startServer() {
 
   app.post('/api/admin/logout', (req, res) => {
     if (!checkAdminOrigin(req, res)) return;
-    const token = extractBearerToken(req.headers.authorization);
+    const token = extractAdminToken(req);
     disconnectAdminSocketsForToken(token);
     if (token) adminBroadcastCooldown.delete(token);
     revokeAdminToken(token);
+    res.clearCookie(ADMIN_SESSION_COOKIE_NAME, getAdminCookieOptions(req));
     res.json({ ok: true });
   });
 
@@ -2735,6 +2807,7 @@ async function startServer() {
     const roomsSnapshot = buildAdminRoomsSnapshot();
     await ravusWriteQueue;
     const history = await listGameHistoryRecords(200);
+    const openReports = await getOpenReportsSummary();
     const historyAnalytics = buildHistoryAnalytics(history);
     const wsSavedPct =
       bandwidthStats.wsBytesOutRaw > 0
@@ -2757,6 +2830,9 @@ async function startServer() {
       serverTime: roomsSnapshot.serverTime,
       connectedAdminConsoles: roomsSnapshot.connectedAdminConsoles,
       historyCount: history.length,
+      openReportsCount: openReports.totalOpen,
+      openQuestionReportsCount: openReports.questionOpen,
+      openBugReportsCount: openReports.bugOpen,
       historyAnalytics,
       latestGame: history[0] ?? null,
       recentGames: history.slice(0, 6),
@@ -2790,7 +2866,7 @@ async function startServer() {
 
   app.post('/api/admin/rooms/broadcast', requireAdminAuth, (req, res) => {
     if (!checkAdminOrigin(req, res)) return;
-    const token = extractBearerToken(req.headers.authorization) ?? '';
+    const token = extractAdminToken(req) ?? '';
     const now = Date.now();
     const lastSent = adminBroadcastCooldown.get(token) ?? 0;
     if (now - lastSent < ADMIN_BROADCAST_COOLDOWN_MS) {
@@ -3518,6 +3594,335 @@ async function startServer() {
     }
     if (adminNsp.sockets.size > 0) {
       adminNsp.emit('admin:historyUpdated');
+    }
+    res.json({ ok: true });
+  });
+
+  // Public & Admin Report Routes (Questions & Site Bugs)
+  const REPORT_WINDOW_MS = 10 * 60 * 1000;
+  const REPORT_MAX_PER_WINDOW = 15;
+  const REPORT_DUPLICATE_COOLDOWN_MS = 15 * 1000;
+  const reportIpHits = new Map<string, number[]>();
+  const reportDuplicateCache = new Map<string, number>();
+  const VALID_QUESTION_REASON_SET = new Set<string>(QUESTION_REPORT_REASONS.map((r) => r.id));
+  const VALID_BUG_CATEGORY_SET = new Set<string>(BUG_REPORT_CATEGORIES.map((c) => c.id));
+  const VALID_REPORT_STATUS_SET = new Set<ReportStatus>([
+    'open',
+    'in_progress',
+    'resolved',
+    'dismissed',
+  ]);
+  const sanitizeReportText = (value: unknown, maxLen: number): string =>
+    typeof value === 'string'
+      ? value
+          .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '')
+          .trim()
+          .slice(0, maxLen)
+      : '';
+
+  app.post('/api/reports', async (req, res) => {
+    const ip = req.ip || 'unknown';
+    const now = Date.now();
+    const recentHits = (reportIpHits.get(ip) ?? []).filter((t) => now - t < REPORT_WINDOW_MS);
+    if (recentHits.length >= REPORT_MAX_PER_WINDOW) {
+      res.status(429).json({
+        error: 'Trop de signalements envoyés récemment. Réessayez dans quelques minutes.',
+      });
+      return;
+    }
+
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const rawType = body['type'];
+    const type: ReportType | null =
+      rawType === 'question' || rawType === 'bug' ? rawType : null;
+    if (!type) {
+      res.status(400).json({ error: 'Type de signalement invalide.' });
+      return;
+    }
+
+    const message = sanitizeReportText(body['message'], type === 'bug' ? 1000 : 600);
+    const rawReasons = Array.isArray(body['reasons']) ? body['reasons'] : [];
+    const allowedSet =
+      type === 'question' ? VALID_QUESTION_REASON_SET : VALID_BUG_CATEGORY_SET;
+    const reasons = Array.from(
+      new Set(
+        rawReasons
+          .filter((r): r is string => typeof r === 'string' && allowedSet.has(r))
+          .slice(0, 6),
+      ),
+    );
+
+    if (reasons.length === 0) {
+      res.status(400).json({
+        error:
+          type === 'question'
+            ? 'Sélectionnez au moins un motif de signalement.'
+            : 'Sélectionnez une catégorie de bug.',
+      });
+      return;
+    }
+
+    if (type === 'bug' && message.length < 8) {
+      res.status(400).json({
+        error: 'Décrivez le bug en quelques mots (8 caractères minimum).',
+      });
+      return;
+    }
+
+    const roomCodeRaw = sanitizeReportText(body['roomCode'], 12).toUpperCase();
+    const roomCode = /^[A-Z0-9]{2,12}$/.test(roomCodeRaw) ? roomCodeRaw : undefined;
+    const pagePath = sanitizeReportText(body['pagePath'], 160) || undefined;
+    const reporterNickname = sanitizeReportText(body['reporterNickname'], 40) || undefined;
+    const viewport = sanitizeReportText(body['viewport'], 60) || undefined;
+
+    let questionId: string | undefined;
+    let questionShortId: string | undefined;
+    let questionPrompt: string | undefined;
+    let questionCategory: string | undefined;
+    let questionDifficulty: QuestionDifficulty | undefined;
+    let questionAnswerMode: 'qcm' | 'free' | 'order' | 'map' | undefined;
+    let questionExpectedAnswer: string | undefined;
+    let suggestedCategory: string | undefined;
+    let suggestedDifficulty: QuestionDifficulty | undefined;
+
+    if (type === 'question') {
+      const rawQId = sanitizeReportText(body['questionId'], 128);
+      if (!rawQId) {
+        res.status(400).json({ error: 'Identifiant de question manquant.' });
+        return;
+      }
+
+      const bankQuestion = getGlobalQuestionBank().find(
+        (q) => q.id === rawQId || (q.shortId && q.shortId.toUpperCase() === rawQId.toUpperCase()),
+      );
+
+      questionId = bankQuestion?.id ?? rawQId;
+      questionShortId =
+        bankQuestion?.shortId ??
+        (sanitizeReportText(body['questionShortId'], 32) || undefined);
+      questionPrompt =
+        bankQuestion?.prompt.slice(0, 400) ??
+        (sanitizeReportText(body['questionPrompt'], 400) || undefined);
+      questionCategory =
+        bankQuestion?.category ??
+        (sanitizeReportText(body['questionCategory'], 80) || undefined);
+      questionDifficulty =
+        bankQuestion?.difficulty ??
+        (body['questionDifficulty'] === 'facile' ||
+        body['questionDifficulty'] === 'moyen' ||
+        body['questionDifficulty'] === 'difficile'
+          ? (body['questionDifficulty'] as QuestionDifficulty)
+          : undefined);
+      questionAnswerMode =
+        bankQuestion?.answerMode ??
+        (body['questionAnswerMode'] === 'qcm' ||
+        body['questionAnswerMode'] === 'free' ||
+        body['questionAnswerMode'] === 'order' ||
+        body['questionAnswerMode'] === 'map'
+          ? body['questionAnswerMode']
+          : undefined);
+      questionExpectedAnswer =
+        bankQuestion?.correctAnswerDisplay?.slice(0, 220) ??
+        (sanitizeReportText(body['questionExpectedAnswer'], 220) || undefined);
+
+      const rawSuggestedCat = sanitizeReportText(body['suggestedCategory'], 80);
+      if (rawSuggestedCat && reasons.includes('wrong_category')) {
+        suggestedCategory = rawSuggestedCat;
+      }
+      const rawSuggestedDiff = body['suggestedDifficulty'];
+      if (
+        reasons.includes('wrong_difficulty') &&
+        (rawSuggestedDiff === 'facile' ||
+          rawSuggestedDiff === 'moyen' ||
+          rawSuggestedDiff === 'difficile')
+      ) {
+        suggestedDifficulty = rawSuggestedDiff;
+      }
+    }
+
+    const dupKey = `${ip}|${type}|${questionId ?? ''}|${reasons.join(',')}|${message.slice(0, 80)}`;
+    const lastDup = reportDuplicateCache.get(dupKey) ?? 0;
+    if (now - lastDup < REPORT_DUPLICATE_COOLDOWN_MS) {
+      res.status(429).json({
+        error: 'Ce signalement vient déjà d’être envoyé.',
+      });
+      return;
+    }
+
+    recentHits.push(now);
+    reportIpHits.set(ip, recentHits);
+    reportDuplicateCache.set(dupKey, now);
+    if (reportDuplicateCache.size > 1500) {
+      for (const [k, ts] of reportDuplicateCache) {
+        if (now - ts > REPORT_WINDOW_MS) reportDuplicateCache.delete(k);
+      }
+    }
+
+    try {
+      const created = await createReportRecord({
+        type,
+        reasons: reasons as Array<QuestionReportReason | BugReportCategory>,
+        message,
+        suggestedCategory,
+        suggestedDifficulty,
+        questionId,
+        questionShortId,
+        questionPrompt,
+        questionCategory,
+        questionDifficulty,
+        questionAnswerMode,
+        questionExpectedAnswer,
+        roomCode,
+        pagePath,
+        reporterNickname,
+        viewport,
+      });
+
+      if (adminNsp.sockets.size > 0) {
+        adminNsp.emit('admin:reportsUpdated');
+      }
+      pushAdminEvent(
+        'report',
+        type === 'question'
+          ? `Signalement question ${questionShortId ? `#${questionShortId}` : ''}`.trim()
+          : 'Signalement de bug site',
+        message ? message.slice(0, 90) : reasons.join(', '),
+        roomCode,
+      );
+
+      res.status(201).json({
+        ok: true,
+        id: created.id,
+        refCode: created.refCode,
+      });
+    } catch (err) {
+      console.error('[reports] Failed to save report:', err);
+      res.status(500).json({ error: 'Impossible d’enregistrer le signalement.' });
+    }
+  });
+
+  app.get('/api/admin/reports', requireAdminAuth, async (_req, res) => {
+    const items = await listReportRecords(600);
+    let openTotal = 0;
+    let openQuestions = 0;
+    let openBugs = 0;
+    let inProgress = 0;
+    let resolved = 0;
+    let dismissed = 0;
+    for (const r of items) {
+      if (r.status === 'open') {
+        openTotal += 1;
+        if (r.type === 'bug') openBugs += 1;
+        else openQuestions += 1;
+      } else if (r.status === 'in_progress') {
+        inProgress += 1;
+        if (r.type === 'bug') openBugs += 1;
+        else openQuestions += 1;
+      } else if (r.status === 'resolved') {
+        resolved += 1;
+      } else {
+        dismissed += 1;
+      }
+    }
+    res.json({
+      items,
+      counts: {
+        total: items.length,
+        open: openTotal,
+        inProgress,
+        unresolved: openTotal + inProgress,
+        openQuestions,
+        openBugs,
+        resolved,
+        dismissed,
+      },
+    });
+  });
+
+  app.patch('/api/admin/reports/:id', requireAdminAuth, async (req, res) => {
+    if (!checkAdminOrigin(req, res)) return;
+    const reportId = safeDecodeParam(req.params.id);
+    if (!reportId || reportId.length > 128) {
+      res.status(400).json({ error: 'Identifiant invalide.' });
+      return;
+    }
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const patch: { status?: ReportStatus; adminNote?: string | null } = {};
+    if (body['status'] !== undefined) {
+      if (
+        typeof body['status'] !== 'string' ||
+        !VALID_REPORT_STATUS_SET.has(body['status'] as ReportStatus)
+      ) {
+        res.status(400).json({ error: 'Statut invalide.' });
+        return;
+      }
+      patch.status = body['status'] as ReportStatus;
+    }
+    if (body['adminNote'] !== undefined) {
+      patch.adminNote =
+        body['adminNote'] === null
+          ? null
+          : sanitizeReportText(body['adminNote'], 400);
+    }
+    const updated = await updateReportRecord(reportId, patch);
+    if (!updated) {
+      res.status(404).json({ error: 'Signalement introuvable.' });
+      return;
+    }
+    if (adminNsp.sockets.size > 0) {
+      adminNsp.emit('admin:reportsUpdated');
+    }
+    res.json({ ok: true, report: updated });
+  });
+
+  app.post('/api/admin/reports/bulk-status', requireAdminAuth, async (req, res) => {
+    if (!checkAdminOrigin(req, res)) return;
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const rawStatus = body['status'];
+    if (
+      typeof rawStatus !== 'string' ||
+      !VALID_REPORT_STATUS_SET.has(rawStatus as ReportStatus)
+    ) {
+      res.status(400).json({ error: 'Statut invalide.' });
+      return;
+    }
+    const questionId = sanitizeReportText(body['questionId'], 128) || undefined;
+    const ids = Array.isArray(body['ids'])
+      ? body['ids']
+          .filter((x): x is string => typeof x === 'string' && x.trim().length > 0 && x.length <= 128)
+          .slice(0, 200)
+      : undefined;
+    const adminNote = sanitizeReportText(body['adminNote'], 400) || undefined;
+    if (!questionId && (!ids || ids.length === 0)) {
+      res.status(400).json({ error: 'Aucune cible précisée.' });
+      return;
+    }
+    const updatedCount = await bulkUpdateReportStatus({
+      questionId,
+      ids,
+      status: rawStatus as ReportStatus,
+      adminNote,
+    });
+    if (adminNsp.sockets.size > 0) {
+      adminNsp.emit('admin:reportsUpdated');
+    }
+    res.json({ ok: true, updatedCount });
+  });
+
+  app.delete('/api/admin/reports/:id', requireAdminAuth, async (req, res) => {
+    if (!checkAdminOrigin(req, res)) return;
+    const reportId = safeDecodeParam(req.params.id);
+    if (!reportId || reportId.length > 128) {
+      res.status(400).json({ error: 'Identifiant invalide.' });
+      return;
+    }
+    const deleted = await deleteReportRecord(reportId);
+    if (!deleted) {
+      res.status(404).json({ error: 'Signalement introuvable.' });
+      return;
+    }
+    if (adminNsp.sockets.size > 0) {
+      adminNsp.emit('admin:reportsUpdated');
     }
     res.json({ ok: true });
   });
@@ -6034,52 +6439,74 @@ async function startServer() {
 
     if (!wantBlindtestV2 && !wantOrderMusic) return;
 
-    const combined: QuizQuestion[] = [];
     const diffs = room.settings.selectedDifficulties ?? ALL_DIFFICULTIES;
     const excludedRavusIds = room.settings.ravusMode ? getDeezerRavusIdSet() : undefined;
+    const onlyBlindtestV2 =
+      room.settings.selectedCategories.length === 1 &&
+      room.settings.selectedCategories[0] === 'Blindtest V2 (Bêta)';
+    const onlyOrderMusic =
+      room.settings.selectedCategories.length === 1 &&
+      room.settings.selectedCategories[0] === ORDER_MUSIC_CATEGORY;
+
+    const tasks: Array<Promise<QuizQuestion[]>> = [];
 
     if (wantBlindtestV2) {
       const genres = room.settings.blindtestV2Genres ?? ALL_BLINDTEST_V2_GENRE_IDS;
       if (genres.length > 0) {
-        const onlyBlindtestV2 =
-          room.settings.selectedCategories.length === 1 &&
-          room.settings.selectedCategories[0] === 'Blindtest V2 (Bêta)';
         const targetCount = onlyBlindtestV2
           ? Math.min(96, room.settings.questionCount + 12)
           : Math.min(64, Math.max(room.settings.questionCount + 8, 24));
 
-        const generated = await buildBlindtestV2QuestionsForGame({
-          genreIds: genres,
-          count: targetCount,
-          answerMode: room.settings.blindtestV2AnswerMode ?? 'mixed',
-          guessTarget: room.settings.blindtestV2GuessTarget ?? 'artist',
-          difficulties: diffs,
-          excludedRavusIds,
-        });
-        combined.push(...generated);
+        tasks.push(
+          buildBlindtestV2QuestionsForGame({
+            genreIds: genres,
+            count: targetCount,
+            answerMode: room.settings.blindtestV2AnswerMode ?? 'mixed',
+            guessTarget: room.settings.blindtestV2GuessTarget ?? 'artist',
+            difficulties: diffs,
+            excludedRavusIds,
+            preferCache: !onlyBlindtestV2,
+          }).catch((err) => {
+            console.warn('[game:start] blindtest v2 prep failed:', err);
+            return [];
+          }),
+        );
       }
     }
 
     if (wantOrderMusic) {
       const orderGenres = room.settings.orderMusicGenres ?? ALL_BLINDTEST_V2_GENRE_IDS;
       if (orderGenres.length > 0) {
-        const onlyOrderMusic =
-          room.settings.selectedCategories.length === 1 &&
-          room.settings.selectedCategories[0] === ORDER_MUSIC_CATEGORY;
         const orderTargetCount = onlyOrderMusic
           ? Math.min(96, room.settings.questionCount + 12)
           : Math.min(48, Math.max(Math.ceil(room.settings.questionCount * 0.75), 16));
 
-        const generatedOrder = await buildOrderMusicQuestionsForGame({
-          genreIds: orderGenres,
-          count: orderTargetCount,
-          criterion: room.settings.orderMusicCriterion ?? 'mixed',
-          difficulties: diffs,
-          excludedRavusIds,
-        });
-        combined.push(...generatedOrder);
+        tasks.push(
+          buildOrderMusicQuestionsForGame({
+            genreIds: orderGenres,
+            count: orderTargetCount,
+            criterion: room.settings.orderMusicCriterion ?? 'mixed',
+            difficulties: diffs,
+            excludedRavusIds,
+            preferCache: !onlyOrderMusic,
+          }).catch((err) => {
+            console.warn('[game:start] order music prep failed:', err);
+            return [];
+          }),
+        );
       }
     }
+
+    let deadlineTimer: ReturnType<typeof setTimeout> | null = null;
+    const allGenerated = await Promise.race([
+      Promise.all(tasks),
+      new Promise<QuizQuestion[][]>((resolve) => {
+        deadlineTimer = setTimeout(() => resolve([]), 2500);
+      }),
+    ]);
+    if (deadlineTimer) clearTimeout(deadlineTimer);
+
+    const combined: QuizQuestion[] = allGenerated.flat();
 
     if (combined.length > 0) {
       const shortIdById = getAdminCombinedShortIdMap();
@@ -7253,8 +7680,18 @@ async function startServer() {
       }
 
       room.isStarting = true;
+      const launchStart = Date.now();
       try {
-        await ravusWriteQueue;
+        if (room.settings.ravusMode) {
+          let ravusTimer: ReturnType<typeof setTimeout> | null = null;
+          await Promise.race([
+            ravusWriteQueue,
+            new Promise<void>((resolve) => {
+              ravusTimer = setTimeout(resolve, 500);
+            }),
+          ]);
+          if (ravusTimer) clearTimeout(ravusTimer);
+        }
         await prepareSessionBlindtestForRoom(room);
         if (room.phase !== 'LOBBY') {
           cb?.({ ok: false, error: 'La partie a déjà démarré.' });
@@ -7298,6 +7735,10 @@ async function startServer() {
         }
         room.leaderboardDirty = true;
 
+        const elapsed = Date.now() - launchStart;
+        if (elapsed > 1000) {
+          console.warn(`[game:start] slow launch (${elapsed}ms) room=${room.code}`);
+        }
         cb?.({ ok: true });
         startCountdown(room);
       } catch (err) {
