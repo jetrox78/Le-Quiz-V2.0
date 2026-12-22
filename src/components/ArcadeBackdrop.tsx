@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 
 export interface BackdropFlash {
@@ -5,31 +6,32 @@ export interface BackdropFlash {
   key: string;
 }
 
-interface TierSpec {
-  rx: number;
-  ry: number;
-  opacity: number;
-  width: number;
-  accent?: boolean;
-}
-
-const STAGE_CX = 720;
-const STAGE_CY = 545;
-
-// Seven spacious amphitheater curves framed calmly around content (balanced presence, zero clutter)
-const AMPHITHEATER_TIERS: TierSpec[] = [
-  { rx: 380, ry: 240, opacity: 0.13, width: 1.2, accent: true },
-  { rx: 505, ry: 318, opacity: 0.08, width: 1 },
-  { rx: 635, ry: 400, opacity: 0.14, width: 1.25, accent: true },
-  { rx: 770, ry: 485, opacity: 0.075, width: 1 },
-  { rx: 910, ry: 573, opacity: 0.085, width: 1.05 },
-  { rx: 1055, ry: 665, opacity: 0.068, width: 1 },
-  { rx: 1205, ry: 759, opacity: 0.055, width: 1 },
+// Fast bilinear marching-squares segment table (4-bit mask: BL=1, BR=2, TR=4, TL=8)
+// Edges: 0=bottom, 1=right, 2=top, 3=left
+const MS_SEGMENTS: ReadonlyArray<ReadonlyArray<number>> = [
+  [],
+  [3, 0],
+  [0, 1],
+  [3, 1],
+  [1, 2],
+  [3, 0, 1, 2],
+  [0, 2],
+  [3, 2],
+  [2, 3],
+  [2, 0],
+  [2, 3, 0, 1],
+  [2, 1],
+  [1, 3],
+  [1, 0],
+  [0, 3],
+  [],
 ];
 
-// Subtle matte velvet / paper grain encoded as static SVG data URI (zero runtime JS loop)
-const VELVET_GRAIN_DATA_URI =
-  "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180' viewBox='0 0 180 180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='180' height='180' filter='url(%23n)' opacity='1'/%3E%3C/svg%3E\")";
+function interp(a: number, b: number, level: number): number {
+  const diff = b - a;
+  if (Math.abs(diff) < 1e-6) return 0.5;
+  return (level - a) / diff;
+}
 
 export function ArcadeBackdrop({
   flash,
@@ -38,114 +40,301 @@ export function ArcadeBackdrop({
   flash?: BackdropFlash | null;
   streamerMode?: boolean;
 }) {
-  const tierStroke = streamerMode ? '#D8CCFF' : '#CBD5E1';
-  const accentStroke = streamerMode ? '#A970FF' : '#DFC180';
-  const bandColor = streamerMode ? '#C4B5FD' : '#DFC180';
-  const waveColor = flash?.type === 'wrong' ? '#FB7185' : '#34D399';
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    const motionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+    let reducedMotion = motionQuery.matches;
+
+    let width = window.innerWidth;
+    let height = window.innerHeight;
+    let dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+    const resize = () => {
+      width = window.innerWidth;
+      height = window.innerHeight;
+      dpr = Math.min(window.devicePixelRatio || 1, 2);
+      canvas.width = Math.round(width * dpr);
+      canvas.height = Math.round(height * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    };
+    resize();
+
+    // Fine desktop grid (~20px cells) keeps tight 92px cursor deflections liquid-smooth
+    const cols = width < 640 ? 28 : 68;
+    const rows = width < 640 ? 22 : 44;
+    const field = new Float32Array((cols + 1) * (rows + 1));
+
+    const minorStroke = streamerMode ? 'rgba(196, 181, 253, 0.075)' : 'rgba(212, 212, 216, 0.08)';
+    const indexStroke = streamerMode ? 'rgba(196, 181, 253, 0.145)' : 'rgba(228, 228, 231, 0.145)';
+    // 7 well-spaced elevation levels for a crisp, uncluttered topographic feel
+    const levels = [-0.66, -0.44, -0.22, 0.0, 0.22, 0.44, 0.66];
+
+    // Lightweight pointer state (enabled only for fine mouse pointers)
+    const canHover = window.matchMedia('(hover: hover) and (pointer: fine)').matches;
+    const pointer = {
+      active: false,
+      targetX: -9999,
+      targetY: -9999,
+      x: -9999,
+      y: -9999,
+      strength: 0,
+      targetStrength: 0,
+      lastMoveTime: 0,
+    };
+    const DISTORT_RADIUS = 92;
+    const DISTORT_RADIUS_SQ = DISTORT_RADIUS * DISTORT_RADIUS;
+    const DISTORT_IDLE_MS = 220;
+    const MAX_AMPLITUDE = 0.155;
+
+    const handlePointerMove = (e: PointerEvent) => {
+      if (!canHover || reducedMotion || e.pointerType !== 'mouse') return;
+      if (!pointer.active) {
+        pointer.x = e.clientX;
+        pointer.y = e.clientY;
+        pointer.active = true;
+      }
+      pointer.targetX = e.clientX;
+      pointer.targetY = e.clientY;
+      pointer.targetStrength = 1;
+      pointer.lastMoveTime = performance.now();
+    };
+
+    const handlePointerLeave = () => {
+      pointer.targetStrength = 0;
+    };
+
+    let lastTimeMs = performance.now();
+    let ambientPhase = 12.5;
+
+    const renderFrame = (nowMs: number) => {
+      const dt = Math.min(0.05, Math.max(0.001, (nowMs - lastTimeMs) * 0.001));
+      lastTimeMs = nowMs;
+      // Calm, unhurried ambient drift
+      ambientPhase += dt * 0.055;
+      const t = ambientPhase;
+
+      const cellW = width / cols;
+      const cellH = height / rows;
+
+      // Gently settle back to rest after pointer stops moving
+      if (pointer.active && nowMs - pointer.lastMoveTime > DISTORT_IDLE_MS) {
+        pointer.targetStrength = 0;
+      }
+
+      if (pointer.active) {
+        // Soft frame-rate independent exponential damping for liquid, zero-jitter response
+        const posLerp = 1 - Math.exp(-9.5 * dt);
+        const strLerp = 1 - Math.exp(-(pointer.targetStrength > pointer.strength ? 7.5 : 3.2) * dt);
+        pointer.x += (pointer.targetX - pointer.x) * posLerp;
+        pointer.y += (pointer.targetY - pointer.y) * posLerp;
+        pointer.strength += (pointer.targetStrength - pointer.strength) * strLerp;
+        if (pointer.strength < 0.003 && pointer.targetStrength === 0) {
+          pointer.strength = 0;
+          pointer.active = false;
+        }
+      }
+
+      const useDistort = pointer.strength > 0.003;
+      const pxCursor = pointer.x;
+      const pyCursor = pointer.y;
+      const minX = useDistort ? pxCursor - DISTORT_RADIUS : 0;
+      const maxX = useDistort ? pxCursor + DISTORT_RADIUS : 0;
+      const minY = useDistort ? pyCursor - DISTORT_RADIUS : 0;
+      const maxY = useDistort ? pyCursor + DISTORT_RADIUS : 0;
+      const amp = MAX_AMPLITUDE * pointer.strength;
+
+      const stride = cols + 1;
+      for (let j = 0; j <= rows; j++) {
+        const ny = j / rows;
+        const py = ny * 3.0;
+        const wy = j * cellH;
+        const inY = useDistort && wy >= minY && wy <= maxY;
+        const dy = inY ? wy - pyCursor : 0;
+        const dySq = dy * dy;
+        const rowOff = j * stride;
+
+        for (let i = 0; i <= cols; i++) {
+          const nx = i / cols;
+          const px = nx * 4.0;
+          let v =
+            Math.sin(px * 1.05 + t * 0.8 + Math.cos(py * 0.85 - t * 0.5) * 0.95) * 0.52 +
+            Math.cos(py * 1.15 - t * 0.6 + Math.sin(px * 0.75 + t * 0.38) * 0.9) * 0.42 +
+            Math.sin((px + py) * 0.6 + t * 0.32) * 0.24;
+
+          if (inY) {
+            const wx = i * cellW;
+            if (wx >= minX && wx <= maxX) {
+              const dx = wx - pxCursor;
+              const dSq = dx * dx + dySq;
+              if (dSq < DISTORT_RADIUS_SQ) {
+                const u = 1 - dSq / DISTORT_RADIUS_SQ;
+                // Quintic smootherstep (C2 continuous) for crisp, kink-free contour deflection
+                const smooth = u * u * u * (u * (u * 6 - 15) + 10);
+                v += smooth * amp;
+              }
+            }
+          }
+
+          field[rowOff + i] = v;
+        }
+      }
+
+      ctx.clearRect(0, 0, width, height);
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+
+      for (let li = 0; li < levels.length; li++) {
+        const level = levels[li];
+        const isIndex = li === 1 || li === 3 || li === 5;
+        ctx.beginPath();
+        ctx.strokeStyle = isIndex ? indexStroke : minorStroke;
+        ctx.lineWidth = isIndex ? 1.05 : 0.72;
+
+        for (let j = 0; j < rows; j++) {
+          const rowOff = j * stride;
+          const y0 = j * cellH;
+          const y1 = y0 + cellH;
+          for (let i = 0; i < cols; i++) {
+            const tl = field[rowOff + i];
+            const tr = field[rowOff + i + 1];
+            const bl = field[rowOff + stride + i];
+            const br = field[rowOff + stride + i + 1];
+
+            let mask = 0;
+            if (bl >= level) mask |= 1;
+            if (br >= level) mask |= 2;
+            if (tr >= level) mask |= 4;
+            if (tl >= level) mask |= 8;
+
+            const segs = MS_SEGMENTS[mask];
+            if (segs.length === 0) continue;
+
+            const x0 = i * cellW;
+            const x1 = x0 + cellW;
+
+            const getPoint = (edge: number): [number, number] => {
+              switch (edge) {
+                case 0:
+                  return [x0 + interp(bl, br, level) * cellW, y1];
+                case 1:
+                  return [x1, y0 + interp(tr, br, level) * cellH];
+                case 2:
+                  return [x0 + interp(tl, tr, level) * cellW, y0];
+                default:
+                  return [x0, y0 + interp(tl, bl, level) * cellH];
+              }
+            };
+
+            for (let s = 0; s < segs.length; s += 2) {
+              const p1 = getPoint(segs[s]);
+              const p2 = getPoint(segs[s + 1]);
+              ctx.moveTo(p1[0], p1[1]);
+              ctx.lineTo(p2[0], p2[1]);
+            }
+          }
+        }
+        ctx.stroke();
+      }
+    };
+
+    let rafId = 0;
+    let running = !reducedMotion && !document.hidden;
+    let lastDraw = 0;
+    // Steady 60fps on desktop hover devices for silky continuity; lightweight 30fps on touch devices
+    const targetFrameMs = canHover ? 0 : 33;
+
+    const tick = (now: number) => {
+      if (!running) return;
+      if (targetFrameMs === 0 || now - lastDraw >= targetFrameMs) {
+        lastDraw = now;
+        renderFrame(now);
+      }
+      rafId = window.requestAnimationFrame(tick);
+    };
+
+    renderFrame(lastTimeMs);
+    if (running) {
+      rafId = window.requestAnimationFrame(tick);
+    }
+
+    const handleVisibility = () => {
+      if (document.hidden) {
+        running = false;
+        window.cancelAnimationFrame(rafId);
+      } else if (!reducedMotion) {
+        lastTimeMs = performance.now();
+        running = true;
+        rafId = window.requestAnimationFrame(tick);
+      }
+    };
+
+    const handleMotionChange = (e: MediaQueryListEvent) => {
+      reducedMotion = e.matches;
+      if (reducedMotion) {
+        pointer.strength = 0;
+        pointer.targetStrength = 0;
+        pointer.active = false;
+        running = false;
+        window.cancelAnimationFrame(rafId);
+        renderFrame(lastTimeMs);
+      } else if (!document.hidden) {
+        lastTimeMs = performance.now();
+        running = true;
+        rafId = window.requestAnimationFrame(tick);
+      }
+    };
+
+    window.addEventListener('resize', resize);
+    if (canHover) {
+      window.addEventListener('pointermove', handlePointerMove, { passive: true });
+      document.addEventListener('pointerleave', handlePointerLeave);
+    }
+    document.addEventListener('visibilitychange', handleVisibility);
+    motionQuery.addEventListener('change', handleMotionChange);
+
+    return () => {
+      running = false;
+      window.cancelAnimationFrame(rafId);
+      window.removeEventListener('resize', resize);
+      if (canHover) {
+        window.removeEventListener('pointermove', handlePointerMove);
+        document.removeEventListener('pointerleave', handlePointerLeave);
+      }
+      document.removeEventListener('visibilitychange', handleVisibility);
+      motionQuery.removeEventListener('change', handleMotionChange);
+    };
+  }, [streamerMode]);
 
   return (
     <div
-      className={`pointer-events-none fixed inset-0 z-0 overflow-hidden transition-colors duration-300 ${
-        streamerMode ? 'bg-[#0C0916]' : 'bg-[#0A0D16]'
-      }`}
+      className="pointer-events-none fixed inset-0 z-0 overflow-hidden transition-colors duration-300"
+      style={{
+        background: streamerMode
+          ? 'linear-gradient(165deg, #1B1628 0%, #141120 55%, #0E0C17 100%)'
+          : 'linear-gradient(168deg, #1E1E21 0%, #17171A 54%, #121214 100%)',
+      }}
       aria-hidden="true"
     >
-      {/* Restrained warm zenithal spotlight + soft perimeter vignette */}
+      {/* Animated smooth topographic contour lines */}
+      <canvas ref={canvasRef} className="absolute inset-0 h-full w-full" />
+
+      {/* Soft center clearing veil so typography and cards sit effortlessly on calm dark ground */}
       <div
-        className="absolute inset-0 transition-opacity duration-500"
+        className="absolute inset-0"
         style={{
           background: streamerMode
-            ? 'radial-gradient(ellipse 84% 52% at 50% -6%, rgba(145, 70, 255, 0.115) 0%, rgba(119, 44, 232, 0.03) 48%, transparent 74%), radial-gradient(ellipse 104% 94% at 50% 56%, transparent 40%, rgba(4, 3, 10, 0.58) 100%)'
-            : 'radial-gradient(ellipse 82% 50% at 50% -6%, rgba(223, 193, 128, 0.095) 0%, rgba(214, 180, 108, 0.025) 48%, transparent 74%), radial-gradient(ellipse 104% 94% at 50% 56%, transparent 40%, rgba(4, 6, 12, 0.60) 100%)',
+            ? 'radial-gradient(ellipse 72% 62% at 50% 48%, rgba(20, 17, 32, 0.56) 0%, transparent 100%)'
+            : 'radial-gradient(ellipse 68% 58% at 50% 46%, rgba(23, 23, 26, 0.68) 0%, rgba(20, 20, 23, 0.24) 55%, transparent 100%)',
         }}
       />
 
-      {/* Calm TV Studio amphitheater curves (no crossing aisles, gentle outer presence) */}
-      <svg
-        className="absolute inset-0 h-full w-full"
-        viewBox="0 0 1440 900"
-        preserveAspectRatio="xMidYMid slice"
-        fill="none"
-      >
-        <defs>
-          {/* Dimmed softly behind center text, nicely visible on outer curves */}
-          <radialGradient id="studio-balanced-fade" cx="50%" cy="60%" r="72%">
-            <stop offset="0%" stopColor="white" stopOpacity="0.28" />
-            <stop offset="44%" stopColor="white" stopOpacity="0.72" />
-            <stop offset="76%" stopColor="white" stopOpacity="0.96" />
-            <stop offset="100%" stopColor="white" stopOpacity="0.46" />
-          </radialGradient>
-          <mask id="studio-balanced-mask">
-            <rect width="1440" height="900" fill="url(#studio-balanced-fade)" />
-          </mask>
-        </defs>
-
-        <g mask="url(#studio-balanced-mask)">
-          {/* Two whisper-subtle terraced tonal bands for sculptural depth */}
-          <ellipse
-            cx={STAGE_CX}
-            cy={STAGE_CY}
-            rx={570}
-            ry={359}
-            fill="none"
-            stroke={bandColor}
-            strokeWidth="126"
-            strokeOpacity="0.015"
-          />
-          <ellipse
-            cx={STAGE_CX}
-            cy={STAGE_CY}
-            rx={982}
-            ry={619}
-            fill="none"
-            stroke={tierStroke}
-            strokeWidth="140"
-            strokeOpacity="0.014"
-          />
-
-          {/* Clean concentric seating tier curves */}
-          {AMPHITHEATER_TIERS.map((tier, idx) => (
-            <ellipse
-              key={idx}
-              cx={STAGE_CX}
-              cy={STAGE_CY}
-              rx={tier.rx}
-              ry={tier.ry}
-              stroke={tier.accent ? accentStroke : tierStroke}
-              strokeWidth={tier.width}
-              strokeOpacity={tier.opacity}
-            />
-          ))}
-
-          {/* Quiet, slow ambient wave breathing gently outward along the curves */}
-          {AMPHITHEATER_TIERS.map((tier, idx) => (
-            <ellipse
-              key={`ambient-${idx}`}
-              cx={STAGE_CX}
-              cy={STAGE_CY}
-              rx={tier.rx}
-              ry={tier.ry}
-              stroke={accentStroke}
-              strokeWidth={tier.accent ? 1.8 : 1.4}
-              strokeOpacity={Math.max(0.11, 0.19 - idx * 0.011)}
-              className="lequiz-studio-wave"
-              style={{ animationDelay: `${(idx * 0.34).toFixed(2)}s` }}
-            />
-          ))}
-        </g>
-      </svg>
-
-      {/* Matte velvet / fine paper grain to keep the canvas warm and tactile */}
-      <div
-        className="absolute inset-0 opacity-[0.03]"
-        style={{
-          backgroundImage: VELVET_GRAIN_DATA_URI,
-          backgroundRepeat: 'repeat',
-          backgroundSize: '180px 180px',
-        }}
-      />
-
-      {/* Interactive Studio Wave travelling outward on correct / wrong answers */}
+      {/* Subtle tactile answer feedback wash */}
       <AnimatePresence>
         {flash && (
           <motion.div
@@ -153,56 +342,32 @@ export function ArcadeBackdrop({
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            transition={{ duration: 0.22 }}
+            transition={{ duration: 0.24 }}
             className="absolute inset-0"
           >
-            {/* Subtle stadium light wash */}
             <motion.div
               initial={{ opacity: 0 }}
               animate={
                 flash.type === 'correct'
-                  ? { opacity: [0, 0.85, 0.45, 0] }
-                  : { opacity: [0, 0.82, 0.25, 0.62, 0] }
+                  ? { opacity: [0, 0.85, 0.35, 0] }
+                  : { opacity: [0, 0.8, 0.25, 0.52, 0] }
               }
               transition={{
-                duration: flash.type === 'correct' ? 1.05 : 0.9,
+                duration: flash.type === 'correct' ? 0.9 : 0.82,
                 ease: 'easeOut',
               }}
               className="absolute inset-0"
               style={{
                 background:
                   flash.type === 'correct'
-                    ? 'radial-gradient(ellipse 86% 66% at 50% 56%, rgba(16, 185, 129, 0.20) 0%, rgba(16, 185, 129, 0.06) 54%, transparent 86%)'
-                    : 'radial-gradient(ellipse 86% 66% at 50% 56%, rgba(244, 63, 94, 0.22) 0%, rgba(225, 29, 72, 0.07) 54%, transparent 86%)',
+                    ? streamerMode
+                      ? 'radial-gradient(ellipse 90% 74% at 50% 50%, rgba(52, 211, 153, 0.16) 0%, transparent 82%)'
+                      : 'radial-gradient(ellipse 90% 74% at 50% 50%, rgba(52, 211, 153, 0.16) 0%, transparent 82%)'
+                    : streamerMode
+                      ? 'radial-gradient(ellipse 90% 74% at 50% 50%, rgba(251, 113, 133, 0.18) 0%, transparent 82%)'
+                      : 'radial-gradient(ellipse 90% 74% at 50% 50%, rgba(251, 113, 133, 0.18) 0%, transparent 82%)',
               }}
             />
-
-            {/* Smooth cascading ripple along the 7 amphitheater curves */}
-            <svg
-              className="absolute inset-0 h-full w-full"
-              viewBox="0 0 1440 900"
-              preserveAspectRatio="xMidYMid slice"
-              fill="none"
-            >
-              {AMPHITHEATER_TIERS.map((tier, idx) => (
-                <motion.ellipse
-                  key={idx}
-                  cx={STAGE_CX}
-                  cy={STAGE_CY}
-                  rx={tier.rx}
-                  ry={tier.ry}
-                  stroke={waveColor}
-                  strokeWidth={tier.accent ? 2.2 : 1.7}
-                  initial={{ opacity: 0 }}
-                  animate={{ opacity: [0, Math.max(0.28, 0.68 - idx * 0.055), 0] }}
-                  transition={{
-                    duration: 0.65,
-                    delay: idx * 0.075,
-                    ease: [0.16, 1, 0.3, 1],
-                  }}
-                />
-              ))}
-            </svg>
           </motion.div>
         )}
       </AnimatePresence>

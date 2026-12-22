@@ -599,7 +599,7 @@ export function LandingView({
         <h1 className="font-display text-4xl font-extrabold tracking-tight text-white sm:text-6xl [text-wrap:balance]">
           Le Quiz
         </h1>
-        <p className="mt-2 text-sm text-slate-400 sm:mt-2.5 sm:text-base">
+        <p className="mt-2 text-sm text-zinc-400 sm:mt-2.5 sm:text-base">
           Affrontez vos amis ou votre communauté en direct.
         </p>
       </motion.div>
@@ -712,7 +712,7 @@ export function LandingView({
                       transition: { duration: 0.08 },
                     },
                   }}
-                  className="group relative inline-flex min-h-[54px] w-full items-center justify-center gap-3 overflow-hidden rounded-xl border border-white/15 bg-[#131928] px-5 py-3 text-base font-bold text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.1),0_2px_6px_rgba(0,0,0,0.45)] transition-colors duration-150 hover:border-amber-300/45 hover:bg-[#192134] whitespace-nowrap cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-300 sm:w-auto sm:px-6"
+                  className="group relative inline-flex min-h-[54px] w-full items-center justify-center gap-3 overflow-hidden rounded-xl border border-white/14 bg-[#222226] px-5 py-3 text-base font-bold text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_2px_6px_rgba(0,0,0,0.45)] transition-colors duration-150 hover:border-amber-300/45 hover:bg-[#2A2A2F] whitespace-nowrap cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-300 sm:w-auto sm:px-6"
                 >
                   {!prefersReducedMotion && (
                     <motion.span
@@ -739,7 +739,7 @@ export function LandingView({
                         transition: { type: 'spring', stiffness: 440, damping: 17 },
                       },
                     }}
-                    className="relative z-10 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-white/10 bg-[#0B101B] text-amber-300 transition-colors duration-150 group-hover:border-amber-400/40 group-hover:bg-amber-400/12 group-hover:text-amber-200"
+                    className="relative z-10 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-white/10 bg-[#17171A] text-amber-300 transition-colors duration-150 group-hover:border-amber-400/40 group-hover:bg-amber-400/12 group-hover:text-amber-200"
                   >
                     <DoorOpen className="h-4 w-4" />
                   </motion.span>

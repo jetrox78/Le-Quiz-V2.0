@@ -32,8 +32,8 @@ export function HeaderBar({
     <header
       className={`sticky top-0 z-20 w-full border-b pt-[env(safe-area-inset-top,0px)] lg:backdrop-blur-md transition-colors ${
         streamerMode
-          ? 'border-[#9146FF]/25 bg-[#12101C]/98 lg:bg-[#12101C]/92'
-          : 'border-white/10 bg-[#090C16]/96 lg:bg-[#070A10]/35'
+          ? 'border-[#9146FF]/25 bg-[#151220]/92 lg:bg-[#151220]/60'
+          : 'border-white/[0.08] bg-[#18181B]/92 lg:bg-[#17171A]/55'
       }`}
     >
       <div className="mx-auto flex w-full max-w-6xl items-center justify-between gap-2 px-3 py-1.5 sm:gap-6 sm:px-6 sm:py-3">
@@ -121,14 +121,14 @@ export function HeaderBar({
           </div>
         ) : (
           roomCode && (
-            <div className="hidden md:flex items-center gap-3 text-sm text-slate-300 whitespace-nowrap shrink-0">
+            <div className="hidden md:flex items-center gap-3 text-sm text-zinc-300 whitespace-nowrap shrink-0">
               <span className="font-mono font-bold tracking-widest text-amber-400">
                 CODE {roomCode}
               </span>
               {phaseLabel && (
                 <>
-                  <span aria-hidden="true" className="text-slate-600">·</span>
-                  <span className="text-slate-200">{phaseLabel}</span>
+                  <span aria-hidden="true" className="text-zinc-600">·</span>
+                  <span className="text-zinc-200">{phaseLabel}</span>
                 </>
               )}
             </div>
@@ -150,9 +150,9 @@ export function HeaderBar({
             type="button"
             onClick={onToggleMute}
             aria-label={muted ? 'Activer les effets sonores' : 'Couper les effets sonores'}
-            className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-2 rounded-xl border border-white/12 bg-white/5 px-2 py-1.5 text-xs font-medium text-slate-200 hover:bg-white/10 transition-colors whitespace-nowrap shrink-0 cursor-pointer sm:min-h-[38px] sm:min-w-[38px] sm:px-3 sm:py-2"
+            className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-2 rounded-xl border border-white/12 bg-white/5 px-2 py-1.5 text-xs font-medium text-zinc-200 hover:bg-white/10 transition-colors whitespace-nowrap shrink-0 cursor-pointer sm:min-h-[38px] sm:min-w-[38px] sm:px-3 sm:py-2"
           >
-            {muted ? <VolumeX className="h-4 w-4 text-slate-400" /> : <Volume2 className="h-4 w-4 text-amber-400" />}
+            {muted ? <VolumeX className="h-4 w-4 text-zinc-400" /> : <Volume2 className="h-4 w-4 text-amber-400" />}
             <span className="hidden sm:inline">{muted ? 'Muet' : 'Son'}</span>
           </button>
 
@@ -162,7 +162,7 @@ export function HeaderBar({
               onClick={onReportBug}
               title="Signaler un bug"
               aria-label="Signaler un bug"
-              className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1.5 rounded-xl border border-white/12 bg-white/5 px-2 py-1.5 text-xs font-medium text-slate-300 hover:border-amber-400/45 hover:bg-amber-400/10 hover:text-amber-200 transition-colors whitespace-nowrap shrink-0 cursor-pointer sm:min-h-[38px] sm:min-w-[38px] sm:px-2.5 sm:py-2"
+              className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1.5 rounded-xl border border-white/12 bg-white/5 px-2 py-1.5 text-xs font-medium text-zinc-300 hover:border-amber-400/45 hover:bg-amber-400/10 hover:text-amber-200 transition-colors whitespace-nowrap shrink-0 cursor-pointer sm:min-h-[38px] sm:min-w-[38px] sm:px-2.5 sm:py-2"
             >
               <Bug className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
               <span className="hidden lg:inline">Bug</span>
@@ -174,7 +174,7 @@ export function HeaderBar({
               type="button"
               onClick={onLeaveRoom}
               aria-label="Quitter la partie"
-              className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1.5 rounded-xl border border-white/12 bg-white/5 px-2 py-1.5 text-xs font-medium text-slate-200 hover:border-rose-500/50 hover:text-rose-300 transition-colors whitespace-nowrap shrink-0 cursor-pointer sm:min-h-[38px] sm:min-w-[38px] sm:px-3 sm:py-2"
+              className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1.5 rounded-xl border border-white/12 bg-white/5 px-2 py-1.5 text-xs font-medium text-zinc-200 hover:border-rose-500/50 hover:text-rose-300 transition-colors whitespace-nowrap shrink-0 cursor-pointer sm:min-h-[38px] sm:min-w-[38px] sm:px-3 sm:py-2"
             >
               <LogOut className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
               <span className="hidden sm:inline">Quitter</span>

@@ -444,14 +444,14 @@ export function CountdownView({ room }: CountdownViewProps) {
         </div>
 
         {/* Clean Metadata Strip */}
-        <p className="mt-2.5 flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1 font-mono text-xs tabular-nums text-slate-400 sm:mt-3 sm:text-sm">
+        <p className="mt-2.5 flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1 font-mono text-xs tabular-nums text-zinc-400 sm:mt-3 sm:text-sm">
           <span>
-            <strong className="font-bold text-slate-200">{room.totalQuestions}</strong>{' '}
+            <strong className="font-bold text-zinc-100">{room.totalQuestions}</strong>{' '}
             question{room.totalQuestions > 1 ? 's' : ''}
           </span>
-          <span aria-hidden="true" className="text-slate-600">·</span>
+          <span aria-hidden="true" className="text-zinc-600">·</span>
           <span>
-            <strong className="font-bold text-slate-200">{connectedCount}</strong>{' '}
+            <strong className="font-bold text-zinc-100">{connectedCount}</strong>{' '}
             {isStreamerMode
               ? `participant${connectedCount > 1 ? 's' : ''} prêt${connectedCount > 1 ? 's' : ''}`
               : `joueur${connectedCount > 1 ? 's' : ''} prêt${connectedCount > 1 ? 's' : ''}`}

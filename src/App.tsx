@@ -1306,7 +1306,7 @@ function QuizClientApp() {
       </motion.div>
 
       <footer className="relative z-10 mx-auto w-full max-w-6xl px-3.5 pb-4 pt-2.5 sm:px-6 sm:pb-5 sm:pt-3">
-        <div className="relative mx-auto flex w-fit flex-wrap items-center justify-center gap-x-2 gap-y-1 rounded-full border border-white/10 bg-[#0B0F19]/96 px-3.5 py-1.5 text-[11px] text-slate-400 sm:bg-[#070A10]/45 sm:backdrop-blur-md sm:gap-x-2.5 sm:px-4 sm:text-xs">
+        <div className="relative mx-auto flex w-fit flex-wrap items-center justify-center gap-x-2 gap-y-1 rounded-full border border-white/10 bg-[#18181B]/92 px-3.5 py-1.5 text-[11px] text-zinc-400 sm:bg-[#17171A]/60 sm:backdrop-blur-md sm:gap-x-2.5 sm:px-4 sm:text-xs">
           {/* Fine guirlande discrète le long du bord supérieur du badge copyright */}
           <svg
             viewBox="0 0 260 12"
@@ -1350,7 +1350,7 @@ function QuizClientApp() {
           </svg>
 
           <span className="font-display font-bold text-white">Le Quiz</span>
-          <span aria-hidden="true" className="text-slate-600">·</span>
+          <span aria-hidden="true" className="text-zinc-600">·</span>
           <span>Créé par</span>
           <a
             href="https://x.com/Jetrox_"
@@ -1361,21 +1361,21 @@ function QuizClientApp() {
             <svg
               viewBox="0 0 24 24"
               aria-hidden="true"
-              className="h-3.5 w-3.5 fill-current text-slate-300"
+              className="h-3.5 w-3.5 fill-current text-zinc-300"
             >
               <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z" />
             </svg>
             <span>Jetrox</span>
           </a>
-          <span aria-hidden="true" className="text-slate-600">·</span>
+          <span aria-hidden="true" className="text-zinc-600">·</span>
           <button
             type="button"
             onClick={() => setReportModal({ open: true, type: 'bug', question: null })}
-            className="text-slate-400 underline decoration-white/20 underline-offset-4 transition-colors hover:text-amber-300 hover:decoration-amber-400/60 cursor-pointer"
+            className="text-zinc-400 underline decoration-white/20 underline-offset-4 transition-colors hover:text-amber-300 hover:decoration-amber-400/60 cursor-pointer"
           >
             Signaler un bug
           </button>
-          <span aria-hidden="true" className="text-slate-600">·</span>
+          <span aria-hidden="true" className="text-zinc-600">·</span>
           <span>© 2026</span>
         </div>
       </footer>
