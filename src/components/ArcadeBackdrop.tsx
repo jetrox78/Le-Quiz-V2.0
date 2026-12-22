@@ -33,6 +33,10 @@ function interp(a: number, b: number, level: number): number {
   return (level - a) / diff;
 }
 
+function clamp01(v: number): number {
+  return v < 0 ? 0 : v > 1 ? 1 : v;
+}
+
 export function ArcadeBackdrop({
   flash,
   streamerMode = false,
@@ -41,6 +45,21 @@ export function ArcadeBackdrop({
   streamerMode?: boolean;
 }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const flashStateRef = useRef<{
+    type: 'correct' | 'wrong';
+    startMs: number;
+    key: string;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!flash) return;
+    if (flashStateRef.current?.key === flash.key) return;
+    flashStateRef.current = {
+      type: flash.type,
+      startMs: performance.now(),
+      key: flash.key,
+    };
+  }, [flash]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -53,12 +72,12 @@ export function ArcadeBackdrop({
 
     let width = window.innerWidth;
     let height = window.innerHeight;
-    let dpr = Math.min(window.devicePixelRatio || 1, 2);
+    let dpr = Math.min(window.devicePixelRatio || 1, 1.5);
 
     const resize = () => {
       width = window.innerWidth;
       height = window.innerHeight;
-      dpr = Math.min(window.devicePixelRatio || 1, 2);
+      dpr = Math.min(window.devicePixelRatio || 1, 1.5);
       canvas.width = Math.round(width * dpr);
       canvas.height = Math.round(height * dpr);
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -70,8 +89,10 @@ export function ArcadeBackdrop({
     const rows = width < 640 ? 22 : 44;
     const field = new Float32Array((cols + 1) * (rows + 1));
 
-    const minorStroke = streamerMode ? 'rgba(196, 181, 253, 0.075)' : 'rgba(212, 212, 216, 0.08)';
-    const indexStroke = streamerMode ? 'rgba(196, 181, 253, 0.145)' : 'rgba(228, 228, 231, 0.145)';
+    const minorRgb = streamerMode ? '196, 181, 253' : '212, 212, 216';
+    const indexRgb = streamerMode ? '196, 181, 253' : '228, 228, 231';
+    const baseMinorAlpha = streamerMode ? 0.075 : 0.08;
+    const baseIndexAlpha = streamerMode ? 0.145 : 0.145;
     // 7 well-spaced elevation levels for a crisp, uncluttered topographic feel
     const levels = [-0.66, -0.44, -0.22, 0.0, 0.22, 0.44, 0.66];
 
@@ -122,13 +143,32 @@ export function ArcadeBackdrop({
       const cellW = width / cols;
       const cellH = height / rows;
 
-      // Gently settle back to rest after pointer stops moving
+      // Active correct / wrong contour wave state
+      const activeFlash = flashStateRef.current;
+      let flashType: 'correct' | 'wrong' | null = null;
+      let flashProgress = 0;
+      let flashFade = 0;
+      let flashDuration = 1.2;
+
+      if (activeFlash && !reducedMotion) {
+        const elapsed = (nowMs - activeFlash.startMs) * 0.001;
+        flashDuration = activeFlash.type === 'correct' ? 1.25 : 0.95;
+        if (elapsed >= 0 && elapsed < flashDuration) {
+          flashType = activeFlash.type;
+          flashProgress = elapsed / flashDuration;
+          // Crisp attack, smooth long tail
+          flashFade = Math.sin(clamp01(flashProgress / 0.12) * (Math.PI / 2)) * Math.pow(1 - flashProgress, 1.45);
+        } else if (elapsed >= flashDuration) {
+          flashStateRef.current = null;
+        }
+      }
+
+      // Gently settle pointer distortion back to rest
       if (pointer.active && nowMs - pointer.lastMoveTime > DISTORT_IDLE_MS) {
         pointer.targetStrength = 0;
       }
 
       if (pointer.active) {
-        // Soft frame-rate independent exponential damping for liquid, zero-jitter response
         const posLerp = 1 - Math.exp(-9.5 * dt);
         const strLerp = 1 - Math.exp(-(pointer.targetStrength > pointer.strength ? 7.5 : 3.2) * dt);
         pointer.x += (pointer.targetX - pointer.x) * posLerp;
@@ -149,6 +189,17 @@ export function ArcadeBackdrop({
       const maxY = useDistort ? pyCursor + DISTORT_RADIUS : 0;
       const amp = MAX_AMPLITUDE * pointer.strength;
 
+      // Center wave metrics for correct / wrong curve reactions
+      const cx = width * 0.5;
+      const cy = height * 0.5;
+      const maxR = Math.hypot(cx, cy) * 1.08;
+      // Smooth ease-out expansion for the circular wave crest
+      const easedWave = 1 - Math.pow(1 - flashProgress, 2.2);
+      const waveRadius = easedWave * maxR;
+      const waveBand = flashType === 'correct' ? 145 : 110;
+      const waveBandSqInv = 1 / (waveBand * waveBand);
+      const tremorPhase = flashType === 'wrong' ? flashProgress * Math.PI * 10 : 0;
+
       const stride = cols + 1;
       for (let j = 0; j <= rows; j++) {
         const ny = j / rows;
@@ -157,26 +208,42 @@ export function ArcadeBackdrop({
         const inY = useDistort && wy >= minY && wy <= maxY;
         const dy = inY ? wy - pyCursor : 0;
         const dySq = dy * dy;
+        const fdy = wy - cy;
+        const fdySq = fdy * fdy;
         const rowOff = j * stride;
 
         for (let i = 0; i <= cols; i++) {
           const nx = i / cols;
           const px = nx * 4.0;
+          const wx = i * cellW;
           let v =
             Math.sin(px * 1.05 + t * 0.8 + Math.cos(py * 0.85 - t * 0.5) * 0.95) * 0.52 +
             Math.cos(py * 1.15 - t * 0.6 + Math.sin(px * 0.75 + t * 0.38) * 0.9) * 0.42 +
             Math.sin((px + py) * 0.6 + t * 0.32) * 0.24;
 
-          if (inY) {
-            const wx = i * cellW;
-            if (wx >= minX && wx <= maxX) {
-              const dx = wx - pxCursor;
-              const dSq = dx * dx + dySq;
-              if (dSq < DISTORT_RADIUS_SQ) {
-                const u = 1 - dSq / DISTORT_RADIUS_SQ;
-                // Quintic smootherstep (C2 continuous) for crisp, kink-free contour deflection
-                const smooth = u * u * u * (u * (u * 6 - 15) + 10);
-                v += smooth * amp;
+          if (inY && wx >= minX && wx <= maxX) {
+            const dx = wx - pxCursor;
+            const dSq = dx * dx + dySq;
+            if (dSq < DISTORT_RADIUS_SQ) {
+              const u = 1 - dSq / DISTORT_RADIUS_SQ;
+              const smooth = u * u * u * (u * (u * 6 - 15) + 10);
+              v += smooth * amp;
+            }
+          }
+
+          // Topographic wave reaction on correct / wrong answer
+          if (flashType) {
+            const fdx = wx - cx;
+            const dist = Math.sqrt(fdx * fdx + fdySq);
+            const delta = dist - waveRadius;
+            if (Math.abs(delta) < waveBand) {
+              const k = Math.exp(-(delta * delta) * waveBandSqInv * 2.2);
+              if (flashType === 'correct') {
+                // Smooth lifting harmonic ring wave
+                v += Math.cos((delta / waveBand) * Math.PI * 1.5) * k * flashFade * 0.44;
+              } else {
+                // Crisp damped shockwave ripple on wrong answer
+                v += Math.sin((delta / waveBand) * Math.PI * 2.2 + tremorPhase) * k * flashFade * 0.42;
               }
             }
           }
@@ -186,15 +253,64 @@ export function ArcadeBackdrop({
       }
 
       ctx.clearRect(0, 0, width, height);
+
+      // Subtle damped horizontal jolt on the contours for wrong answers (zero impact on UI cards)
+      const hasShake = flashType === 'wrong' && flashFade > 0.01;
+      const shakeX = hasShake
+        ? Math.sin(flashProgress * Math.PI * 9) * 6.5 * Math.pow(1 - flashProgress, 1.8)
+        : 0;
+      const shakeY = hasShake
+        ? Math.cos(flashProgress * Math.PI * 7) * 2.0 * Math.pow(1 - flashProgress, 2.0)
+        : 0;
+
+      ctx.save();
+      if (hasShake) {
+        ctx.translate(shakeX, shakeY);
+      }
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
+
+      // Build dynamic radial stroke gradient so the curves themselves light up along the wave
+      const buildStroke = (isIndex: boolean): string | CanvasGradient => {
+        const baseAlpha = isIndex ? baseIndexAlpha : baseMinorAlpha;
+        const baseRgb = isIndex ? indexRgb : minorRgb;
+
+        if (!flashType || flashFade <= 0.01) {
+          return `rgba(${baseRgb}, ${baseAlpha})`;
+        }
+
+        const accentRgb = flashType === 'correct' ? '52, 211, 153' : '251, 113, 133';
+        const peakAlpha =
+          flashType === 'correct'
+            ? (isIndex ? 0.88 : 0.56) * flashFade
+            : (isIndex ? 0.90 : 0.58) * flashFade;
+        const tailAlpha =
+          flashType === 'correct'
+            ? (isIndex ? 0.34 : 0.20) * flashFade
+            : (isIndex ? 0.38 : 0.22) * flashFade;
+
+        const innerR = Math.max(0, waveRadius - waveBand * 1.45);
+        const outerR = Math.max(12, waveRadius + waveBand * 0.95);
+        const grad = ctx.createRadialGradient(cx, cy, innerR, cx, cy, outerR);
+
+        // Smooth ring highlight traveling along the contour lines
+        grad.addColorStop(0, `rgba(${accentRgb}, ${(baseAlpha + tailAlpha).toFixed(3)})`);
+        grad.addColorStop(0.55, `rgba(${accentRgb}, ${(baseAlpha + peakAlpha).toFixed(3)})`);
+        grad.addColorStop(0.85, `rgba(${accentRgb}, ${(baseAlpha + tailAlpha * 0.6).toFixed(3)})`);
+        grad.addColorStop(1, `rgba(${baseRgb}, ${baseAlpha})`);
+        return grad;
+      };
+
+      const minorStroke = buildStroke(false);
+      const indexStroke = buildStroke(true);
+      const extraWidth = flashType ? (flashType === 'wrong' ? 0.75 : 0.55) * flashFade : 0;
 
       for (let li = 0; li < levels.length; li++) {
         const level = levels[li];
         const isIndex = li === 1 || li === 3 || li === 5;
         ctx.beginPath();
         ctx.strokeStyle = isIndex ? indexStroke : minorStroke;
-        ctx.lineWidth = isIndex ? 1.05 : 0.72;
+        ctx.lineWidth = (isIndex ? 1.05 : 0.72) + extraWidth;
 
         for (let j = 0; j < rows; j++) {
           const rowOff = j * stride;
@@ -218,39 +334,59 @@ export function ArcadeBackdrop({
             const x0 = i * cellW;
             const x1 = x0 + cellW;
 
-            const getPoint = (edge: number): [number, number] => {
-              switch (edge) {
-                case 0:
-                  return [x0 + interp(bl, br, level) * cellW, y1];
-                case 1:
-                  return [x1, y0 + interp(tr, br, level) * cellH];
-                case 2:
-                  return [x0 + interp(tl, tr, level) * cellW, y0];
-                default:
-                  return [x0, y0 + interp(tl, bl, level) * cellH];
-              }
-            };
-
             for (let s = 0; s < segs.length; s += 2) {
-              const p1 = getPoint(segs[s]);
-              const p2 = getPoint(segs[s + 1]);
-              ctx.moveTo(p1[0], p1[1]);
-              ctx.lineTo(p2[0], p2[1]);
+              const e1 = segs[s];
+              let p1x = x0;
+              let p1y = y0;
+              if (e1 === 0) {
+                p1x = x0 + interp(bl, br, level) * cellW;
+                p1y = y1;
+              } else if (e1 === 1) {
+                p1x = x1;
+                p1y = y0 + interp(tr, br, level) * cellH;
+              } else if (e1 === 2) {
+                p1x = x0 + interp(tl, tr, level) * cellW;
+                p1y = y0;
+              } else {
+                p1x = x0;
+                p1y = y0 + interp(tl, bl, level) * cellH;
+              }
+
+              const e2 = segs[s + 1];
+              let p2x = x0;
+              let p2y = y0;
+              if (e2 === 0) {
+                p2x = x0 + interp(bl, br, level) * cellW;
+                p2y = y1;
+              } else if (e2 === 1) {
+                p2x = x1;
+                p2y = y0 + interp(tr, br, level) * cellH;
+              } else if (e2 === 2) {
+                p2x = x0 + interp(tl, tr, level) * cellW;
+                p2y = y0;
+              } else {
+                p2x = x0;
+                p2y = y0 + interp(tl, bl, level) * cellH;
+              }
+
+              ctx.moveTo(p1x, p1y);
+              ctx.lineTo(p2x, p2y);
             }
           }
         }
         ctx.stroke();
       }
+      ctx.restore();
     };
 
     let rafId = 0;
     let running = !reducedMotion && !document.hidden;
     let lastDraw = 0;
-    // Steady 60fps on desktop hover devices for silky continuity; lightweight 30fps on touch devices
-    const targetFrameMs = canHover ? 0 : 33;
-
+    // Calm 30fps when idle (battery-friendly); instant 60fps during mouse distortion or answer waves
     const tick = (now: number) => {
       if (!running) return;
+      const isInteractive = pointer.active || flashStateRef.current !== null;
+      const targetFrameMs = isInteractive ? 0 : 33;
       if (targetFrameMs === 0 || now - lastDraw >= targetFrameMs) {
         lastDraw = now;
         renderFrame(now);
@@ -280,6 +416,7 @@ export function ArcadeBackdrop({
         pointer.strength = 0;
         pointer.targetStrength = 0;
         pointer.active = false;
+        flashStateRef.current = null;
         running = false;
         window.cancelAnimationFrame(rafId);
         renderFrame(lastTimeMs);
@@ -329,12 +466,12 @@ export function ArcadeBackdrop({
         className="absolute inset-0"
         style={{
           background: streamerMode
-            ? 'radial-gradient(ellipse 72% 62% at 50% 48%, rgba(20, 17, 32, 0.56) 0%, transparent 100%)'
-            : 'radial-gradient(ellipse 68% 58% at 50% 46%, rgba(23, 23, 26, 0.68) 0%, rgba(20, 20, 23, 0.24) 55%, transparent 100%)',
+            ? 'radial-gradient(ellipse 72% 62% at 50% 48%, rgba(20, 17, 32, 0.52) 0%, transparent 100%)'
+            : 'radial-gradient(ellipse 68% 58% at 50% 46%, rgba(23, 23, 26, 0.62) 0%, rgba(20, 20, 23, 0.22) 55%, transparent 100%)',
         }}
       />
 
-      {/* Subtle tactile answer feedback wash */}
+      {/* Pronounced, cohesive correct / wrong answer ambient wash & edge frame */}
       <AnimatePresence>
         {flash && (
           <motion.div
@@ -342,30 +479,48 @@ export function ArcadeBackdrop({
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            transition={{ duration: 0.24 }}
+            transition={{ duration: 0.2 }}
             className="absolute inset-0"
           >
+            {/* Full-screen radial glow */}
             <motion.div
               initial={{ opacity: 0 }}
               animate={
                 flash.type === 'correct'
-                  ? { opacity: [0, 0.85, 0.35, 0] }
-                  : { opacity: [0, 0.8, 0.25, 0.52, 0] }
+                  ? { opacity: [0, 1, 0.52, 0] }
+                  : { opacity: [0, 1, 0.34, 0.78, 0] }
               }
               transition={{
-                duration: flash.type === 'correct' ? 0.9 : 0.82,
+                duration: flash.type === 'correct' ? 1.15 : 0.92,
                 ease: 'easeOut',
               }}
               className="absolute inset-0"
               style={{
                 background:
                   flash.type === 'correct'
-                    ? streamerMode
-                      ? 'radial-gradient(ellipse 90% 74% at 50% 50%, rgba(52, 211, 153, 0.16) 0%, transparent 82%)'
-                      : 'radial-gradient(ellipse 90% 74% at 50% 50%, rgba(52, 211, 153, 0.16) 0%, transparent 82%)'
-                    : streamerMode
-                      ? 'radial-gradient(ellipse 90% 74% at 50% 50%, rgba(251, 113, 133, 0.18) 0%, transparent 82%)'
-                      : 'radial-gradient(ellipse 90% 74% at 50% 50%, rgba(251, 113, 133, 0.18) 0%, transparent 82%)',
+                    ? 'radial-gradient(ellipse 96% 82% at 50% 50%, rgba(16, 185, 129, 0.28) 0%, rgba(52, 211, 153, 0.14) 50%, rgba(16, 185, 129, 0.04) 84%, transparent 100%)'
+                    : 'radial-gradient(ellipse 96% 82% at 50% 50%, rgba(244, 63, 94, 0.30) 0%, rgba(251, 113, 133, 0.15) 50%, rgba(225, 29, 72, 0.05) 84%, transparent 100%)',
+              }}
+            />
+
+            {/* Crisp outer vignette pulse for unmistakable peripheral feedback */}
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={
+                flash.type === 'correct'
+                  ? { opacity: [0, 0.95, 0.4, 0] }
+                  : { opacity: [0, 1, 0.28, 0.85, 0] }
+              }
+              transition={{
+                duration: flash.type === 'correct' ? 1.05 : 0.88,
+                ease: 'easeOut',
+              }}
+              className="absolute inset-0"
+              style={{
+                boxShadow:
+                  flash.type === 'correct'
+                    ? 'inset 0 0 110px rgba(52, 211, 153, 0.34)'
+                    : 'inset 0 0 120px rgba(244, 63, 94, 0.40)',
               }}
             />
           </motion.div>
