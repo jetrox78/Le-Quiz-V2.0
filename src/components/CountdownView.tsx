@@ -1,78 +1,230 @@
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { RoomStatePayload } from '../shared/types.ts';
-import { isLowPowerDevice } from '../utils/perfMode.ts';
 import { soundFx } from '../utils/soundFx.ts';
 
 interface CountdownViewProps {
   room: RoomStatePayload;
 }
 
-const STEP_STYLES: Record<
-  number,
-  {
-    colorHex: string;
-    textClass: string;
-    ringClass: string;
-    label: string;
-    tiltDeg: number;
-  }
-> = {
+type CountdownPhase = 3 | 2 | 1 | 0;
+
+interface PhaseConfig {
+  labelTop: string;
+  labelBottom: string;
+  colorHex: string;
+  textClass: string;
+  bandBg: string;
+  digit: string;
+}
+
+const PHASE_CONFIG: Record<CountdownPhase, PhaseConfig> = {
   3: {
+    labelTop: 'À vos',
+    labelBottom: 'marques',
     colorHex: '#38BDF8',
     textClass: 'text-sky-400',
-    ringClass: 'border-sky-400/50',
-    label: 'À vos marques...',
-    tiltDeg: -7,
+    bandBg: 'rgba(56, 189, 248, 0.065)',
+    digit: '3',
   },
   2: {
+    labelTop: 'Mains sur',
+    labelBottom: 'le buzzer',
     colorHex: '#FBBF24',
     textClass: 'text-amber-400',
-    ringClass: 'border-amber-400/55',
-    label: 'Prêts...',
-    tiltDeg: 6,
+    bandBg: 'rgba(251, 191, 36, 0.075)',
+    digit: '2',
   },
   1: {
+    labelTop: 'Top',
+    labelBottom: 'chrono',
     colorHex: '#34D399',
     textClass: 'text-emerald-400',
-    ringClass: 'border-emerald-400/60',
-    label: 'C’est parti !',
-    tiltDeg: -4,
+    bandBg: 'rgba(52, 211, 153, 0.085)',
+    digit: '1',
+  },
+  0: {
+    labelTop: 'C’est',
+    labelBottom: 'parti',
+    colorHex: '#10B981',
+    textClass: 'text-[#090D16]',
+    bandBg: '#10B981',
+    digit: 'GO',
   },
 };
 
 const DEFAULT_TITLE = 'Le Quiz — Quiz multijoueur en direct';
-const RING_RADIUS = 104;
-const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
-const DIAL_TICKS = Array.from({ length: 36 }, (_, idx) => {
-  const angleRad = (idx * 10 * Math.PI) / 180;
-  const isMajor = idx % 3 === 0;
-  const rOuter = 117;
-  const rInner = isMajor ? 110 : 113;
-  return {
-    idx,
-    isMajor,
-    x1: 120 + Math.cos(angleRad) * rInner,
-    y1: 120 + Math.sin(angleRad) * rInner,
-    x2: 120 + Math.cos(angleRad) * rOuter,
-    y2: 120 + Math.sin(angleRad) * rOuter,
-  };
-});
-
-const SPARK_COUNT = 8;
+const TOTAL_COUNTDOWN_MS = 3000;
+const GO_WINDOW_MS = 260;
 
 function computeRemainingMs(endsAt: number | null | undefined, clockOffsetMs: number): number {
-  if (!endsAt) return 3000;
+  if (!endsAt) return TOTAL_COUNTDOWN_MS;
   return Math.max(0, endsAt - (Date.now() + clockOffsetMs));
 }
 
-function stepFromRemainingMs(remainingMs: number): number {
-  return Math.max(1, Math.min(3, Math.ceil(remainingMs / 1000)));
+function phaseFromRemainingMs(remainingMs: number): CountdownPhase {
+  if (remainingMs <= GO_WINDOW_MS) return 0;
+  if (remainingMs <= 1000) return 1;
+  if (remainingMs <= 2000) return 2;
+  return 3;
+}
+
+const DIGIT_SIZE_CLASSES =
+  'font-display text-[8.25rem] font-extrabold leading-none tracking-[-0.04em] tabular-nums sm:text-[11.25rem]';
+
+const CARD_HEIGHT_CLASSES = 'h-[11.25rem] sm:h-[15rem]';
+
+interface SplitFlapTileProps {
+  current: CountdownPhase;
+  previous: CountdownPhase;
+  reducedMotion: boolean;
+}
+
+/**
+ * Mechanical split-flap numeral card with authentic hinged 3D fold physics.
+ * Static top displays current; static bottom holds previous until the lower flap lands.
+ */
+function SplitFlapTile({ current, previous, reducedMotion }: SplitFlapTileProps) {
+  const currCfg = PHASE_CONFIG[current];
+  const prevCfg = PHASE_CONFIG[previous];
+  const isFlipping = current !== previous && !reducedMotion;
+
+  return (
+    <div
+      className="relative w-[8.5rem] shrink-0 select-none sm:w-[11.5rem]"
+      style={{ perspective: '960px' }}
+    >
+      {/* Matte housing shadow (pure neutral black, zero neon glow) */}
+      <div
+        className={`relative w-full ${CARD_HEIGHT_CLASSES} rounded-2xl bg-[#1F1F24] shadow-[0_24px_56px_rgba(0,0,0,0.6),0_2px_6px_rgba(0,0,0,0.45)]`}
+      >
+        {/* Top static half — shows incoming (current) digit */}
+        <div className="absolute inset-x-0 top-0 h-1/2 overflow-hidden rounded-t-2xl border border-b-0 border-white/[0.09] bg-[#24242A]">
+          <div
+            className={`absolute inset-x-0 top-0 flex ${CARD_HEIGHT_CLASSES} items-center justify-center`}
+          >
+            <span className={`${DIGIT_SIZE_CLASSES} ${currCfg.textClass}`}>
+              {currCfg.digit}
+            </span>
+          </div>
+          {/* Subtle top-half inner vignette along the hinge */}
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-x-0 bottom-0 h-6 bg-black/20"
+          />
+        </div>
+
+        {/* Bottom static half — holds outgoing (previous) digit while top flap falls */}
+        <div className="absolute inset-x-0 bottom-0 h-1/2 overflow-hidden rounded-b-2xl border border-t-0 border-white/[0.07] bg-[#1C1C21]">
+          <div
+            className={`absolute inset-x-0 bottom-0 flex ${CARD_HEIGHT_CLASSES} items-center justify-center`}
+          >
+            <span
+              className={`${DIGIT_SIZE_CLASSES} ${
+                isFlipping ? prevCfg.textClass : currCfg.textClass
+              }`}
+            >
+              {isFlipping ? prevCfg.digit : currCfg.digit}
+            </span>
+          </div>
+          {/* Subtle bottom-half depth under the hinge */}
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-x-0 top-0 h-6 bg-black/28"
+          />
+        </div>
+
+        {/* Animated Upper Flap (falls down 0° -> -90° showing outgoing digit) */}
+        {isFlipping && (
+          <motion.div
+            key={`flap-top-${current}-${previous}`}
+            initial={{ rotateX: 0 }}
+            animate={{ rotateX: -90 }}
+            transition={{ duration: 0.17, ease: [0.55, 0.055, 0.675, 0.19] }}
+            style={{
+              transformOrigin: '50% 100%',
+              backfaceVisibility: 'hidden',
+            }}
+            className="absolute inset-x-0 top-0 z-20 h-1/2 overflow-hidden rounded-t-2xl border border-b-0 border-white/[0.11] bg-[#26262C] will-change-transform"
+          >
+            <div
+              className={`absolute inset-x-0 top-0 flex ${CARD_HEIGHT_CLASSES} items-center justify-center`}
+            >
+              <span className={`${DIGIT_SIZE_CLASSES} ${prevCfg.textClass}`}>
+                {prevCfg.digit}
+              </span>
+            </div>
+            <motion.div
+              aria-hidden="true"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 0.55 }}
+              transition={{ duration: 0.17, ease: 'easeIn' }}
+              className="pointer-events-none absolute inset-0 bg-black"
+            />
+          </motion.div>
+        )}
+
+        {/* Animated Lower Flap (swings down 90° -> 0° showing incoming digit) */}
+        {isFlipping && (
+          <motion.div
+            key={`flap-bot-${current}-${previous}`}
+            initial={{ rotateX: 90 }}
+            animate={{ rotateX: 0 }}
+            transition={{
+              delay: 0.16,
+              duration: 0.28,
+              ease: [0.16, 1, 0.3, 1],
+            }}
+            style={{
+              transformOrigin: '50% 0%',
+              backfaceVisibility: 'hidden',
+            }}
+            className="absolute inset-x-0 bottom-0 z-20 h-1/2 overflow-hidden rounded-b-2xl border border-t-0 border-white/[0.08] bg-[#1D1D22] will-change-transform"
+          >
+            <div
+              className={`absolute inset-x-0 bottom-0 flex ${CARD_HEIGHT_CLASSES} items-center justify-center`}
+            >
+              <span className={`${DIGIT_SIZE_CLASSES} ${currCfg.textClass}`}>
+                {currCfg.digit}
+              </span>
+            </div>
+            <motion.div
+              aria-hidden="true"
+              initial={{ opacity: 0.5 }}
+              animate={{ opacity: 0 }}
+              transition={{ delay: 0.16, duration: 0.26, ease: 'easeOut' }}
+              className="pointer-events-none absolute inset-0 bg-black"
+            />
+          </motion.div>
+        )}
+
+        {/* Mechanical horizontal hinge seam */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-0 top-1/2 z-30 h-[3px] -translate-y-1/2 bg-[#111114]"
+        />
+        {/* Side hinge notches */}
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute -left-[3px] top-1/2 z-30 h-5 w-[6px] -translate-y-1/2 rounded-sm bg-[#111114]"
+        />
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute -right-[3px] top-1/2 z-30 h-5 w-[6px] -translate-y-1/2 rounded-sm bg-[#111114]"
+        />
+      </div>
+
+      {/* Tactile stacked edge underneath the split-flap board */}
+      <div
+        aria-hidden="true"
+        className="mx-3 h-2 rounded-b-lg border border-t-0 border-white/[0.05] bg-[#17171B]"
+      />
+    </div>
+  );
 }
 
 export function CountdownView({ room }: CountdownViewProps) {
   const prefersReducedMotion = Boolean(useReducedMotion());
-  const [isMobilePerf] = useState(() => isLowPowerDevice());
 
   const clockOffsetRef = useRef(room.serverTime - Date.now());
   const lastServerTimeRef = useRef(room.serverTime);
@@ -81,35 +233,47 @@ export function CountdownView({ room }: CountdownViewProps) {
     clockOffsetRef.current = room.serverTime - Date.now();
   }
 
-  const lastStepPlayedRef = useRef<number | null>(null);
-  const ringCircleRef = useRef<SVGCircleElement | null>(null);
-  const needleGroupRef = useRef<SVGGElement | null>(null);
+  const lastTickPlayedRef = useRef<number | null>(null);
+  const leftBarRef = useRef<HTMLDivElement | null>(null);
+  const rightBarRef = useRef<HTMLDivElement | null>(null);
 
-  const [currentStep, setCurrentStep] = useState<number>(() =>
-    stepFromRemainingMs(computeRemainingMs(room.countdownEndsAt, clockOffsetRef.current)),
-  );
+  const [phaseState, setPhaseState] = useState<{
+    curr: CountdownPhase;
+    prev: CountdownPhase;
+  }>(() => {
+    const initial = phaseFromRemainingMs(
+      computeRemainingMs(room.countdownEndsAt, clockOffsetRef.current),
+    );
+    return { curr: initial, prev: initial };
+  });
 
-  // Native 60/120fps rAF loop: drives the SVG progress ring + orbiting needle head
-  // directly on DOM attributes, while React state updates only 3 times (3 -> 2 -> 1).
+  const step = phaseState.curr;
+
+  // Preload Mixkit countdown SFX buffers as soon as the countdown screen mounts
+  useEffect(() => {
+    soundFx.preloadCountdownSfx();
+  }, []);
+
+  // 60/120fps rAF loop driving only the symmetric pincer progress rails via scaleX
+  // while React state updates at most 4 times (3 -> 2 -> 1 -> GO).
   useEffect(() => {
     let rafId = 0;
 
     const tick = () => {
       const remainingMs = computeRemainingMs(room.countdownEndsAt, clockOffsetRef.current);
-      const ratio = Math.max(0, Math.min(1, remainingMs / 3000));
-      const elapsedDeg = (1 - ratio) * 360;
+      const ratio = Math.max(0, Math.min(1, remainingMs / TOTAL_COUNTDOWN_MS));
 
-      if (ringCircleRef.current) {
-        ringCircleRef.current.style.strokeDashoffset = String(
-          RING_CIRCUMFERENCE * (1 - ratio),
-        );
+      if (leftBarRef.current) {
+        leftBarRef.current.style.transform = `scaleX(${ratio})`;
       }
-      if (needleGroupRef.current) {
-        needleGroupRef.current.setAttribute('transform', `rotate(${elapsedDeg} 120 120)`);
+      if (rightBarRef.current) {
+        rightBarRef.current.style.transform = `scaleX(${ratio})`;
       }
 
-      const nextStep = stepFromRemainingMs(remainingMs);
-      setCurrentStep((prev) => (prev === nextStep ? prev : nextStep));
+      const nextStep = phaseFromRemainingMs(remainingMs);
+      setPhaseState((prev) =>
+        prev.curr === nextStep ? prev : { curr: nextStep, prev: prev.curr },
+      );
 
       if (remainingMs > 0) {
         rafId = requestAnimationFrame(tick);
@@ -123,23 +287,26 @@ export function CountdownView({ room }: CountdownViewProps) {
   }, [room.countdownEndsAt]);
 
   useEffect(() => {
-    if (lastStepPlayedRef.current !== currentStep) {
-      lastStepPlayedRef.current = currentStep;
-      soundFx.playCountdownTick(currentStep);
-      document.title = `(${currentStep}) La partie commence ! — Le Quiz`;
+    if (step > 0 && lastTickPlayedRef.current !== step) {
+      lastTickPlayedRef.current = step;
+      soundFx.playCountdownTick(step);
+      document.title = `(${step}) La partie commence ! — Le Quiz`;
+
       if (
         !prefersReducedMotion &&
         typeof navigator !== 'undefined' &&
         typeof navigator.vibrate === 'function'
       ) {
         try {
-          navigator.vibrate(45);
+          navigator.vibrate(step === 1 ? 55 : 35);
         } catch {
           // ignore vibration permission/browser blocks
         }
       }
+    } else if (step === 0) {
+      document.title = 'C’est parti ! — Le Quiz';
     }
-  }, [currentStep, prefersReducedMotion]);
+  }, [step, prefersReducedMotion]);
 
   useEffect(() => {
     return () => {
@@ -147,318 +314,242 @@ export function CountdownView({ room }: CountdownViewProps) {
     };
   }, []);
 
-  const style = STEP_STYLES[currentStep] ?? STEP_STYLES[1];
-  const initialRemaining = computeRemainingMs(room.countdownEndsAt, clockOffsetRef.current);
-  const initialRatio = Math.max(0, Math.min(1, initialRemaining / 3000));
-  const initialDashOffset = RING_CIRCUMFERENCE * (1 - initialRatio);
-  const initialNeedleDeg = (1 - initialRatio) * 360;
-
+  const config = PHASE_CONFIG[step];
+  const isStreamerMode = room.mode === 'streamer';
+  const accentHex =
+    isStreamerMode && step === 0
+      ? '#772CE8'
+      : isStreamerMode && step === 1
+        ? '#A970FF'
+        : config.colorHex;
   const connectedCount =
     room.connectedPlayersCount ?? room.players.filter((p) => p.connected).length;
-  const isStreamerMode = room.mode === 'streamer';
 
-  // How many gantry lights are illuminated (3 -> 1 light, 2 -> 2 lights, 1 -> 3 lights)
-  const litLightsCount = 4 - currentStep;
-
-  const stepSparks = useMemo(() => {
-    const count = isMobilePerf ? 6 : SPARK_COUNT;
-    const baseOffset = (3 - currentStep) * 22;
-    const radiusBase = isMobilePerf ? 96 : 132;
-    return Array.from({ length: count }, (_, idx) => {
-      const angleDeg = idx * (360 / count) + baseOffset;
-      const rad = (angleDeg * Math.PI) / 180;
-      const dist = radiusBase + (idx % 2 === 0 ? 18 : 0);
-      return {
-        idx,
-        tx: Math.cos(rad) * dist,
-        ty: Math.sin(rad) * dist,
-        rot: angleDeg + 45,
-        isDiamond: idx % 2 === 0,
-      };
-    });
-  }, [currentStep, isMobilePerf]);
-
-  // Counter-rotating mechanical aperture turns 120deg per second
-  const apertureAngle = (3 - currentStep) * 120;
+  const initialRatio = Math.max(
+    0,
+    Math.min(1, computeRemainingMs(room.countdownEndsAt, clockOffsetRef.current) / TOTAL_COUNTDOWN_MS),
+  );
 
   return (
-    <main className="relative z-10 mx-auto flex w-full max-w-3xl flex-1 flex-col items-center justify-center px-3.5 py-6 text-center sm:px-4 sm:py-10">
-      <motion.div
-        initial={{ opacity: 0, y: 12 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
-        className="flex flex-col items-center"
-      >
-        <span
-          className={`font-mono text-xs font-bold uppercase tracking-[0.24em] ${
-            isStreamerMode ? 'text-[#A970FF]' : 'text-slate-400'
-          }`}
-        >
-          {isStreamerMode
-            ? `Mode Streamer · #${room.streamerChannel}`
-            : 'Lancement de la partie'}
-        </span>
-
-        {/* 3-Cell Game-Show Start Signal Gantry */}
-        <div
+    <main className="relative z-10 flex w-full flex-1 select-none flex-col items-center justify-center overflow-x-clip py-8 sm:py-12">
+      {/* Full-width Editorial Broadcast Band (sweeps cleanly across the topographic backdrop) */}
+      <AnimatePresence mode="popLayout" initial={false}>
+        <motion.div
+          key={`band-${step}`}
           aria-hidden="true"
-          className={`mt-3.5 flex items-center gap-2 rounded-lg border px-3 py-2 shadow-[0_6px_18px_rgba(0,0,0,0.45)] ${
-            isStreamerMode
-              ? 'border-[#9146FF]/30 bg-[#120E1E]'
-              : 'border-white/[0.09] bg-[#0B101B]'
+          initial={
+            prefersReducedMotion
+              ? { opacity: 0 }
+              : step === 0
+                ? { scaleY: 0, opacity: 1 }
+                : { x: '-100%', opacity: 0.9 }
+          }
+          animate={
+            step === 0
+              ? { scaleY: 1, opacity: 1 }
+              : { x: '0%', opacity: 1 }
+          }
+          exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0 }}
+          transition={
+            step === 0
+              ? { duration: 0.22, ease: [0.16, 1, 0.3, 1] }
+              : { duration: 0.42, ease: [0.16, 1, 0.3, 1] }
+          }
+          style={{
+            backgroundColor:
+              step === 0
+                ? isStreamerMode
+                  ? '#772CE8'
+                  : '#10B981'
+                : isStreamerMode && step === 1
+                  ? 'rgba(169, 112, 255, 0.1)'
+                  : config.bandBg,
+          }}
+          className={`pointer-events-none absolute inset-x-0 top-1/2 -translate-y-1/2 will-change-transform ${
+            step === 0
+              ? 'h-48 sm:h-60'
+              : 'h-64 -skew-y-1 border-y border-white/[0.06] sm:h-80'
           }`}
-        >
-          {[1, 2, 3].map((slot) => {
-            const isLit = slot <= litLightsCount;
-            const slotColor =
-              slot === 1 ? '#38BDF8' : slot === 2 ? '#FBBF24' : '#34D399';
-            return (
-              <motion.span
-                key={slot}
-                animate={
-                  isLit && !prefersReducedMotion
-                    ? { scale: [1, 1.24, 1] }
-                    : { scale: 1 }
-                }
-                transition={{ duration: 0.32, ease: [0.16, 1, 0.3, 1] }}
-                style={{
-                  backgroundColor: isLit ? slotColor : 'rgba(255,255,255,0.06)',
-                  borderColor: isLit ? slotColor : 'rgba(255,255,255,0.12)',
-                }}
-                className="h-3 w-7 rounded-sm border transition-colors duration-150 sm:h-3.5 sm:w-9"
-              />
-            );
-          })}
-        </div>
+        />
+      </AnimatePresence>
 
-        {/* Kinetic Studio Broadcast Dial */}
-        <div className="relative my-5 flex h-56 w-56 items-center justify-center sm:my-7 sm:h-76 sm:w-76">
-          {/* Subtle radial backdrop pulse (no blur filter, pure compositor transform/opacity) */}
-          <motion.div
-            key={`glow-${currentStep}`}
-            initial={{ scale: 0.86, opacity: isStreamerMode ? 0.18 : 0.42 }}
-            animate={{ scale: 1.05, opacity: isStreamerMode ? 0.32 : 0.72 }}
-            transition={{ duration: 0.42, ease: 'easeOut' }}
-            className="pointer-events-none absolute inset-3 rounded-full will-change-transform"
-            style={{
-              background: `radial-gradient(circle, ${style.colorHex}29 0%, transparent 66%)`,
-            }}
-          />
+      {/* Quiet Editorial Top Metadata Row (zero pills) */}
+      <motion.div
+        initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -8 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.28, ease: [0.16, 1, 0.3, 1] }}
+        className="relative z-10 mb-8 flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1 px-4 text-xs text-zinc-400 sm:mb-10 sm:text-sm"
+      >
+        <span className={isStreamerMode ? 'font-semibold text-[#C49BFF]' : 'font-semibold text-zinc-200'}>
+          {isStreamerMode ? `Stream · #${room.streamerChannel}` : 'Départ imminent'}
+        </span>
+        <span aria-hidden="true" className="text-zinc-600">·</span>
+        <span className="font-mono tabular-nums">
+          <strong className="font-bold text-zinc-100">{room.totalQuestions}</strong>{' '}
+          question{room.totalQuestions > 1 ? 's' : ''}
+        </span>
+        <span aria-hidden="true" className="text-zinc-600">·</span>
+        <span className="font-mono tabular-nums">
+          <strong className="font-bold text-zinc-100">{connectedCount}</strong>{' '}
+          {isStreamerMode
+            ? `participant${connectedCount > 1 ? 's' : ''}`
+            : `joueur${connectedCount > 1 ? 's' : ''}`}
+        </span>
+      </motion.div>
 
-          {/* Crisp radial confetti/spark particles on each beat */}
-          {!prefersReducedMotion && (
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-0 flex items-center justify-center"
-            >
-              <AnimatePresence>
-                {stepSparks.map((spark) => (
-                  <motion.span
-                    key={`spark-${currentStep}-${spark.idx}`}
-                    initial={{ x: 0, y: 0, scale: 0.4, opacity: 1, rotate: 0 }}
-                    animate={{
-                      x: spark.tx,
-                      y: spark.ty,
-                      scale: [0.4, 1.15, 0],
-                      opacity: [0, 1, 0],
-                      rotate: spark.rot,
-                    }}
-                    exit={{ opacity: 0 }}
-                    transition={{
-                      duration: 0.58,
-                      ease: [0.16, 1, 0.3, 1],
-                    }}
-                    style={{
-                      backgroundColor: spark.isDiamond ? style.colorHex : '#F8FAFC',
-                    }}
-                    className={`absolute will-change-transform ${
-                      spark.isDiamond ? 'h-2.5 w-2.5 rounded-[2px]' : 'h-2 w-2 rounded-full'
-                    }`}
-                  />
-                ))}
-              </AnimatePresence>
-            </div>
-          )}
-
-          {/* Expanding shockwave ring per beat */}
-          {!prefersReducedMotion && (
-            <AnimatePresence initial={false}>
-              <motion.span
-                key={`pulse-${currentStep}`}
-                initial={{ scale: 0.84, opacity: isStreamerMode ? 0.48 : 0.75 }}
-                animate={{ scale: 1.24, opacity: 0 }}
-                exit={{ opacity: 0 }}
-                transition={{ duration: 0.68, ease: [0.16, 1, 0.3, 1] }}
-                className={`pointer-events-none absolute inset-4 rounded-full border-2 will-change-transform ${style.ringClass}`}
-              />
-            </AnimatePresence>
-          )}
-
-          {/* Counter-rotating segmented inner mechanical ring (snaps 120deg per second) */}
-          <motion.svg
-            animate={{ rotate: prefersReducedMotion ? 0 : -apertureAngle }}
-            transition={{ type: 'spring', stiffness: 210, damping: 20 }}
-            viewBox="0 0 240 240"
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-0 h-full w-full will-change-transform"
-          >
-            <circle
-              cx="120"
-              cy="120"
-              r={82}
-              fill="none"
-              stroke={style.colorHex}
-              strokeOpacity={0.28}
-              strokeWidth="2.5"
-              strokeDasharray="18 14 4 14"
-              strokeLinecap="round"
-            />
-            <circle
-              cx="120"
-              cy="120"
-              r={72}
-              fill="none"
-              stroke="rgba(255,255,255,0.08)"
-              strokeWidth="1"
-              strokeDasharray="3 7"
-            />
-          </motion.svg>
-
-          {/* Outer SVG Chronometer Ring + 36 Precision Ticks + Orbiting Needle */}
-          <svg
-            className="absolute inset-0 h-full w-full -rotate-90"
-            viewBox="0 0 240 240"
-            aria-hidden="true"
-          >
-            {/* Calibrated outer dial bezel */}
-            {DIAL_TICKS.map((t) => (
-              <line
-                key={t.idx}
-                x1={t.x1}
-                y1={t.y1}
-                x2={t.x2}
-                y2={t.y2}
-                stroke={t.isMajor ? style.colorHex : 'rgba(255,255,255,0.22)'}
-                strokeOpacity={t.isMajor ? 0.55 : 0.35}
-                strokeWidth={t.isMajor ? 2 : 1.1}
-                strokeLinecap="round"
-              />
-            ))}
-
-            {/* Matte recessed face + track */}
-            <circle
-              cx="120"
-              cy="120"
-              r={RING_RADIUS}
-              fill={isStreamerMode ? '#141022' : '#0B101B'}
-              stroke={isStreamerMode ? 'rgba(145, 70, 255, 0.22)' : 'rgba(255, 255, 255, 0.08)'}
-              strokeWidth="8"
-            />
-
-            {/* Animated 60/120fps arc */}
-            <circle
-              ref={ringCircleRef}
-              cx="120"
-              cy="120"
-              r={RING_RADIUS}
-              fill="none"
-              stroke={style.colorHex}
-              strokeWidth="8"
-              strokeLinecap="round"
-              strokeDasharray={RING_CIRCUMFERENCE}
-              strokeDashoffset={initialDashOffset}
-              style={{ transition: 'stroke 220ms ease' }}
-            />
-
-            {/* Orbiting indicator glued to the exact tip of the countdown arc */}
-            <g ref={needleGroupRef} transform={`rotate(${initialNeedleDeg} 120 120)`}>
-              <circle
-                cx={120 + RING_RADIUS}
-                cy="120"
-                r="7.5"
-                fill="#090C15"
-                stroke={style.colorHex}
-                strokeWidth="3"
-              />
-              <circle cx={120 + RING_RADIUS} cy="120" r="2.6" fill="#FFFFFF" />
-            </g>
-          </svg>
-
-          {/* Animated Giant Digit with Punchy Elastic Beat */}
-          <div className="relative h-32 w-32 overflow-hidden sm:h-40 sm:w-40">
-            <AnimatePresence initial={false}>
-              <motion.span
-                key={currentStep}
-                initial={
-                  prefersReducedMotion
-                    ? { opacity: 0 }
-                    : { scale: 1.55, opacity: 0, y: -16, rotate: style.tiltDeg }
-                }
-                animate={{
-                  scale: 1,
-                  opacity: 1,
-                  y: 0,
-                  rotate: 0,
-                }}
-                exit={
-                  prefersReducedMotion
-                    ? { opacity: 0 }
-                    : { scale: 0.62, opacity: 0, y: 18, rotate: -style.tiltDeg }
-                }
-                transition={{
-                  type: 'spring',
-                  stiffness: 380,
-                  damping: 22,
-                  mass: 0.8,
-                }}
-                className={`absolute inset-0 flex select-none items-center justify-center font-display text-[5.5rem] font-extrabold leading-none tabular-nums will-change-transform sm:text-[8.25rem] ${style.textClass}`}
-              >
-                {currentStep}
-              </motion.span>
-            </AnimatePresence>
-          </div>
-        </div>
-
-        {/* Kinetic Sub-Caption */}
-        <div className="relative flex h-9 w-full items-center justify-center sm:h-11">
-          <AnimatePresence initial={false}>
-            <motion.p
-              key={`label-${currentStep}`}
+      {/* Center Stage: Split-Flap Monument + Asymmetric Editorial Caption OR Full-Bleed GO Slam */}
+      <div className="relative z-10 flex w-full max-w-3xl items-center justify-center px-5">
+        <AnimatePresence mode="wait" initial={false}>
+          {step === 0 ? (
+            <motion.div
+              key="go-slam"
               initial={
                 prefersReducedMotion
                   ? { opacity: 0 }
-                  : { opacity: 0, y: 8, scale: 0.94 }
+                  : { scale: 0.72, opacity: 0, y: 12 }
               }
-              animate={{ opacity: 1, y: 0, scale: 1 }}
+              animate={{ scale: 1, opacity: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 1.08 }}
+              transition={{ type: 'spring', stiffness: 460, damping: 24, mass: 0.7 }}
+              className="flex h-[11.75rem] flex-col items-center justify-center text-center sm:h-[15.5rem]"
+            >
+              <span
+                className={`font-display text-[6.5rem] font-extrabold leading-none tracking-[-0.04em] sm:text-[9.5rem] ${
+                  isStreamerMode ? 'text-white' : 'text-[#090D16]'
+                }`}
+              >
+                GO !
+              </span>
+              <span
+                className={`mt-1 font-display text-lg font-bold tracking-tight sm:text-2xl ${
+                  isStreamerMode ? 'text-[#E9D8FF]' : 'text-[#090D16]/85'
+                }`}
+              >
+                C’est parti !
+              </span>
+            </motion.div>
+          ) : (
+            <motion.div
+              key="flap-stage"
+              initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.94 }}
+              animate={{ opacity: 1, scale: 1 }}
               exit={
                 prefersReducedMotion
                   ? { opacity: 0 }
-                  : { opacity: 0, y: -8, scale: 0.96 }
+                  : { opacity: 0, scale: 0.88, transition: { duration: 0.14 } }
               }
-              transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
-              className="absolute font-display text-xl font-extrabold tracking-tight text-white will-change-transform sm:text-3xl"
+              transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
+              className="flex flex-col items-center gap-6 sm:flex-row sm:items-center sm:gap-10"
             >
-              {style.label}
-            </motion.p>
-          </AnimatePresence>
-        </div>
+              {/* Split-Flap Mechanical Card */}
+              <motion.div
+                key={`kick-${step}`}
+                animate={
+                  prefersReducedMotion
+                    ? { y: 0, rotate: 0 }
+                    : {
+                        y: [0, 5, 0],
+                        rotate: [step === 2 ? 1.5 : -1.5, 0],
+                      }
+                }
+                transition={{ type: 'spring', stiffness: 420, damping: 20, mass: 0.65 }}
+              >
+                <SplitFlapTile
+                  current={step}
+                  previous={phaseState.prev}
+                  reducedMotion={prefersReducedMotion}
+                />
+              </motion.div>
 
-        {/* Clean Metadata Strip */}
-        <p className="mt-2.5 flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1 font-mono text-xs tabular-nums text-zinc-400 sm:mt-3 sm:text-sm">
-          <span>
-            <strong className="font-bold text-zinc-100">{room.totalQuestions}</strong>{' '}
-            question{room.totalQuestions > 1 ? 's' : ''}
-          </span>
-          <span aria-hidden="true" className="text-zinc-600">·</span>
-          <span>
-            <strong className="font-bold text-zinc-100">{connectedCount}</strong>{' '}
-            {isStreamerMode
-              ? `participant${connectedCount > 1 ? 's' : ''} prêt${connectedCount > 1 ? 's' : ''}`
-              : `joueur${connectedCount > 1 ? 's' : ''} prêt${connectedCount > 1 ? 's' : ''}`}
-          </span>
-        </p>
-      </motion.div>
+              {/* Editorial Two-Line Beat Callout */}
+              <div className="flex min-w-[11rem] flex-col items-center text-center sm:items-start sm:text-left">
+                <div className="flex items-center gap-3 font-mono text-[11px] font-bold tracking-[0.2em] tabular-nums text-zinc-500">
+                  {[3, 2, 1].map((n) => {
+                    const isCurrent = n === step;
+                    const isPassed = n > step;
+                    return (
+                      <span
+                        key={n}
+                        style={isCurrent ? { color: accentHex } : undefined}
+                        className={`transition-colors duration-200 ${
+                          isCurrent
+                            ? 'font-extrabold'
+                            : isPassed
+                              ? 'text-zinc-600 line-through'
+                              : 'text-zinc-500'
+                        }`}
+                      >
+                        0{n}
+                      </span>
+                    );
+                  })}
+                </div>
+
+                <div className="relative mt-2.5 overflow-hidden sm:mt-3">
+                  <AnimatePresence mode="wait" initial={false}>
+                    <motion.div
+                      key={`callout-${step}`}
+                      initial={
+                        prefersReducedMotion
+                          ? { opacity: 0 }
+                          : { y: 24, opacity: 0 }
+                      }
+                      animate={{ y: 0, opacity: 1 }}
+                      exit={
+                        prefersReducedMotion
+                          ? { opacity: 0 }
+                          : { y: -20, opacity: 0 }
+                      }
+                      transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+                      className="flex flex-col leading-[0.98]"
+                    >
+                      <span className="font-display text-3xl font-semibold tracking-tight text-zinc-300 sm:text-5xl">
+                        {config.labelTop}
+                      </span>
+                      <span className="font-display text-4xl font-extrabold tracking-tight text-white sm:text-6xl">
+                        {config.labelBottom}
+                      </span>
+                    </motion.div>
+                  </AnimatePresence>
+                </div>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </div>
+
+      {/* Converging Symmetric Pincer Progress Rail (60/120fps scaleX toward center) */}
+      <div
+        aria-hidden="true"
+        className="relative z-10 mt-10 flex w-full max-w-md items-center gap-0 px-6 sm:mt-14"
+      >
+        <div className="h-[2px] flex-1 overflow-hidden bg-white/[0.08]">
+          <div
+            ref={leftBarRef}
+            style={{
+              transform: `scaleX(${initialRatio})`,
+              backgroundColor: accentHex,
+            }}
+            className="h-full w-full origin-right transition-colors duration-200 will-change-transform"
+          />
+        </div>
+        <span
+          style={{
+            backgroundColor: accentHex,
+          }}
+          className="h-1.5 w-1.5 shrink-0 rotate-45 transition-colors duration-200"
+        />
+        <div className="h-[2px] flex-1 overflow-hidden bg-white/[0.08]">
+          <div
+            ref={rightBarRef}
+            style={{
+              transform: `scaleX(${initialRatio})`,
+              backgroundColor: accentHex,
+            }}
+            className="h-full w-full origin-left transition-colors duration-200 will-change-transform"
+          />
+        </div>
+      </div>
     </main>
   );
 }
-

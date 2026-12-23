@@ -195,7 +195,10 @@ function TrackMiniPlayer({
             <img
               src={coverUrl}
               alt=""
-              className="h-full w-full object-cover"
+              draggable={false}
+              onContextMenu={(e) => e.preventDefault()}
+              onDragStart={(e) => e.preventDefault()}
+              className="pointer-events-none h-full w-full select-none object-cover [-webkit-user-drag:none]"
               loading="lazy"
             />
           ) : (
@@ -1044,7 +1047,10 @@ export const OrderMusicStage = memo(function OrderMusicStage({
                                   src={myCoverUrl}
                                   alt=""
                                   loading="lazy"
-                                  className="hidden h-8 w-8 shrink-0 rounded-md border border-white/15 object-cover md:block"
+                                  draggable={false}
+                                  onContextMenu={(e) => e.preventDefault()}
+                                  onDragStart={(e) => e.preventDefault()}
+                                  className="pointer-events-none hidden h-8 w-8 shrink-0 select-none rounded-md border border-white/15 object-cover [-webkit-user-drag:none] md:block"
                                 />
                               )}
                             </>
@@ -1054,7 +1060,10 @@ export const OrderMusicStage = memo(function OrderMusicStage({
                                 src={myCoverUrl}
                                 alt=""
                                 loading="lazy"
-                                className={`h-8 w-8 shrink-0 rounded-md border border-white/15 object-cover transition-opacity duration-300 ${
+                                draggable={false}
+                                onContextMenu={(e) => e.preventDefault()}
+                                onDragStart={(e) => e.preventDefault()}
+                                className={`pointer-events-none h-8 w-8 shrink-0 select-none rounded-md border border-white/15 object-cover transition-opacity duration-300 [-webkit-user-drag:none] ${
                                   isRevealed && !isExactMatch ? 'opacity-65' : ''
                                 }`}
                               />

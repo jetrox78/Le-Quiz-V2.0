@@ -614,22 +614,42 @@ export const QuestionMedia = React.memo(function QuestionMedia({
   if (mediaType === 'none' || !mediaUrl) return null;
 
   if (mediaType === 'image') {
+    const blockImageAction = (e: React.SyntheticEvent) => {
+      e.preventDefault();
+    };
     return (
-      <div className="overflow-hidden rounded-xl border border-white/[0.08] bg-[#070A12]">
+      <div
+        className="relative overflow-hidden rounded-xl border border-white/[0.08] bg-[#070A12] select-none [-webkit-touch-callout:none]"
+        onContextMenu={blockImageAction}
+        onDragStart={blockImageAction}
+        onCopy={blockImageAction}
+        onCut={blockImageAction}
+      >
         {imgError ? (
           <div className={`flex flex-col items-center justify-center gap-2 text-slate-500 ${compact ? 'h-28' : 'h-52'}`}>
             <ImageOff className="h-7 w-7" />
             <span className="text-xs">Image indisponible</span>
           </div>
         ) : (
-          <img
-            src={mediaUrl}
-            alt={variant === 'reveal' ? 'Média explicatif de la réponse' : 'Illustration de la question'}
-            referrerPolicy="no-referrer"
-            decoding="async"
-            onError={() => setImgError(true)}
-            className={`mx-auto w-full object-contain ${compact ? 'max-h-[155px] sm:max-h-[175px]' : 'max-h-[300px]'}`}
-          />
+          <>
+            <img
+              src={mediaUrl}
+              alt={variant === 'reveal' ? 'Média explicatif de la réponse' : 'Illustration de la question'}
+              referrerPolicy="no-referrer"
+              decoding="async"
+              draggable={false}
+              onError={() => setImgError(true)}
+              onContextMenu={blockImageAction}
+              onDragStart={blockImageAction}
+              className={`pointer-events-none mx-auto w-full select-none object-contain [-webkit-user-drag:none] ${compact ? 'max-h-[155px] sm:max-h-[175px]' : 'max-h-[300px]'}`}
+            />
+            <div
+              aria-hidden="true"
+              onContextMenu={blockImageAction}
+              onDragStart={blockImageAction}
+              className="absolute inset-0 z-10 select-none [-webkit-touch-callout:none]"
+            />
+          </>
         )}
       </div>
     );

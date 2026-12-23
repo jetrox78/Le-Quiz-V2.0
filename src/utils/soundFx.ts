@@ -10,6 +10,16 @@ const PODIUM_SFX_URLS = {
   victory: '/media/sfx/podium-victory.mp3',
 } as const;
 
+const COUNTDOWN_SFX_URLS = {
+  tick: '/media/sfx/countdown-tick.mp3?v=2',
+  go: '/media/sfx/countdown-go.mp3',
+} as const;
+
+const ANSWER_SFX_URLS = {
+  correct: '/media/sfx/answer-correct.mp3?v=2',
+  wrong: '/media/sfx/answer-wrong.mp3',
+} as const;
+
 class SoundEngine {
   private ctx: AudioContext | null = null;
   private muted = false;
@@ -30,13 +40,13 @@ class SoundEngine {
     }
 
     if (typeof window !== 'undefined') {
-      this.correctAudio = new Audio('/assets/aistudio/bonne_reponse_5032273d.mp3');
+      this.correctAudio = new Audio(ANSWER_SFX_URLS.correct);
       this.correctAudio.preload = 'none';
-      this.correctAudio.volume = 0.75;
+      this.correctAudio.volume = 0.68;
 
-      this.wrongAudio = new Audio('/assets/aistudio/mauvaise_reponse_246c25bf.mp3');
+      this.wrongAudio = new Audio(ANSWER_SFX_URLS.wrong);
       this.wrongAudio.preload = 'none';
-      this.wrongAudio.volume = 0.75;
+      this.wrongAudio.volume = 0.55;
     }
   }
 
@@ -88,6 +98,18 @@ class SoundEngine {
     if (this.muted) return;
     this.preloadSfxBuffer(PODIUM_SFX_URLS.step);
     this.preloadSfxBuffer(PODIUM_SFX_URLS.victory);
+  }
+
+  public preloadCountdownSfx(): void {
+    if (this.muted) return;
+    this.preloadSfxBuffer(COUNTDOWN_SFX_URLS.tick);
+    this.preloadSfxBuffer(COUNTDOWN_SFX_URLS.go);
+  }
+
+  public preloadAnswerSfx(): void {
+    if (this.muted) return;
+    this.preloadSfxBuffer(ANSWER_SFX_URLS.correct);
+    this.preloadSfxBuffer(ANSWER_SFX_URLS.wrong);
   }
 
   public stopOrderSfx(): void {
@@ -214,6 +236,8 @@ class SoundEngine {
     if (typeof window === 'undefined') return;
     if (!this.muted) {
       this.getCtx();
+      this.preloadCountdownSfx();
+      this.preloadAnswerSfx();
     }
     this.correctAudio?.load();
     this.wrongAudio?.load();
@@ -276,16 +300,73 @@ class SoundEngine {
     osc.stop(start + duration + 0.02);
   }
 
+  private playOneShotBuffer(
+    url: string,
+    opts: { volume: number; playbackRate?: number; fallback: () => void },
+  ): void {
+    if (this.muted || typeof window === 'undefined') return;
+    const playbackRate = opts.playbackRate ?? 1;
+    const ctx = this.getCtx();
+    const cachedBuffer = ctx ? this.sfxBuffers.get(url) : undefined;
+
+    if (ctx && cachedBuffer) {
+      try {
+        if (ctx.state === 'suspended') {
+          void ctx.resume();
+        }
+        const source = ctx.createBufferSource();
+        const gain = ctx.createGain();
+        source.buffer = cachedBuffer;
+        source.playbackRate.value = playbackRate;
+        gain.gain.setValueAtTime(opts.volume, ctx.currentTime);
+        source.connect(gain);
+        gain.connect(ctx.destination);
+        source.start(0);
+        return;
+      } catch {
+        // fall through to HTMLAudio / synth fallback
+      }
+    }
+
+    this.preloadSfxBuffer(url);
+    try {
+      const el = new Audio(url);
+      el.preload = 'auto';
+      el.volume = opts.volume;
+      el.playbackRate = playbackRate;
+      const p = el.play();
+      if (p && typeof p.catch === 'function') {
+        p.catch(() => opts.fallback());
+      }
+    } catch {
+      opts.fallback();
+    }
+  }
+
   public playCountdownTick(step: number) {
-    const baseFreq = step === 3 ? 523.25 : step === 2 ? 659.25 : 783.99;
-    this.tone(baseFreq, 0.18, 'triangle', 0.16, 0);
-    this.tone(baseFreq * 2, 0.14, 'sine', 0.07, 0.01);
+    const rate = step === 3 ? 0.88 : step === 2 ? 1.03 : 1.18;
+    const volume = step === 1 ? 0.44 : 0.36;
+    this.playOneShotBuffer(COUNTDOWN_SFX_URLS.tick, {
+      volume,
+      playbackRate: rate,
+      fallback: () => {
+        const baseFreq = step === 3 ? 523.25 : step === 2 ? 659.25 : 783.99;
+        this.tone(baseFreq, 0.16, 'triangle', 0.15, 0);
+        this.tone(baseFreq * 2, 0.12, 'sine', 0.06, 0.01);
+      },
+    });
   }
 
   public playQuestionStart() {
-    this.tone(392, 0.09, 'triangle', 0.11, 0);
-    this.tone(523.25, 0.09, 'triangle', 0.11, 0.08);
-    this.tone(659.25, 0.16, 'triangle', 0.12, 0.16);
+    this.playOneShotBuffer(COUNTDOWN_SFX_URLS.go, {
+      volume: 0.34,
+      playbackRate: 1,
+      fallback: () => {
+        this.tone(392, 0.09, 'triangle', 0.11, 0);
+        this.tone(523.25, 0.09, 'triangle', 0.11, 0.08);
+        this.tone(659.25, 0.16, 'triangle', 0.12, 0.16);
+      },
+    });
   }
 
   public playTick(urgent = false) {
@@ -344,14 +425,20 @@ class SoundEngine {
       this.wrongAudio.pause();
       this.wrongAudio.currentTime = 0;
     }
-    if (this.correctAudio) {
-      this.correctAudio.currentTime = 0;
-      this.correctAudio.play().catch(() => {
+    this.playOneShotBuffer(ANSWER_SFX_URLS.correct, {
+      volume: 0.55,
+      playbackRate: 1,
+      fallback: () => {
+        if (this.correctAudio) {
+          this.correctAudio.currentTime = 0;
+          this.correctAudio.play().catch(() => {
+            this.playCorrectFallback();
+          });
+          return;
+        }
         this.playCorrectFallback();
-      });
-      return;
-    }
-    this.playCorrectFallback();
+      },
+    });
   }
 
   private playCorrectFallback() {
@@ -367,14 +454,20 @@ class SoundEngine {
       this.correctAudio.pause();
       this.correctAudio.currentTime = 0;
     }
-    if (this.wrongAudio) {
-      this.wrongAudio.currentTime = 0;
-      this.wrongAudio.play().catch(() => {
+    this.playOneShotBuffer(ANSWER_SFX_URLS.wrong, {
+      volume: 0.38,
+      playbackRate: 1,
+      fallback: () => {
+        if (this.wrongAudio) {
+          this.wrongAudio.currentTime = 0;
+          this.wrongAudio.play().catch(() => {
+            this.playWrongFallback();
+          });
+          return;
+        }
         this.playWrongFallback();
-      });
-      return;
-    }
-    this.playWrongFallback();
+      },
+    });
   }
 
   private playWrongFallback() {

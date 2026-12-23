@@ -73,6 +73,18 @@ const OPTION_ACCENTS = [
   'border-rose-500/35 hover:border-rose-400 hover:bg-rose-500/12',
 ];
 
+function isAntiCheatBypassTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  if (
+    target instanceof HTMLInputElement ||
+    target instanceof HTMLTextAreaElement ||
+    target.isContentEditable
+  ) {
+    return true;
+  }
+  return Boolean(target.closest('[data-allow-select="true"]'));
+}
+
 const QuestionTimerHud = React.memo(function QuestionTimerHud({
   questionStartedAt,
   questionEndsAt,
@@ -826,10 +838,22 @@ export function GameView({
                 animate={{ opacity: 1, y: 0, scale: 1 }}
                 exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -8, scale: 0.99 }}
                 transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+                onCopy={(e) => {
+                  if (!isAntiCheatBypassTarget(e.target)) e.preventDefault();
+                }}
+                onCut={(e) => {
+                  if (!isAntiCheatBypassTarget(e.target)) e.preventDefault();
+                }}
+                onContextMenu={(e) => {
+                  if (!isAntiCheatBypassTarget(e.target)) e.preventDefault();
+                }}
+                onDragStart={(e) => {
+                  if (!isAntiCheatBypassTarget(e.target)) e.preventDefault();
+                }}
                 className={
                   question.category === MATH_CATEGORY || question.category === HISTORY_ORDER_CATEGORY
-                    ? 'min-w-0'
-                    : `${isStreamerMode ? 'streamer-surface' : 'arcade-surface'} min-w-0 rounded-2xl p-4 sm:p-7`
+                    ? 'min-w-0 select-none [-webkit-touch-callout:none]'
+                    : `${isStreamerMode ? 'streamer-surface' : 'arcade-surface'} min-w-0 select-none rounded-2xl p-4 [-webkit-touch-callout:none] sm:p-7`
                 }
               >
                 {(() => {
@@ -841,15 +865,16 @@ export function GameView({
               <h1
                 className={
                   isMathBoard
-                    ? 'math-chalk-text min-w-0 flex-1 text-xl font-bold leading-snug text-white break-words sm:text-[26px] [text-wrap:balance]'
+                    ? 'math-chalk-text min-w-0 flex-1 select-none text-xl font-bold leading-snug text-white break-words sm:text-[26px] [text-wrap:balance]'
                     : isHistoryNotebook
-                      ? 'font-ink-script min-w-0 flex-1 text-2xl font-bold leading-snug text-[#14347D] break-words sm:text-[31px] [text-wrap:balance]'
-                      : 'font-display min-w-0 flex-1 text-lg font-bold leading-snug text-white break-words sm:text-2xl [text-wrap:balance]'
+                      ? 'font-ink-script min-w-0 flex-1 select-none text-2xl font-bold leading-snug text-[#14347D] break-words sm:text-[31px] [text-wrap:balance]'
+                      : 'font-display min-w-0 flex-1 select-none text-lg font-bold leading-snug text-white break-words sm:text-2xl [text-wrap:balance]'
                 }
               >
                 {question.prompt}
               </h1>
               <span
+                data-allow-select="true"
                 title="Identifiant de la question"
                 className={`mt-0.5 inline-flex shrink-0 items-center gap-1.5 rounded-md border px-2 py-1 font-sans text-xs font-extrabold tracking-[0.12em] tabular-nums select-all sm:text-[13px] ${
                   isMathBoard
@@ -1004,7 +1029,7 @@ export function GameView({
                           }
                         }}
                         placeholder="Tapez votre réponse ici..."
-                        className={`min-h-[48px] min-w-0 flex-1 rounded-xl border px-4 py-3 text-base text-white placeholder:text-slate-500 focus:outline-none ${
+                        className={`min-h-[48px] min-w-0 flex-1 select-text rounded-xl border px-4 py-3 text-base text-white placeholder:text-slate-500 focus:outline-none ${
                           isStreamerMode
                             ? 'border-[#9146FF]/30 bg-[#0D0B16] focus:border-[#A970FF]'
                             : 'border-white/15 bg-[#070A10]/85 focus:border-amber-400'
