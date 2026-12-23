@@ -1,4 +1,5 @@
 import { Pool } from 'pg';
+import { normalizeMediaUrl } from '../src/shared/mediaUrl.ts';
 import { deriveShortIdFromSeed, normalizeShortId } from '../src/shared/shortId.ts';
 import {
   FOOTBALL_CLUBS_CATEGORY,
@@ -113,7 +114,7 @@ function inferMediaTypeFromUrl(url: string): MediaType {
 }
 
 function inferMediaFromItem(rawType: string, rawUrl: unknown): { mediaType: MediaType; mediaUrl?: string } {
-  const url = typeof rawUrl === 'string' && rawUrl.trim() ? rawUrl.trim() : undefined;
+  const url = typeof rawUrl === 'string' ? normalizeMediaUrl(rawUrl) : undefined;
   if (!url) return { mediaType: 'none' };
 
   const typeLower = rawType.toLowerCase();
@@ -184,6 +185,7 @@ function inferExplanationMediaFromItem(raw: Record<string, unknown>): {
     explicitType = 'video';
   }
 
+  url = normalizeMediaUrl(url);
   if (!url) {
     return { explanationMediaType: 'none' };
   }

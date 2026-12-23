@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { motion, useReducedMotion } from 'motion/react';
 import React, { useEffect, useRef, useState } from 'react';
+import { normalizeMediaUrl } from '../shared/mediaUrl.ts';
 import type { MediaType } from '../shared/types.ts';
 import { getPersistentMediaAudio } from '../utils/mediaAudioUnlock.ts';
 import { isLowPowerDevice } from '../utils/perfMode.ts';
@@ -80,13 +81,14 @@ function formatTime(sec: number): string {
 export const QuestionMedia = React.memo(function QuestionMedia({
   questionId,
   mediaType,
-  mediaUrl,
+  mediaUrl: rawMediaUrl,
   streamerMode = false,
   paused = false,
   variant = 'question',
   compact = false,
   presentation = 'default',
 }: QuestionMediaProps) {
+  const mediaUrl = normalizeMediaUrl(rawMediaUrl);
   const prefersReducedMotion = Boolean(useReducedMotion());
   const [isMobilePerf] = useState(() => isLowPowerDevice());
   const audioRef = useRef<HTMLAudioElement | null>(null);

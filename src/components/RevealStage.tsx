@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import React, { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { normalizeMediaUrl } from '../shared/mediaUrl.ts';
 import {
   GUESS_LANGUAGE_CATEGORY,
   HISTORY_ORDER_CATEGORY,
@@ -1239,7 +1240,7 @@ export const RevealStage = React.memo(function RevealStage({
             <div className="flex items-center gap-3.5">
               <RevealExplanationImage
                 key={`${reveal.questionId}-expl-img`}
-                src={reveal.explanationMediaUrl!}
+                src={normalizeMediaUrl(reveal.explanationMediaUrl) ?? reveal.explanationMediaUrl!}
                 isSquareCover={question.mediaType === 'audio'}
               />
               <div className="min-w-0 flex-1">

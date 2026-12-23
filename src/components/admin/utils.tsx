@@ -8,6 +8,7 @@ import {
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import React, { useEffect, useRef, useState } from 'react';
 import { COUNTRY_NAMES_FR_BY_ID } from '../../shared/countryNamesFr.ts';
+import { normalizeMediaUrl } from '../../shared/mediaUrl.ts';
 import { deriveShortIdFromSeed } from '../../shared/shortId.ts';
 import type {
   AnswerMode,
@@ -130,7 +131,7 @@ export function safeMediaUrl(raw: string | undefined | null): string | null {
   try {
     const parsed = new URL(trimmed);
     if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
-      return parsed.toString();
+      return normalizeMediaUrl(parsed.toString()) ?? parsed.toString();
     }
     return null;
   } catch {
