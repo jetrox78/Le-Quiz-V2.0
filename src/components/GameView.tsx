@@ -5,12 +5,20 @@ import {
   GUESS_LANGUAGE_CATEGORY,
   HISTORY_ORDER_CATEGORY,
   isBetaCategory,
+  isFutCardQuestion,
   MATH_CATEGORY,
   ORDER_MUSIC_CATEGORY,
 } from '../shared/types.ts';
 import { isCountryShapeQuestion } from '../shared/countryShapeQuestions.ts';
 import { isFranceMapQuestion } from '../shared/franceCities.ts';
-import type { MapPinCoords, PlayerInfo, PlayerRoundResult, RoomStatePayload } from '../shared/types.ts';
+import type {
+  FutHintRevealAck,
+  FutRevealKey,
+  MapPinCoords,
+  PlayerInfo,
+  PlayerRoundResult,
+  RoomStatePayload,
+} from '../shared/types.ts';
 import { isLowPowerDevice } from '../utils/perfMode.ts';
 import { soundFx } from '../utils/soundFx.ts';
 import { CategoryIllustration } from './CategoryIllustration.tsx';
@@ -44,6 +52,9 @@ const FranceMapPinStage = lazy(() =>
 const CountryShapeStage = lazy(() =>
   import('./CountryShapeStage.tsx').then((m) => ({ default: m.CountryShapeStage })),
 );
+const FutCardStage = lazy(() =>
+  import('./FutCardStage.tsx').then((m) => ({ default: m.FutCardStage })),
+);
 
 interface GameViewProps {
   room: RoomStatePayload;
@@ -60,6 +71,7 @@ interface GameViewProps {
   onUpdateDraft: (questionId: string, text: string) => void;
   onUpdateOrderDraft: (questionId: string, orderedIds: string[]) => void;
   onUpdateMapDraft: (questionId: string, mapPin: MapPinCoords | null) => void;
+  onRevealFutHint?: (questionId: string, key: FutRevealKey) => Promise<FutHintRevealAck>;
   onNextQuestion: () => void;
   onCloseQuestion: () => void;
   onSkipQuestion: () => Promise<boolean> | void;
@@ -266,6 +278,7 @@ export function GameView({
   onUpdateDraft,
   onUpdateOrderDraft,
   onUpdateMapDraft,
+  onRevealFutHint,
   onNextQuestion,
   onCloseQuestion,
   onSkipQuestion,
@@ -945,6 +958,21 @@ export function GameView({
                   countryId={question.shapeCountryId}
                   phase={room.phase}
                   hasAnswered={hasAnswered}
+                />
+              </Suspense>
+            )}
+
+            {isFutCardQuestion(question) && question.futCardClues && (
+              <Suspense
+                fallback={
+                  <div className="mx-auto mt-4 h-[398px] w-[276px] rounded-2xl bg-amber-500/15" />
+                }
+              >
+                <FutCardStage
+                  questionId={question.id}
+                  clues={question.futCardClues}
+                  hasAnswered={hasAnswered}
+                  onRevealHint={onRevealFutHint}
                 />
               </Suspense>
             )}

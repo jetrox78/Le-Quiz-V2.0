@@ -16,6 +16,8 @@ import { ReportModal } from './components/ReportModal.tsx';
 import type { ReportQuestionContext } from './components/ReportModal.tsx';
 import type {
   ChatMessage,
+  FutHintRevealAck,
+  FutRevealKey,
   LobbyPresencePayload,
   MapPinCoords,
   PlayerDeltaPatch,
@@ -1102,6 +1104,19 @@ function QuizClientApp() {
     socketRef.current?.emit('game:updateMapDraft', { questionId, mapPin });
   }, []);
 
+  const handleRevealFutHint = useCallback(
+    (questionId: string, key: FutRevealKey): Promise<FutHintRevealAck> => {
+      const socket = socketRef.current;
+      if (!socket) return Promise.resolve({ ok: false });
+      return new Promise((resolve) => {
+        socket.emit('game:revealFutHint', { questionId, key }, (res?: FutHintRevealAck) => {
+          resolve(res ?? { ok: false });
+        });
+      });
+    },
+    [],
+  );
+
   const handleNextQuestion = () => {
     socketRef.current?.emit('game:next');
   };
@@ -1280,6 +1295,7 @@ function QuizClientApp() {
               onUpdateDraft={handleUpdateDraft}
               onUpdateOrderDraft={handleUpdateOrderDraft}
               onUpdateMapDraft={handleUpdateMapDraft}
+              onRevealFutHint={handleRevealFutHint}
               onNextQuestion={handleNextQuestion}
               onCloseQuestion={handleCloseQuestion}
               onSkipQuestion={handleSkipQuestion}

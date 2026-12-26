@@ -6,6 +6,7 @@ import { MATH_QUESTIONS } from '../src/shared/mathQuestions.ts';
 import { MAP_QUESTIONS } from '../src/shared/mapQuestions.ts';
 import { FRANCE_MAP_QUESTIONS } from '../src/shared/franceCities.ts';
 import { COUNTRY_SHAPE_QUESTIONS } from '../src/shared/countryShapeQuestions.ts';
+import { FUT_CARD_QUESTIONS } from '../src/shared/futCardQuestions.ts';
 import { HISTORY_ORDER_QUESTIONS } from '../src/shared/historyOrderQuestions.ts';
 import {
   allocateUniqueShortId,
@@ -16,6 +17,7 @@ import {
   ALL_DIFFICULTIES,
   COUNTRY_SHAPE_CATEGORY,
   FOOTBALL_CLUBS_CATEGORY,
+  FUT_CARD_CATEGORY,
   GUESS_LANGUAGE_CATEGORY,
   HISTORY_ORDER_CATEGORY,
   MAP_COUNTRY_CATEGORY,
@@ -65,6 +67,7 @@ const CATEGORY_TO_SLUG: Record<string, string> = {
   Sport: 'sport',
   Football: 'football',
   [FOOTBALL_CLUBS_CATEGORY]: 'quisuisjefoot',
+  [FUT_CARD_CATEGORY]: 'cartefutfc27',
   Cuisine: 'cuisine',
   Animaux: 'animaux',
   Drapeaux: 'drapeaux',
@@ -424,6 +427,7 @@ export interface AdminQuestionInput {
   mapTargetLng?: number;
   mapToleranceKm?: number;
   shapeCountryId?: string;
+  futPlayerId?: number;
   disableTypoTolerance?: boolean;
   explanation?: string;
   explanationMediaType?: MediaType;
@@ -791,6 +795,13 @@ export function validateAdminQuestionInput(
       ? obj['shapeCountryId'].trim().slice(0, 16)
       : undefined;
 
+  const futPlayerId =
+    typeof obj['futPlayerId'] === 'number' &&
+    Number.isInteger(obj['futPlayerId']) &&
+    obj['futPlayerId'] > 0
+      ? obj['futPlayerId']
+      : undefined;
+
   return {
     ok: true,
     data: {
@@ -803,6 +814,7 @@ export function validateAdminQuestionInput(
       acceptedAnswers,
       correctAnswerDisplay: displayRaw || acceptedAnswers[0],
       shapeCountryId,
+      futPlayerId,
       disableTypoTolerance,
       explanation,
       explanationMediaType,
@@ -974,6 +986,11 @@ function buildRawQuizContentItem(
     } else {
       delete next['shapeCountryId'];
     }
+    if (typeof data.futPlayerId === 'number' && data.futPlayerId > 0) {
+      next['futPlayerId'] = data.futPlayerId;
+    } else {
+      delete next['futPlayerId'];
+    }
     if (data.disableTypoTolerance) {
       next['disableTypoTolerance'] = true;
     } else {
@@ -1036,6 +1053,7 @@ export function buildQuizQuestionFromInput(
     mapTargetLng: data.answerMode === 'map' ? data.mapTargetLng : undefined,
     mapToleranceKm: data.answerMode === 'map' ? data.mapToleranceKm : undefined,
     shapeCountryId: data.answerMode === 'free' ? data.shapeCountryId : undefined,
+    futPlayerId: data.answerMode === 'free' ? data.futPlayerId : undefined,
     correctAnswerDisplay: data.correctAnswerDisplay,
     disableTypoTolerance: data.disableTypoTolerance || undefined,
     explanation: data.explanation,
@@ -1733,6 +1751,105 @@ export async function seedDefaultFranceMapQuestionsIfNeeded(): Promise<boolean> 
     }
   } catch (err) {
     console.error('[admin] France map seed check failed:', err);
+    return false;
+  }
+}
+
+export async function seedDefaultFutCardQuestionsIfNeeded(): Promise<boolean> {
+  const pool = getPool();
+  if (!pool) return false;
+  const SEED_KEY = 'seeded_fut_card_fc27_v1';
+  try {
+    await initAdminSchema();
+    const flagRes = await pool.query<{ value: string }>(
+      `SELECT value FROM public.quiz_admin_config WHERE key = $1 LIMIT 1`,
+      [SEED_KEY],
+    );
+    if (flagRes.rows[0]?.value === '1') {
+      return false;
+    }
+
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const res = await client.query<{ id: number; content: unknown; col_type: string }>(
+        `SELECT id, content, pg_typeof(content)::text AS col_type FROM public.quiz_content ORDER BY id ASC LIMIT 1 FOR UPDATE`,
+      );
+      const row = res.rows[0];
+      const parsedContent = parseJsonObjectColumn(row?.content);
+      if (!row || !parsedContent) {
+        await client.query('ROLLBACK');
+        return false;
+      }
+      const existingArr = Array.isArray(parsedContent['questions'])
+        ? [...parsedContent['questions']]
+        : [];
+      const existingIds = new Set<string>();
+      const seenShortIds = new Set<string>();
+      for (const entry of existingArr) {
+        if (entry && typeof entry === 'object') {
+          const rec = entry as Record<string, unknown>;
+          if (typeof rec['id'] === 'string') {
+            existingIds.add(rec['id'].trim());
+          }
+          const sid = normalizeShortId(rec['shortId']);
+          if (sid) seenShortIds.add(sid);
+        }
+      }
+
+      const toInsert: Record<string, unknown>[] = [];
+      for (const q of FUT_CARD_QUESTIONS) {
+        if (existingIds.has(q.id)) continue;
+        const shortId = allocateUniqueShortId(q.id, seenShortIds);
+        toInsert.push(
+          buildRawQuizContentItem(
+            q.id,
+            {
+              prompt: q.prompt,
+              category: q.category,
+              difficulty: q.difficulty ?? 'moyen',
+              answerMode: 'free',
+              mediaType: 'none',
+              acceptedAnswers: q.acceptedAnswers,
+              correctAnswerDisplay: q.correctAnswerDisplay,
+              futPlayerId: q.futPlayerId,
+              explanation: q.explanation,
+            },
+            undefined,
+            shortId,
+          ),
+        );
+      }
+
+      if (toInsert.length > 0) {
+        const nextContent = {
+          ...parsedContent,
+          questions: [...toInsert, ...existingArr],
+        };
+        const valueExpr = sqlCastExprForType(row.col_type);
+        await client.query(
+          `UPDATE public.quiz_content SET content = ${valueExpr} WHERE id = $2`,
+          [JSON.stringify(nextContent), row.id],
+        );
+      }
+
+      await client.query(
+        `INSERT INTO public.quiz_admin_config (key, value, updated_at)
+         VALUES ($1, $2, $3)
+         ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = EXCLUDED.updated_at`,
+        [SEED_KEY, '1', Date.now()],
+      );
+      await client.query('COMMIT');
+      return toInsert.length > 0;
+    } catch (err) {
+      await client.query('ROLLBACK').catch(() => undefined);
+      console.error('[admin] Failed to seed default FUT card questions:', err);
+      return false;
+    } finally {
+      client.release();
+    }
+  } catch (err) {
+    console.error('[admin] FUT card seed check failed:', err);
     return false;
   }
 }

@@ -1,6 +1,7 @@
 import {
   COUNTRY_SHAPE_CATEGORY,
   FOOTBALL_CLUBS_CATEGORY,
+  FUT_CARD_CATEGORY,
   GUESS_LANGUAGE_CATEGORY,
   HISTORY_ORDER_CATEGORY,
   MAP_COUNTRY_CATEGORY,
@@ -217,6 +218,45 @@ export function CategoryIllustration({
           <ellipse cx="13.8" cy="23.2" rx="2.1" ry="1.2" fill="#235B4C" stroke="#0F2D26" strokeWidth="0.9" />
           {/* Subtle compass dot top-right */}
           <circle cx="24" cy="9" r="1.4" fill="#DC2626" fillOpacity="0.82" />
+        </svg>
+      );
+
+    case FUT_CARD_CATEGORY:
+      return (
+        <svg viewBox="0 0 32 32" fill="none" className={className} aria-hidden="true">
+          {/* Metallic gold FUT shield card */}
+          <defs>
+            <linearGradient id="fut-icon-gold" x1="6" y1="3" x2="26" y2="29" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stopColor="#FBF0C4" />
+              <stop offset="50%" stopColor="#DFB958" />
+              <stop offset="100%" stopColor="#A67620" />
+            </linearGradient>
+          </defs>
+          <path
+            d="M16 3 L26 5.8 L27.5 8.2 V24.5 L22.5 27.2 L16 29.5 L9.5 27.2 L4.5 24.5 V8.2 L6 5.8 Z"
+            fill="url(#fut-icon-gold)"
+            stroke="#6B4A10"
+            strokeWidth="1.2"
+            strokeLinejoin="round"
+          />
+          {/* Silhouette + subtle question mark */}
+          <circle cx="19.5" cy="11.2" r="3" fill="#2F1E05" fillOpacity="0.88" />
+          <path d="M13.8 18.2 C14.2 15.2 16.4 14.3 19.5 14.3 C22.6 14.3 24.4 15.2 24.8 18.2 Z" fill="#2F1E05" fillOpacity="0.88" />
+          {/* Left ? rating glyph */}
+          <text
+            x="9.5"
+            y="14.5"
+            textAnchor="middle"
+            fill="#231604"
+            fontSize="8.5"
+            fontWeight="900"
+            fontFamily="ui-sans-serif, system-ui, sans-serif"
+          >
+            ?
+          </text>
+          {/* Stat bars */}
+          <path d="M8.5 20.5 H23.5" stroke="#4D3309" strokeOpacity="0.45" strokeWidth="0.9" />
+          <path d="M9.5 23 H14.5 M17.5 23 H22.5 M9.5 25.5 H14.5 M17.5 25.5 H22.5" stroke="#2D1C05" strokeWidth="1.3" strokeLinecap="round" />
         </svg>
       );
 

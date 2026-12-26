@@ -21,6 +21,7 @@ import { normalizeMediaUrl } from '../shared/mediaUrl.ts';
 import {
   GUESS_LANGUAGE_CATEGORY,
   HISTORY_ORDER_CATEGORY,
+  isFutCardQuestion,
   MATH_CATEGORY,
   ORDER_MUSIC_CATEGORY,
 } from '../shared/types.ts';
@@ -58,6 +59,9 @@ const FranceMapPinStage = lazy(() =>
 );
 const CountryShapeStage = lazy(() =>
   import('./CountryShapeStage.tsx').then((m) => ({ default: m.CountryShapeStage })),
+);
+const FutCardStage = lazy(() =>
+  import('./FutCardStage.tsx').then((m) => ({ default: m.FutCardStage })),
 );
 
 const OPTION_LABELS = ['A', 'B', 'C', 'D'];
@@ -838,6 +842,34 @@ export const RevealStage = React.memo(function RevealStage({
                 <CountryShapeStage
                   countryId={(reveal.shapeCountryId ?? question.shapeCountryId)!}
                   phase="REVEAL"
+                  compact={true}
+                  isCorrect={myRevealResult?.isCorrect}
+                />
+              </Suspense>
+            )}
+
+          {/* FUT Card FC 27 full reveal */}
+          {(isFutCardQuestion(question) || Boolean(reveal.futCardReveal)) &&
+            (reveal.futCardReveal || question.futCardClues) && (
+              <Suspense
+                fallback={
+                  <div className="mx-auto mt-2 h-[332px] w-[228px] rounded-2xl bg-amber-500/15" />
+                }
+              >
+                <FutCardStage
+                  questionId={question.id}
+                  clues={
+                    question.futCardClues ?? {
+                      ovr: reveal.futCardReveal!.ovr,
+                      isGk: reveal.futCardReveal!.isGk,
+                      isWomen: reveal.futCardReveal!.isWomen,
+                      nation: reveal.futCardReveal!.nation,
+                      nationFlagUrl: reveal.futCardReveal!.nationFlagUrl,
+                      basePoints: 8,
+                      maxSpeedBonus: 0,
+                    }
+                  }
+                  reveal={reveal.futCardReveal}
                   compact={true}
                   isCorrect={myRevealResult?.isCorrect}
                 />

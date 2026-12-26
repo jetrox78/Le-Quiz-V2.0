@@ -36,6 +36,19 @@ export const MAP_COUNTRY_CATEGORY = 'Carte du monde';
 export const MAP_FRANCE_CATEGORY = 'Villes de France';
 export const COUNTRY_SHAPE_CATEGORY = 'Devine le pays (forme)';
 export const FOOTBALL_CLUBS_CATEGORY = 'Qui suis-je ? (Foot)';
+export const FUT_CARD_CATEGORY = 'Carte FUT (FC 27)';
+
+export function isFutCardQuestion(
+  q:
+    | { category?: string; futPlayerId?: number; futCardClues?: FutCardClues }
+    | null
+    | undefined,
+): boolean {
+  if (!q) return false;
+  if (q.category === FUT_CARD_CATEGORY) return true;
+  if (typeof q.futPlayerId === 'number' && q.futPlayerId > 0) return true;
+  return Boolean(q.futCardClues);
+}
 
 export function isFootballClubsQuestion(prompt: string): boolean {
   const normalized = prompt
@@ -173,7 +186,7 @@ export const THEME_GROUPS: ThemeGroup[] = [
   {
     id: 'Sport',
     label: 'Sport',
-    categories: ['Sport', 'Football', FOOTBALL_CLUBS_CATEGORY],
+    categories: ['Sport', 'Football', FOOTBALL_CLUBS_CATEGORY, FUT_CARD_CATEGORY],
   },
   {
     id: 'Thématiques',
@@ -212,6 +225,7 @@ export const CATEGORY_EMOJIS: Record<string, string> = {
   Sport: '🏅',
   Football: '⚽',
   [FOOTBALL_CLUBS_CATEGORY]: '👕',
+  [FUT_CARD_CATEGORY]: '🟨',
   Cuisine: '🍽️',
   Animaux: '🐾',
   Drapeaux: '🚩',
@@ -237,6 +251,7 @@ export const NEW_CATEGORIES = new Set<string>([
   MAP_COUNTRY_CATEGORY,
   MAP_FRANCE_CATEGORY,
   COUNTRY_SHAPE_CATEGORY,
+  FUT_CARD_CATEGORY,
   MATH_CATEGORY,
   'Blindtest V2 (Bêta)',
   ORDER_GENERAL_CATEGORY,
@@ -576,12 +591,63 @@ export interface QuizQuestion {
   mapTargetLng?: number;
   mapToleranceKm?: number;
   shapeCountryId?: string;
+  futPlayerId?: number;
   disableTypoTolerance?: boolean;
   explanation?: string;
   explanationMediaType?: MediaType;
   explanationMediaUrl?: string;
   author?: string;
   isRavus?: boolean;
+}
+
+export type FutRevealKey = 'pos' | 'league' | 's0' | 's1' | 's2' | 's3' | 's4' | 's5';
+
+export const FUT_REVEAL_KEYS: readonly FutRevealKey[] = [
+  'pos',
+  'league',
+  's0',
+  's1',
+  's2',
+  's3',
+  's4',
+  's5',
+];
+
+export const FUT_HINT_PENALTY_PER_REVEAL = 1;
+export const FUT_MIN_CORRECT_BASE_POINTS = 2;
+
+export interface FutCardClues {
+  ovr: number;
+  isGk: boolean;
+  isWomen: boolean;
+  nation: string;
+  nationFlagUrl: string;
+  basePoints: number;
+  maxSpeedBonus: number;
+}
+
+export interface FutCardReveal {
+  ovr: number;
+  pos: string;
+  isGk: boolean;
+  isWomen: boolean;
+  stats: [number, number, number, number, number, number];
+  nation: string;
+  nationFlagUrl: string;
+  league: string;
+  name: string;
+  club: string;
+  clubLogoUrl: string;
+  avatarUrl: string;
+}
+
+export interface FutHintRevealAck {
+  ok: boolean;
+  key?: FutRevealKey;
+  value?: string | number;
+  revealedCount?: number;
+  penalty?: number;
+  remainingBasePoints?: number;
 }
 
 export interface RoomSettings {
@@ -648,6 +714,7 @@ export interface SanitizedQuestion {
   mapKind?: 'world' | 'france';
   mapToleranceKm?: number;
   shapeCountryId?: string;
+  futCardClues?: FutCardClues;
   author?: string;
 }
 
@@ -702,6 +769,7 @@ export interface RevealPayload {
   mapTargetLng?: number;
   mapToleranceKm?: number;
   shapeCountryId?: string;
+  futCardReveal?: FutCardReveal;
   playerResults: PlayerRoundResult[];
   totalResultsCount?: number;
   correctResultsCount?: number;

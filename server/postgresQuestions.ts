@@ -4,6 +4,7 @@ import { deriveShortIdFromSeed, normalizeShortId } from '../src/shared/shortId.t
 import {
   COUNTRY_SHAPE_CATEGORY,
   FOOTBALL_CLUBS_CATEGORY,
+  FUT_CARD_CATEGORY,
   GUESS_LANGUAGE_CATEGORY,
   HISTORY_ORDER_CATEGORY,
   MAP_COUNTRY_CATEGORY,
@@ -62,6 +63,9 @@ const SLUG_CATEGORY_MAP: Record<string, { category: string; theme: string }> = {
   football: { category: 'Football', theme: 'Sport' },
   footballclubs: { category: FOOTBALL_CLUBS_CATEGORY, theme: 'Sport' },
   quisuisjefoot: { category: FOOTBALL_CLUBS_CATEGORY, theme: 'Sport' },
+  cartefut: { category: FUT_CARD_CATEGORY, theme: 'Sport' },
+  cartefutfc27: { category: FUT_CARD_CATEGORY, theme: 'Sport' },
+  fut27: { category: FUT_CARD_CATEGORY, theme: 'Sport' },
   cuisine: { category: 'Cuisine', theme: 'Thématiques' },
   animaux: { category: 'Animaux', theme: 'Thématiques' },
   drapeaux: { category: 'Drapeaux', theme: 'Thématiques' },
@@ -609,6 +613,12 @@ function mapQuizContentItem(
       ? raw['shapeCountryId'].trim()
       : undefined;
 
+  const rawFutPlayerId = raw['futPlayerId'];
+  const futPlayerId =
+    typeof rawFutPlayerId === 'number' && Number.isInteger(rawFutPlayerId) && rawFutPlayerId > 0
+      ? rawFutPlayerId
+      : undefined;
+
   return {
     id,
     shortId,
@@ -622,6 +632,7 @@ function mapQuizContentItem(
     acceptedAnswers: accepted,
     correctAnswerDisplay: fallbackDisplay || accepted[0],
     shapeCountryId,
+    futPlayerId,
     disableTypoTolerance: disableTypoTolerance || undefined,
     explanation,
     explanationMediaType,

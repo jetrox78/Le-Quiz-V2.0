@@ -75,6 +75,7 @@ import {
   updateReportRecord,
   seedDefaultCountryShapeQuestionsIfNeeded,
   seedDefaultFranceMapQuestionsIfNeeded,
+  seedDefaultFutCardQuestionsIfNeeded,
   seedDefaultGuessLanguageQuestionsIfNeeded,
   seedDefaultHistoryOrderQuestionsIfNeeded,
   seedDefaultMapQuestionsIfNeeded,
@@ -119,6 +120,15 @@ import {
 } from './server/deezerService.ts';
 import { COUNTRY_NAMES_FR_BY_ID } from './src/shared/countryNamesFr.ts';
 import { COUNTRY_SHAPE_QUESTIONS } from './src/shared/countryShapeQuestions.ts';
+import {
+  FUT_CARD_QUESTIONS,
+  computeFutBasePointsAfterPenalty,
+  getFutCardCluesById,
+  getFutCardRevealById,
+  getFutHintValue,
+  getFutPlayerById,
+  isValidFutRevealKey,
+} from './src/shared/futCardQuestions.ts';
 import { PROTOTYPE_QUESTIONS } from './src/shared/prototypeQuestions.ts';
 import { MAP_QUESTIONS } from './src/shared/mapQuestions.ts';
 import {
@@ -140,6 +150,7 @@ import {
   ALL_DIFFICULTIES,
   BUG_REPORT_CATEGORIES,
   COUNTRY_SHAPE_CATEGORY,
+  FUT_CARD_CATEGORY,
   MAP_COUNTRY_CATEGORY,
   MAP_FRANCE_CATEGORY,
   ORDER_MUSIC_CATEGORY,
@@ -154,6 +165,8 @@ import type {
   ChatMessage,
   FastestResponderInfo,
   FreeTextTolerance,
+  FutHintRevealAck,
+  FutRevealKey,
   GameHistoryPlayerEntry,
   GameHistoryRecord,
   LobbyPresencePayload,
@@ -359,6 +372,7 @@ interface InternalPlayer extends PlayerInfo {
   pendingFreeDraft?: { questionId: string; text: string };
   pendingOrderDraft?: { questionId: string; orderedIds: string[] };
   pendingMapDraft?: { questionId: string; lat: number; lng: number };
+  futRevealed?: { questionId: string; keys: FutRevealKey[] };
   disconnectTimer?: ReturnType<typeof setTimeout>;
   lastSentMeSnapshot?: PlayerInfo;
 }
@@ -517,6 +531,9 @@ function getGlobalQuestionBank(): QuizQuestion[] {
   if (!postgresQuestions.some((q) => q.category === COUNTRY_SHAPE_CATEGORY)) {
     extraDefaults.push(...COUNTRY_SHAPE_QUESTIONS);
   }
+  if (!postgresQuestions.some((q) => q.category === FUT_CARD_CATEGORY)) {
+    extraDefaults.push(...FUT_CARD_QUESTIONS);
+  }
   if (extraDefaults.length === 0) {
     return postgresQuestions;
   }
@@ -596,7 +613,20 @@ function filterQuestionsBySettings(
   });
 }
 
-function sanitizeQuestion(q: QuizQuestion): SanitizedQuestion {
+function getFutBasePointsForDifficulty(difficulty?: QuestionDifficulty): number {
+  const d = normalizeQuestionDifficulty(difficulty);
+  if (d === 'facile') return 7;
+  if (d === 'difficile') return 10;
+  return 8;
+}
+
+function getFutPenaltyForPlayer(player: InternalPlayer, question: QuizQuestion): number {
+  if (!question.futPlayerId) return 0;
+  if (!player.futRevealed || player.futRevealed.questionId !== question.id) return 0;
+  return player.futRevealed.keys.length;
+}
+
+function sanitizeQuestion(q: QuizQuestion, speedBonusEnabled = true): SanitizedQuestion {
   return {
     id: q.id,
     shortId: q.shortId ?? deriveShortIdFromSeed(q.id),
@@ -627,6 +657,13 @@ function sanitizeQuestion(q: QuizQuestion): SanitizedQuestion {
         ? getFranceToleranceKm(q.mapToleranceKm, q.difficulty)
         : undefined,
     shapeCountryId: q.shapeCountryId,
+    futCardClues: q.futPlayerId
+      ? getFutCardCluesById(
+          q.futPlayerId,
+          getFutBasePointsForDifficulty(q.difficulty),
+          speedBonusEnabled ? 3 : 0,
+        )
+      : undefined,
     author: q.author,
   };
 }
@@ -1188,7 +1225,7 @@ function buildRoomState(
   const activeQuestion =
     (room.phase === 'QUESTION' || (full && room.phase === 'REVEAL')) &&
     room.deck[room.currentQuestionIndex]
-      ? sanitizeQuestion(room.deck[room.currentQuestionIndex])
+      ? sanitizeQuestion(room.deck[room.currentQuestionIndex], room.settings.speedBonus)
       : undefined;
 
   const sortedAll = getSortedRoomPlayers(room);
@@ -1482,6 +1519,7 @@ async function startServer() {
   const seededMap = await seedDefaultMapQuestionsIfNeeded();
   const seededFranceMap = await seedDefaultFranceMapQuestionsIfNeeded();
   const seededCountryShape = await seedDefaultCountryShapeQuestionsIfNeeded();
+  const seededFutCards = await seedDefaultFutCardQuestionsIfNeeded();
   const seededHistoryOrder = await seedDefaultHistoryOrderQuestionsIfNeeded();
   const backfilledIds = await ensurePostgresQuestionIds();
   const movedFootballClubs = await migrateFootballClubsQuestionsInPostgres();
@@ -1505,6 +1543,9 @@ async function startServer() {
   }
   if (seededCountryShape) {
     console.log('[postgres] Seeded default "Devine le pays (forme)" questions');
+  }
+  if (seededFutCards) {
+    console.log('[postgres] Seeded default "Carte FUT (FC 27)" questions');
   }
   if (seededHistoryOrder) {
     console.log('[postgres] Seeded default "Replace l\'Histoire" questions');
@@ -4960,11 +5001,15 @@ async function startServer() {
     speedBonusEnabled: boolean,
     speedRatio: number,
     difficulty?: QuestionDifficulty,
+    hintPenalty = 0,
   ): number {
     if (!isCorrect) return 0;
     const clamped = Math.max(0, Math.min(1, speedRatio));
     const speedPts = speedBonusEnabled ? Math.round(MAX_SPEED_BONUS_POINTS * clamped) : 0;
-    return getDifficultyBasePoints(difficulty) + speedPts;
+    const rawBase = getDifficultyBasePoints(difficulty);
+    const effectiveBase =
+      hintPenalty > 0 ? computeFutBasePointsAfterPenalty(rawBase, hintPenalty) : rawBase;
+    return effectiveBase + speedPts;
   }
 
   function computeStreakBonus(streak: number): number {
@@ -6147,6 +6192,7 @@ async function startServer() {
       player.pendingFreeDraft = undefined;
       player.pendingOrderDraft = undefined;
       player.pendingMapDraft = undefined;
+      player.futRevealed = undefined;
       if (player.lastSentMeSnapshot) {
         player.lastSentMeSnapshot.hasAnsweredCurrent = false;
         player.lastSentMeSnapshot.lastDelta = 0;
@@ -6200,7 +6246,7 @@ async function startServer() {
       countdownEndsAt: null,
       questionStartedAt: room.questionStartedAt,
       questionEndsAt: room.questionEndsAt,
-      currentQuestion: sanitizeQuestion(activeQ),
+      currentQuestion: sanitizeQuestion(activeQ, room.settings.speedBonus),
       canSkipQuestion,
       reveal: null,
       answeredPlayersCount: 0,
@@ -6267,6 +6313,7 @@ async function startServer() {
           room.settings.speedBonus,
           speedRatio,
           question.difficulty,
+          getFutPenaltyForPlayer(player, question),
         );
         room.submissions.set(player.id, {
           freeText: answerText,
@@ -6357,6 +6404,7 @@ async function startServer() {
         player.pendingFreeDraft = undefined;
         player.pendingOrderDraft = undefined;
         player.pendingMapDraft = undefined;
+        player.futRevealed = undefined;
       }
     }
 
@@ -6521,6 +6569,12 @@ async function startServer() {
             : {}
         : {}),
       ...(question.shapeCountryId ? { shapeCountryId: question.shapeCountryId } : {}),
+      ...(question.futPlayerId
+        ? (() => {
+            const futCardReveal = getFutCardRevealById(question.futPlayerId);
+            return futCardReveal ? { futCardReveal } : {};
+          })()
+        : {}),
       playerResults,
       totalResultsCount: allResults.length,
       correctResultsCount,
@@ -8066,6 +8120,54 @@ async function startServer() {
     );
 
     socket.on(
+      'game:revealFutHint',
+      (
+        payload: { questionId?: string; key?: string },
+        ack?: (res: FutHintRevealAck) => void,
+      ) => {
+        const respond = (res: FutHintRevealAck) => {
+          if (typeof ack === 'function') ack(res);
+        };
+        if (!currentRoomCode || !currentPlayerId) return respond({ ok: false });
+        const room = rooms.get(currentRoomCode);
+        if (!room || room.phase !== 'QUESTION') return respond({ ok: false });
+        const player = room.players.get(currentPlayerId);
+        if (!player || room.submissions.has(player.id)) return respond({ ok: false });
+        const question = room.deck[room.currentQuestionIndex];
+        if (
+          !question ||
+          !question.futPlayerId ||
+          question.id !== payload?.questionId ||
+          !isValidFutRevealKey(payload?.key)
+        ) {
+          return respond({ ok: false });
+        }
+        const futPlayer = getFutPlayerById(question.futPlayerId);
+        if (!futPlayer) return respond({ ok: false });
+
+        if (!player.futRevealed || player.futRevealed.questionId !== question.id) {
+          player.futRevealed = { questionId: question.id, keys: [] };
+        }
+        if (!player.futRevealed.keys.includes(payload.key)) {
+          player.futRevealed.keys.push(payload.key);
+        }
+        const revealedCount = player.futRevealed.keys.length;
+        const basePoints = getFutBasePointsForDifficulty(question.difficulty);
+        const remainingBasePoints = computeFutBasePointsAfterPenalty(basePoints, revealedCount);
+        const penalty = Math.max(0, basePoints - remainingBasePoints);
+
+        respond({
+          ok: true,
+          key: payload.key,
+          value: getFutHintValue(futPlayer, payload.key),
+          revealedCount,
+          penalty,
+          remainingBasePoints,
+        });
+      },
+    );
+
+    socket.on(
       'game:submitAnswer',
       ({
         optionIndex,
@@ -8201,6 +8303,7 @@ async function startServer() {
             room.settings.speedBonus,
             speedRatio,
             question.difficulty,
+            getFutPenaltyForPlayer(player, question),
           );
 
           room.submissions.set(player.id, {

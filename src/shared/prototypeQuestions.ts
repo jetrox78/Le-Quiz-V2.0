@@ -5,6 +5,7 @@ import { MATH_QUESTIONS } from './mathQuestions.ts';
 import { MAP_QUESTIONS } from './mapQuestions.ts';
 import { FRANCE_MAP_QUESTIONS } from './franceCities.ts';
 import { COUNTRY_SHAPE_QUESTIONS } from './countryShapeQuestions.ts';
+import { FUT_CARD_QUESTIONS } from './futCardQuestions.ts';
 import { HISTORY_ORDER_QUESTIONS } from './historyOrderQuestions.ts';
 
 export const PROTOTYPE_QUESTIONS: QuizQuestion[] = [
@@ -450,5 +451,6 @@ export const PROTOTYPE_QUESTIONS: QuizQuestion[] = [
   ...MAP_QUESTIONS,
   ...FRANCE_MAP_QUESTIONS,
   ...COUNTRY_SHAPE_QUESTIONS,
+  ...FUT_CARD_QUESTIONS,
   ...HISTORY_ORDER_QUESTIONS,
 ];

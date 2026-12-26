@@ -26,6 +26,7 @@ import {
   ALL_DIFFICULTIES,
   BLINDTEST_V2_GENRES,
   COUNTRY_SHAPE_CATEGORY,
+  FUT_CARD_CATEGORY,
   GUESS_LANGUAGE_CATEGORY,
   HISTORY_ORDER_CATEGORY,
   isBetaCategory,
@@ -831,7 +832,9 @@ export function LobbySettingsView({
                 ? "Range dans l'ordre"
                 : cat === COUNTRY_SHAPE_CATEGORY
                   ? 'Devine le pays'
-                  : cat;
+                  : cat === FUT_CARD_CATEGORY
+                    ? 'Carte FUT'
+                    : cat;
 
             const subtitleLabel = isDisabledForMode
               ? 'Mode Normal uniquement'
@@ -839,7 +842,9 @@ export function LobbySettingsView({
                 ? `${selectedGenres.size}/${BLINDTEST_V2_GENRES.length} · ${btAnswerLabel}/${btTargetLabel}${isBeta ? ' · Bêta' : ''}`
                 : isOrderMusic
                   ? `${selectedOrderGenres.size}/${BLINDTEST_V2_GENRES.length} · Musique${isBeta ? ' · Bêta' : ''}`
-                  : null;
+                  : cat === FUT_CARD_CATEGORY
+                    ? 'FC 27 · Notes 80+'
+                    : null;
 
             return (
               <div
