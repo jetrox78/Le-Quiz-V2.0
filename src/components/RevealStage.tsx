@@ -456,16 +456,57 @@ export const RevealStage = React.memo(function RevealStage({
   }, [reveal.playerResults, myRevealResult, currentPlayerId, allRevealOpen, revealExtraResults]);
 
   const displayedResponses = useMemo(() => {
-    if (responseFilter === 'correct') {
-      return sortedRevealResults.filter((r) => r.isCorrect);
-    }
+    const base =
+      responseFilter === 'correct'
+        ? sortedRevealResults.filter((r) => r.isCorrect)
+        : responseFilter === 'fastest'
+          ? [...sortedRevealResults]
+              .filter((r) => typeof r.responseTimeMs === 'number')
+              .sort((a, b) => (a.responseTimeMs ?? 999999) - (b.responseTimeMs ?? 999999))
+          : sortedRevealResults;
+
+    // Keep natural ranking order (#1, #2, #3...) instead of pinning "mine" above #1
     if (responseFilter === 'fastest') {
-      return [...sortedRevealResults]
-        .filter((r) => typeof r.responseTimeMs === 'number')
-        .sort((a, b) => (a.responseTimeMs ?? 999999) - (b.responseTimeMs ?? 999999));
+      return base;
     }
-    return sortedRevealResults;
+    return [...base].sort((a, b) => {
+      const aHasTime = typeof a.responseTimeMs === 'number';
+      const bHasTime = typeof b.responseTimeMs === 'number';
+      if (aHasTime !== bHasTime) return aHasTime ? -1 : 1;
+      if (a.isCorrect !== b.isCorrect) return a.isCorrect ? -1 : 1;
+      if (aHasTime && bHasTime && a.responseTimeMs !== b.responseTimeMs) {
+        return a.responseTimeMs! - b.responseTimeMs!;
+      }
+      return b.totalScore - a.totalScore;
+    });
   }, [sortedRevealResults, responseFilter]);
+
+  const { podiumResponses, ledgerResponses, pinnedMyResponse } = useMemo(() => {
+    const canShowPodium =
+      !allRevealOpen &&
+      displayedResponses.length >= 2 &&
+      displayedResponses.slice(0, 2).some((r) => r.isCorrect);
+
+    const podiumCount = canShowPodium
+      ? Math.min(
+          3,
+          displayedResponses.filter((r) => typeof r.responseTimeMs === 'number' || r.isCorrect)
+            .length,
+        )
+      : 0;
+
+    const top = podiumCount >= 2 ? displayedResponses.slice(0, podiumCount) : [];
+    const rest = podiumCount >= 2 ? displayedResponses.slice(podiumCount) : displayedResponses;
+
+    const myEntry = displayedResponses.find((r) => r.playerId === currentPlayerId) ?? null;
+    const isMyEntryInTop = myEntry ? top.some((r) => r.playerId === myEntry.playerId) : false;
+
+    return {
+      podiumResponses: top,
+      ledgerResponses: rest,
+      pinnedMyResponse: myEntry && !isMyEntryInTop && top.length > 0 ? myEntry : null,
+    };
+  }, [displayedResponses, allRevealOpen, currentPlayerId]);
 
   const totalQcmVotes = useMemo(() => {
     if (!reveal.optionCounts) return 0;
@@ -1461,29 +1502,37 @@ export const RevealStage = React.memo(function RevealStage({
         </div>
       )}
 
-      {/* BAND 3: Unified Player Responses Ledger (Clean, Scannable, Zero Cyan Clutter) */}
+      {/* BAND 3: Express Top 3 Podium + Aligned Round Ledger */}
       <div className="p-4 sm:p-5">
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-2.5">
-          <div className="flex flex-wrap items-center gap-3">
-            <div className="flex items-center gap-2">
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.08] pb-3.5">
+          <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
+            <h3 className="flex items-center gap-2 font-display text-base font-bold text-white sm:text-lg">
               <Users
                 className={`h-4 w-4 shrink-0 ${
                   isStreamerMode ? 'text-[#C49BFF]' : 'text-amber-400'
                 }`}
               />
-              <h3 className="font-display text-sm font-bold text-white sm:text-base">
-                {isStreamerMode ? 'Top du chat' : 'Réponses de la manche'}
-              </h3>
-              <span className="font-mono text-xs tabular-nums text-slate-400">
-                {totalResultsCount}
-              </span>
-            </div>
+              <span>{isStreamerMode ? 'Top du chat' : 'Réponses de la manche'}</span>
+            </h3>
+            <span className="font-mono text-xs tabular-nums text-slate-400">
+              {totalResultsCount} {totalResultsCount > 1 ? 'réponses' : 'réponse'}
+              {totalResultsCount > 0 && (
+                <>
+                  <span aria-hidden="true" className="mx-1.5 text-slate-600">
+                    ·
+                  </span>
+                  <span className="text-emerald-400/90">{correctRatePct}% juste</span>
+                </>
+              )}
+            </span>
+          </div>
 
+          <div className="flex flex-wrap items-center gap-2">
             {sortedRevealResults.length > 1 && (
               <div
                 role="tablist"
                 aria-label="Filtrer les réponses"
-                className="inline-flex items-center gap-1 rounded-lg border border-white/[0.08] bg-[#070A12] p-1"
+                className="inline-flex items-center gap-0.5 rounded-lg border border-white/[0.08] bg-[#070A12] p-1"
               >
                 {(
                   [
@@ -1500,7 +1549,7 @@ export const RevealStage = React.memo(function RevealStage({
                       role="tab"
                       aria-selected={isActive}
                       onClick={() => setResponseFilter(f.id)}
-                      className={`relative min-h-[38px] rounded-md px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer sm:min-h-0 sm:px-2.5 sm:py-1 ${
+                      className={`relative min-h-[36px] rounded-md px-3 py-1 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer sm:min-h-0 sm:px-2.5 sm:py-1 ${
                         isActive ? 'text-white' : 'text-slate-400 hover:text-slate-200'
                       }`}
                     >
@@ -1508,8 +1557,10 @@ export const RevealStage = React.memo(function RevealStage({
                         <motion.span
                           layoutId={`reveal-resp-filter-${reveal.questionId}`}
                           transition={{ type: 'spring', stiffness: 480, damping: 36 }}
-                          className={`absolute inset-0 rounded-md ${
-                            isStreamerMode ? 'bg-[#772CE8]/40' : 'bg-amber-400/18'
+                          className={`absolute inset-0 rounded-md border ${
+                            isStreamerMode
+                              ? 'border-[#A970FF]/35 bg-[#772CE8]/35'
+                              : 'border-amber-400/30 bg-amber-400/15'
                           }`}
                         />
                       )}
@@ -1519,33 +1570,33 @@ export const RevealStage = React.memo(function RevealStage({
                 })}
               </div>
             )}
-          </div>
 
-          {isHost &&
-            question.answerMode === 'free' &&
-            onListRevealResults &&
-            totalResultsCount > reveal.playerResults.length &&
-            !allRevealOpen && (
-              <button
-                type="button"
-                disabled={loadingRevealExtra}
-                onClick={() =>
-                  void fetchRevealResultsPage({ search: '', offset: 0, append: false })
-                }
-                className="inline-flex min-h-[42px] items-center gap-1.5 rounded-lg border border-amber-400/30 bg-amber-400/10 px-3 py-1.5 text-xs font-semibold text-amber-200 transition-colors hover:bg-amber-400/18 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50 sm:min-h-[34px] sm:py-1"
-              >
-                <Search className="h-3.5 w-3.5" />
-                <span>
-                  {loadingRevealExtra
-                    ? 'Chargement...'
-                    : `Inspecter les ${totalResultsCount} réponses`}
-                </span>
-              </button>
-            )}
+            {isHost &&
+              question.answerMode === 'free' &&
+              onListRevealResults &&
+              totalResultsCount > reveal.playerResults.length &&
+              !allRevealOpen && (
+                <button
+                  type="button"
+                  disabled={loadingRevealExtra}
+                  onClick={() =>
+                    void fetchRevealResultsPage({ search: '', offset: 0, append: false })
+                  }
+                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-amber-400/30 bg-amber-400/10 px-3 py-1.5 text-xs font-semibold text-amber-200 transition-colors hover:bg-amber-400/18 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50 sm:min-h-[32px] sm:py-1"
+                >
+                  <Search className="h-3.5 w-3.5" />
+                  <span>
+                    {loadingRevealExtra
+                      ? 'Chargement...'
+                      : `Inspecter (${totalResultsCount})`}
+                  </span>
+                </button>
+              )}
+          </div>
         </div>
 
         {allRevealOpen && isHost && question.answerMode === 'free' && (
-          <div className="mb-3 flex w-full flex-wrap items-center gap-2 rounded-xl border border-white/10 bg-[#070A12] p-2">
+          <div className="mb-4 flex w-full flex-wrap items-center gap-2 border-b border-white/[0.08] pb-3">
             <div className="relative min-w-[180px] flex-1">
               <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
               <input
@@ -1591,190 +1642,536 @@ export const RevealStage = React.memo(function RevealStage({
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
-              className="rounded-xl border border-white/[0.06] bg-[#070A12]/70 py-6 text-center text-xs text-slate-400"
+              className="py-8 text-center text-xs text-slate-400"
             >
               Aucune réponse dans cette vue.
             </motion.p>
           ) : (
             <motion.div
-              key={`resp-list-${responseFilter}`}
-              initial={prefersReducedMotion ? false : { opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              transition={{ duration: 0.14 }}
-              className="overflow-hidden rounded-xl border border-white/[0.08] bg-[#070A12]"
+              key={`resp-list-${responseFilter}-${allRevealOpen ? 'search' : 'std'}`}
+              initial={prefersReducedMotion ? false : { opacity: 0, y: 4 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -2 }}
+              transition={{ duration: 0.16, ease: EASE_OUT_EXPO }}
+              className="space-y-4"
             >
-              <ul className="max-h-[260px] divide-y divide-white/[0.06] overflow-y-auto sm:max-h-[300px]">
-                {displayedResponses.map((res, idx) => {
-                  const isMe = res.playerId === currentPlayerId;
-                  const speedRank = speedRankMap.get(res.playerId);
-                  const hasTime = typeof res.responseTimeMs === 'number';
-                  const speedRatio = hasTime
-                    ? Math.max(0.06, Math.min(1, 1 - res.responseTimeMs! / maxQuestionMs))
-                    : 0;
-                  const avatarSrc =
-                    res.avatarUrl ||
-                    (res.twitchLogin ? getFallbackAvatarSrc(res.twitchLogin) : null);
+              {/* Express Top 3 Podium Cards */}
+              {podiumResponses.length >= 2 && (
+                <div
+                  className={`grid grid-cols-1 gap-2.5 ${
+                    podiumResponses.length === 2 ? 'sm:grid-cols-2' : 'sm:grid-cols-3'
+                  }`}
+                >
+                  {podiumResponses.map((res, idx) => {
+                    const isMe = res.playerId === currentPlayerId;
+                    const rank = speedRankMap.get(res.playerId) ?? idx + 1;
+                    const hasTime = typeof res.responseTimeMs === 'number';
+                    const speedRatio = hasTime
+                      ? Math.max(0.08, Math.min(1, 1 - res.responseTimeMs! / maxQuestionMs))
+                      : 0;
+                    const avatarSrc =
+                      res.avatarUrl ||
+                      (res.twitchLogin ? getFallbackAvatarSrc(res.twitchLogin) : null);
 
-                  const rankTextClass =
-                    speedRank === 1 && res.isCorrect
-                      ? 'text-[#F6DE9D]'
-                      : speedRank === 2 && res.isCorrect
+                    const isFirst = idx === 0 && res.isCorrect;
+                    const isSecond = idx === 1 && res.isCorrect;
+                    const isThird = idx === 2 && res.isCorrect;
+
+                    const topEdgeClass = isFirst
+                      ? 'bg-[#ECCE82]'
+                      : isSecond
+                        ? 'bg-slate-300'
+                        : isThird
+                          ? 'bg-amber-600'
+                          : res.isCorrect
+                            ? isStreamerMode
+                              ? 'bg-[#A970FF]'
+                              : 'bg-emerald-400/70'
+                            : 'bg-rose-400/60';
+
+                    const rankColorClass = isFirst
+                      ? 'text-[#ECCE82]'
+                      : isSecond
                         ? 'text-slate-200'
-                        : speedRank === 3 && res.isCorrect
+                        : isThird
                           ? 'text-amber-500'
-                          : 'text-slate-500';
+                          : res.isCorrect
+                            ? 'text-emerald-400'
+                            : 'text-rose-400';
 
-                  return (
-                    <motion.li
-                      key={res.playerId}
-                      initial={prefersReducedMotion ? false : { opacity: 0, x: -6 }}
-                      animate={{ opacity: 1, x: 0 }}
-                      transition={{
-                        duration: 0.18,
-                        delay: prefersReducedMotion ? 0 : Math.min(idx, 10) * 0.025,
-                        ease: EASE_OUT_EXPO,
-                      }}
-                      className={`relative flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 overflow-hidden px-3 py-2.5 text-xs transition-colors sm:flex-nowrap sm:gap-x-2.5 sm:px-4 sm:text-sm ${
-                        isMe
-                          ? isStreamerMode
-                            ? 'bg-[#9146FF]/[0.14]'
-                            : 'bg-amber-400/[0.09]'
-                          : 'hover:bg-white/[0.02]'
-                      }`}
-                    >
-                      {/* Subtle bottom speed hairline for correct answers */}
-                      {hasTime && res.isCorrect && (
+                    const barFillClass = isFirst
+                      ? 'bg-[#ECCE82]'
+                      : isSecond
+                        ? 'bg-slate-300'
+                        : isThird
+                          ? 'bg-amber-500'
+                          : res.isCorrect
+                            ? isStreamerMode
+                              ? 'bg-[#A970FF]'
+                              : 'bg-emerald-400'
+                            : 'bg-rose-400/60';
+
+                    return (
+                      <motion.div
+                        key={res.playerId}
+                        initial={prefersReducedMotion ? false : { opacity: 0, y: 8 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        transition={{
+                          duration: 0.22,
+                          delay: prefersReducedMotion ? 0 : idx * 0.045,
+                          ease: EASE_OUT_EXPO,
+                        }}
+                        className={`relative flex flex-col justify-between gap-3 overflow-hidden rounded-xl border p-3.5 transition-colors ${
+                          isMe
+                            ? isStreamerMode
+                              ? 'border-[#A970FF]/40 bg-[#181228]'
+                              : 'border-amber-400/35 bg-[#19150E]'
+                            : 'border-white/[0.08] bg-[#0C101B]'
+                        }`}
+                      >
                         <div
                           aria-hidden="true"
-                          style={{ transform: `scaleX(${speedRatio})`, transformOrigin: 'left' }}
-                          className={`pointer-events-none absolute inset-x-0 bottom-0 h-[1.5px] opacity-65 ${
-                            speedRank === 1
-                              ? 'bg-[#ECCE82]'
-                              : isStreamerMode
-                                ? 'bg-[#A970FF]'
-                                : 'bg-emerald-400'
-                          }`}
+                          className={`pointer-events-none absolute inset-x-0 top-0 h-[2px] ${topEdgeClass}`}
                         />
-                      )}
 
-                      <div className="relative z-10 flex min-w-0 flex-1 items-center gap-2 sm:gap-2.5">
-                        <span
-                          className={`w-6 shrink-0 text-center font-mono text-[11px] font-extrabold tabular-nums ${rankTextClass}`}
-                        >
-                          {speedRank ? `#${speedRank}` : '—'}
-                        </span>
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="flex min-w-0 items-center gap-2.5">
+                            {avatarSrc ? (
+                              <img
+                                src={avatarSrc}
+                                alt=""
+                                decoding="async"
+                                referrerPolicy="no-referrer"
+                                onError={(e) => {
+                                  if (e.currentTarget.dataset.fallback) {
+                                    e.currentTarget.style.display = 'none';
+                                    return;
+                                  }
+                                  e.currentTarget.dataset.fallback = '1';
+                                  e.currentTarget.src = getFallbackAvatarSrc(
+                                    res.twitchLogin || res.nickname,
+                                  );
+                                }}
+                                className={`h-9 w-9 shrink-0 rounded-lg border object-cover ${
+                                  isFirst ? 'border-[#ECCE82]/50' : 'border-white/10'
+                                }`}
+                              />
+                            ) : (
+                              <span
+                                aria-hidden="true"
+                                className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border font-display text-xs font-extrabold ${
+                                  isFirst
+                                    ? 'border-[#ECCE82]/40 bg-[#ECCE82]/10 text-[#F6DE9D]'
+                                    : isSecond
+                                      ? 'border-slate-300/30 bg-slate-300/10 text-slate-200'
+                                      : isThird
+                                        ? 'border-amber-600/40 bg-amber-600/10 text-amber-400'
+                                        : 'border-white/10 bg-white/[0.04] text-slate-300'
+                                }`}
+                              >
+                                {getInitials(res.nickname)}
+                              </span>
+                            )}
 
-                        {avatarSrc ? (
-                          <img
-                            src={avatarSrc}
-                            alt=""
-                            decoding="async"
-                            referrerPolicy="no-referrer"
-                            onError={(e) => {
-                              if (e.currentTarget.dataset.fallback) {
-                                e.currentTarget.style.display = 'none';
-                                return;
-                              }
-                              e.currentTarget.dataset.fallback = '1';
-                              e.currentTarget.src = getFallbackAvatarSrc(
-                                res.twitchLogin || res.nickname,
-                              );
-                            }}
-                            className="h-6 w-6 shrink-0 rounded-lg border border-white/10 object-cover"
-                          />
-                        ) : (
-                          <span
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5">
+                                <span className="truncate font-display text-sm font-bold text-white">
+                                  {res.nickname}
+                                </span>
+                                {isMe && (
+                                  <span
+                                    className={`shrink-0 text-[11px] font-semibold ${
+                                      isStreamerMode ? 'text-[#C49BFF]' : 'text-amber-300'
+                                    }`}
+                                  >
+                                    · Vous
+                                  </span>
+                                )}
+                              </div>
+                              <p className="mt-0.5 flex items-center gap-1 truncate text-xs text-slate-400">
+                                {res.isCorrect ? (
+                                  <Check className="h-3 w-3 shrink-0 text-emerald-400" />
+                                ) : (
+                                  <X className="h-3 w-3 shrink-0 text-rose-400" />
+                                )}
+                                <span className="truncate">{res.answerText}</span>
+                              </p>
+                            </div>
+                          </div>
+
+                          <div className="flex shrink-0 flex-col items-end">
+                            <span
+                              className={`font-display text-lg font-extrabold leading-none tabular-nums ${rankColorClass}`}
+                            >
+                              #{rank}
+                            </span>
+                            <span
+                              className={`mt-1 font-mono text-[11px] font-bold tabular-nums ${
+                                res.isCorrect ? 'text-emerald-400' : 'text-slate-500'
+                              }`}
+                            >
+                              +{res.pointsEarned}
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-2.5 pt-0.5">
+                          <div
                             aria-hidden="true"
-                            className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-lg border font-display text-[10px] font-extrabold ${
-                              isMe
-                                ? isStreamerMode
-                                  ? 'border-[#A970FF]/40 bg-[#9146FF]/18 text-[#E2CEFF]'
-                                  : 'border-amber-400/35 bg-amber-400/12 text-amber-200'
-                                : 'border-white/10 bg-white/[0.04] text-slate-300'
-                            }`}
+                            className="h-1 flex-1 overflow-hidden rounded-full bg-white/[0.07]"
                           >
-                            {getInitials(res.nickname)}
+                            <div
+                              style={{
+                                transform: `scaleX(${speedRatio})`,
+                                transformOrigin: 'left',
+                              }}
+                              className={`h-full w-full ${barFillClass}`}
+                            />
+                          </div>
+                          <span className="shrink-0 font-mono text-xs font-bold tabular-nums text-slate-200">
+                            {formatChrono(res.responseTimeMs)}
                           </span>
-                        )}
+                          {isHost && question.answerMode === 'free' && (
+                            <button
+                              type="button"
+                              onClick={() => onOverrideAnswer(res.playerId, !res.isCorrect)}
+                              className={`min-h-[30px] rounded-md border px-2 py-0.5 text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                                res.isCorrect
+                                  ? 'border-white/12 bg-white/[0.04] text-slate-300 hover:border-rose-400/45 hover:text-rose-300'
+                                  : 'border-emerald-400/35 bg-emerald-400/10 text-emerald-300 hover:bg-emerald-400/20'
+                              }`}
+                            >
+                              {res.isCorrect ? 'Annuler' : 'Accepter'}
+                            </button>
+                          )}
+                        </div>
+                      </motion.div>
+                    );
+                  })}
+                </div>
+              )}
 
-                        {res.isCorrect ? (
-                          <Check className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
-                        ) : (
-                          <X className="h-3.5 w-3.5 shrink-0 text-rose-400" />
-                        )}
+              {/* Dedicated Current Player Summary Strip (when outside Top 3) */}
+              {pinnedMyResponse && (() => {
+                const myRank = speedRankMap.get(pinnedMyResponse.playerId);
+                const myAvatarSrc =
+                  pinnedMyResponse.avatarUrl ||
+                  (pinnedMyResponse.twitchLogin
+                    ? getFallbackAvatarSrc(pinnedMyResponse.twitchLogin)
+                    : null);
 
+                return (
+                  <div
+                    className={`flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-xl border px-3.5 py-2.5 text-xs sm:flex-nowrap sm:text-sm ${
+                      isStreamerMode
+                        ? 'border-[#A970FF]/35 bg-[#772CE8]/[0.12]'
+                        : 'border-amber-400/30 bg-amber-400/[0.08]'
+                    }`}
+                  >
+                    <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                      <span
+                        className={`w-8 shrink-0 font-mono text-xs font-extrabold tabular-nums ${
+                          isStreamerMode ? 'text-[#D6B8FF]' : 'text-amber-300'
+                        }`}
+                      >
+                        {myRank ? `#${myRank}` : '—'}
+                      </span>
+                      {myAvatarSrc ? (
+                        <img
+                          src={myAvatarSrc}
+                          alt=""
+                          decoding="async"
+                          referrerPolicy="no-referrer"
+                          onError={(e) => {
+                            if (e.currentTarget.dataset.fallback) {
+                              e.currentTarget.style.display = 'none';
+                              return;
+                            }
+                            e.currentTarget.dataset.fallback = '1';
+                            e.currentTarget.src = getFallbackAvatarSrc(
+                              pinnedMyResponse.twitchLogin || pinnedMyResponse.nickname,
+                            );
+                          }}
+                          className="h-7 w-7 shrink-0 rounded-lg border border-white/15 object-cover"
+                        />
+                      ) : (
                         <span
-                          className={`max-w-[110px] shrink-0 truncate font-semibold sm:max-w-[160px] ${
-                            isMe ? 'text-white' : 'text-slate-100'
+                          aria-hidden="true"
+                          className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border font-display text-[10px] font-extrabold ${
+                            isStreamerMode
+                              ? 'border-[#A970FF]/40 bg-[#772CE8]/20 text-[#E2CEFF]'
+                              : 'border-amber-400/40 bg-amber-400/15 text-amber-200'
                           }`}
                         >
-                          {res.nickname}
+                          {getInitials(pinnedMyResponse.nickname)}
                         </span>
-
-                        {isMe && (
-                          <span
-                            className={`shrink-0 text-[11px] font-semibold ${
-                              isStreamerMode ? 'text-[#C49BFF]' : 'text-amber-300'
-                            }`}
-                          >
-                            · Vous
-                          </span>
-                        )}
-
-                        <span aria-hidden="true" className="text-slate-600">
+                      )}
+                      <div className="flex min-w-0 flex-1 items-center gap-2">
+                        <span className="truncate font-semibold text-white">
+                          {pinnedMyResponse.nickname}
+                        </span>
+                        <span
+                          className={`shrink-0 text-[11px] font-semibold ${
+                            isStreamerMode ? 'text-[#C49BFF]' : 'text-amber-300'
+                          }`}
+                        >
+                          · Vous
+                        </span>
+                        <span aria-hidden="true" className="hidden text-slate-600 sm:inline">
                           ·
                         </span>
-
-                        <span
-                          className={`min-w-0 truncate ${
-                            res.isCorrect ? 'text-slate-200' : 'text-slate-400'
-                          }`}
-                        >
-                          {res.answerText}
+                        <span className="hidden min-w-0 items-center gap-1 truncate text-xs text-slate-200 sm:inline-flex">
+                          {pinnedMyResponse.isCorrect ? (
+                            <Check className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                          ) : (
+                            <X className="h-3.5 w-3.5 shrink-0 text-rose-400" />
+                          )}
+                          <span className="truncate">{pinnedMyResponse.answerText}</span>
                         </span>
                       </div>
+                    </div>
 
-                      <div className="relative z-10 ml-auto flex shrink-0 items-center gap-2.5 sm:ml-0 sm:gap-3">
-                        {isHost && question.answerMode === 'free' && (
-                          <button
-                            type="button"
-                            onClick={() => onOverrideAnswer(res.playerId, !res.isCorrect)}
-                            className={`min-h-[40px] rounded-lg border px-2.5 py-1 text-xs font-semibold transition-all active:scale-95 whitespace-nowrap shrink-0 cursor-pointer sm:min-h-[30px] ${
-                              res.isCorrect
-                                ? 'border-white/12 bg-white/[0.04] text-slate-300 hover:border-rose-400/45 hover:text-rose-300'
-                                : 'border-emerald-400/35 bg-emerald-400/10 text-emerald-300 hover:bg-emerald-400/20'
+                    <div className="flex shrink-0 items-center gap-4">
+                      <span className="font-mono text-xs font-bold tabular-nums text-slate-100">
+                        {formatChrono(pinnedMyResponse.responseTimeMs)}
+                      </span>
+                      <span
+                        className={`w-10 text-right font-mono text-xs font-bold tabular-nums ${
+                          pinnedMyResponse.isCorrect ? 'text-emerald-400' : 'text-slate-400'
+                        }`}
+                      >
+                        +{pinnedMyResponse.pointsEarned}
+                      </span>
+                    </div>
+                  </div>
+                );
+              })()}
+
+              {/* Clean Aligned Ledger (No outer box, hairline dividers only) */}
+              {ledgerResponses.length > 0 && (
+                <div>
+                  <div className="hidden grid-cols-[44px_minmax(130px,1.15fr)_minmax(110px,1.35fr)_116px_52px] items-center gap-3 border-b border-white/[0.08] px-2.5 pb-2 text-[11px] font-medium text-slate-500 sm:grid">
+                    <span>Rang</span>
+                    <span>Joueur</span>
+                    <span>Réponse</span>
+                    <span className="text-right">Chrono</span>
+                    <span className="text-right">Points</span>
+                  </div>
+
+                  <ul className="max-h-[300px] divide-y divide-white/[0.05] overflow-y-auto pr-1 [scrollbar-width:thin] sm:max-h-[340px]">
+                    {ledgerResponses.map((res, idx) => {
+                      const isMe = res.playerId === currentPlayerId;
+                      const speedRank = speedRankMap.get(res.playerId);
+                      const hasTime = typeof res.responseTimeMs === 'number';
+                      const speedRatio = hasTime
+                        ? Math.max(0.08, Math.min(1, 1 - res.responseTimeMs! / maxQuestionMs))
+                        : 0;
+                      const avatarSrc =
+                        res.avatarUrl ||
+                        (res.twitchLogin ? getFallbackAvatarSrc(res.twitchLogin) : null);
+
+                      const rankTextClass =
+                        speedRank === 1 && res.isCorrect
+                          ? 'text-[#ECCE82]'
+                          : speedRank === 2 && res.isCorrect
+                            ? 'text-slate-200'
+                            : speedRank === 3 && res.isCorrect
+                              ? 'text-amber-500'
+                              : isMe
+                                ? isStreamerMode
+                                  ? 'text-[#C49BFF]'
+                                  : 'text-amber-300'
+                                : 'text-slate-500';
+
+                      return (
+                        <li
+                          key={res.playerId}
+                          className={`grid grid-cols-[36px_minmax(0,1fr)_auto] items-center gap-2.5 rounded-lg px-2 py-2.5 text-xs transition-colors sm:grid-cols-[44px_minmax(130px,1.15fr)_minmax(110px,1.35fr)_116px_52px] sm:gap-3 sm:px-2.5 sm:text-sm ${
+                            isMe
+                              ? isStreamerMode
+                                ? 'bg-[#772CE8]/[0.1]'
+                                : 'bg-amber-400/[0.07]'
+                              : idx % 2 === 1
+                                ? 'bg-white/[0.015] hover:bg-white/[0.035]'
+                                : 'hover:bg-white/[0.03]'
+                          }`}
+                        >
+                          {/* Rank */}
+                          <span
+                            className={`font-mono text-xs font-bold tabular-nums ${rankTextClass}`}
+                          >
+                            {speedRank ? `#${speedRank}` : '—'}
+                          </span>
+
+                          {/* Player */}
+                          <div className="flex min-w-0 items-center gap-2.5">
+                            {avatarSrc ? (
+                              <img
+                                src={avatarSrc}
+                                alt=""
+                                decoding="async"
+                                referrerPolicy="no-referrer"
+                                onError={(e) => {
+                                  if (e.currentTarget.dataset.fallback) {
+                                    e.currentTarget.style.display = 'none';
+                                    return;
+                                  }
+                                  e.currentTarget.dataset.fallback = '1';
+                                  e.currentTarget.src = getFallbackAvatarSrc(
+                                    res.twitchLogin || res.nickname,
+                                  );
+                                }}
+                                className="h-7 w-7 shrink-0 rounded-lg border border-white/10 object-cover"
+                              />
+                            ) : (
+                              <span
+                                aria-hidden="true"
+                                className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border font-display text-[10px] font-extrabold ${
+                                  isMe
+                                    ? isStreamerMode
+                                      ? 'border-[#A970FF]/40 bg-[#772CE8]/20 text-[#E2CEFF]'
+                                      : 'border-amber-400/35 bg-amber-400/12 text-amber-200'
+                                    : 'border-white/[0.08] bg-white/[0.035] text-slate-300'
+                                }`}
+                              >
+                                {getInitials(res.nickname)}
+                              </span>
+                            )}
+
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5">
+                                <span
+                                  className={`truncate font-medium ${
+                                    isMe ? 'font-semibold text-white' : 'text-slate-100'
+                                  }`}
+                                >
+                                  {res.nickname}
+                                </span>
+                                {isMe && (
+                                  <span
+                                    className={`shrink-0 text-[11px] font-semibold ${
+                                      isStreamerMode ? 'text-[#C49BFF]' : 'text-amber-300'
+                                    }`}
+                                  >
+                                    · Vous
+                                  </span>
+                                )}
+                              </div>
+                              {/* Mobile-only inline answer */}
+                              <p
+                                className={`mt-0.5 flex items-center gap-1 truncate text-[11px] sm:hidden ${
+                                  res.isCorrect ? 'text-slate-300' : 'text-slate-500'
+                                }`}
+                              >
+                                {res.isCorrect ? (
+                                  <Check className="h-3 w-3 shrink-0 text-emerald-400" />
+                                ) : (
+                                  <X className="h-3 w-3 shrink-0 text-rose-400" />
+                                )}
+                                <span className="truncate">{res.answerText}</span>
+                              </p>
+                            </div>
+                          </div>
+
+                          {/* Desktop Answer Column */}
+                          <div className="hidden min-w-0 items-center gap-2 sm:flex">
+                            {res.isCorrect ? (
+                              <Check className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                            ) : (
+                              <X className="h-3.5 w-3.5 shrink-0 text-rose-400" />
+                            )}
+                            <span
+                              className={`min-w-0 truncate text-[13px] ${
+                                res.isCorrect ? 'text-slate-200' : 'text-slate-500'
+                              }`}
+                            >
+                              {res.answerText}
+                            </span>
+                            {isHost && question.answerMode === 'free' && (
+                              <button
+                                type="button"
+                                onClick={() => onOverrideAnswer(res.playerId, !res.isCorrect)}
+                                className={`ml-auto min-h-[28px] rounded-md border px-2 py-0.5 text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                                  res.isCorrect
+                                    ? 'border-white/12 bg-white/[0.04] text-slate-300 hover:border-rose-400/45 hover:text-rose-300'
+                                    : 'border-emerald-400/35 bg-emerald-400/10 text-emerald-300 hover:bg-emerald-400/20'
+                                }`}
+                              >
+                                {res.isCorrect ? 'Annuler' : 'Accepter'}
+                              </button>
+                            )}
+                          </div>
+
+                          {/* Chrono + micro-gauge */}
+                          <div className="flex flex-col items-end gap-1 sm:flex-row sm:items-center sm:justify-end sm:gap-2.5">
+                            {isHost && question.answerMode === 'free' && (
+                              <button
+                                type="button"
+                                onClick={() => onOverrideAnswer(res.playerId, !res.isCorrect)}
+                                className={`min-h-[32px] rounded-md border px-2 py-0.5 text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer sm:hidden ${
+                                  res.isCorrect
+                                    ? 'border-white/12 bg-white/[0.04] text-slate-300 hover:border-rose-400/45 hover:text-rose-300'
+                                    : 'border-emerald-400/35 bg-emerald-400/10 text-emerald-300 hover:bg-emerald-400/20'
+                                }`}
+                              >
+                                {res.isCorrect ? 'Annuler' : 'Accepter'}
+                              </button>
+                            )}
+                            <span
+                              aria-hidden="true"
+                              className="hidden h-[3px] w-10 overflow-hidden rounded-full bg-white/[0.07] sm:block"
+                            >
+                              {hasTime && (
+                                <span
+                                  style={{
+                                    transform: `scaleX(${speedRatio})`,
+                                    transformOrigin: 'left',
+                                  }}
+                                  className={`block h-full w-full ${
+                                    res.isCorrect
+                                      ? isStreamerMode
+                                        ? 'bg-[#A970FF]/80'
+                                        : 'bg-emerald-400/75'
+                                      : 'bg-slate-500/60'
+                                  }`}
+                                />
+                              )}
+                            </span>
+                            <span
+                              className={`font-mono text-xs tabular-nums ${
+                                hasTime
+                                  ? res.isCorrect
+                                    ? 'font-semibold text-slate-200'
+                                    : 'text-slate-500'
+                                  : 'text-slate-600'
+                              }`}
+                            >
+                              {formatChrono(res.responseTimeMs)}
+                            </span>
+                            {/* Mobile points inline under chrono */}
+                            <span
+                              className={`font-mono text-[11px] font-bold tabular-nums sm:hidden ${
+                                res.isCorrect ? 'text-emerald-400' : 'text-slate-500'
+                              }`}
+                            >
+                              +{res.pointsEarned}
+                            </span>
+                          </div>
+
+                          {/* Desktop Points */}
+                          <span
+                            className={`hidden text-right font-mono text-xs font-bold tabular-nums sm:block ${
+                              res.isCorrect ? 'text-emerald-400' : 'text-slate-500'
                             }`}
                           >
-                            {res.isCorrect ? 'Annuler' : 'Accepter'}
-                          </button>
-                        )}
-
-                        <span
-                          className={`inline-flex items-center gap-1 font-mono text-xs tabular-nums ${
-                            hasTime
-                              ? res.isCorrect
-                                ? 'font-bold text-amber-300'
-                                : 'text-slate-400'
-                              : 'text-slate-600'
-                          }`}
-                        >
-                          {hasTime && <Timer className="h-3 w-3 opacity-70" />}
-                          <span>{formatChrono(res.responseTimeMs)}</span>
-                        </span>
-
-                        <span
-                          className={`w-11 text-right font-mono text-xs font-bold tabular-nums ${
-                            res.isCorrect ? 'text-emerald-400' : 'text-slate-500'
-                          }`}
-                        >
-                          +{res.pointsEarned}
-                        </span>
-                      </div>
-                    </motion.li>
-                  );
-                })}
-              </ul>
+                            +{res.pointsEarned}
+                          </span>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </div>
+              )}
             </motion.div>
           )}
         </AnimatePresence>
