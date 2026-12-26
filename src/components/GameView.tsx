@@ -6,6 +6,7 @@ import {
   HISTORY_ORDER_CATEGORY,
   isBetaCategory,
   isFutCardQuestion,
+  isGuessScoreQuestion,
   MATH_CATEGORY,
   ORDER_MUSIC_CATEGORY,
 } from '../shared/types.ts';
@@ -54,6 +55,9 @@ const CountryShapeStage = lazy(() =>
 );
 const FutCardStage = lazy(() =>
   import('./FutCardStage.tsx').then((m) => ({ default: m.FutCardStage })),
+);
+const GuessScoreStage = lazy(() =>
+  import('./GuessScoreStage.tsx').then((m) => ({ default: m.GuessScoreStage })),
 );
 
 interface GameViewProps {
@@ -420,6 +424,7 @@ export function GameView({
       !question ||
       room.phase !== 'QUESTION' ||
       question.answerMode !== 'free' ||
+      isGuessScoreQuestion(question) ||
       hasAnswered
     ) {
       return;
@@ -471,6 +476,17 @@ export function GameView({
     [room.phase, hasAnswered, onSubmitAnswer],
   );
 
+  const handleSubmitGuessScore = useCallback(
+    (formattedScore: string) => {
+      if (room.phase !== 'QUESTION' || hasAnswered) return;
+      const trimmed = formattedScore.trim();
+      if (!trimmed) return;
+      setSubmittedFreeText(trimmed);
+      onSubmitAnswer({ freeText: trimmed });
+    },
+    [room.phase, hasAnswered, onSubmitAnswer],
+  );
+
   if (!question) return null;
 
   const isStreamerMode = room.mode === 'streamer';
@@ -495,7 +511,7 @@ export function GameView({
 
   const handleCloseRound = () => {
     if (!isHost || room.phase !== 'QUESTION') return;
-    if (question.answerMode === 'free' && !hasAnswered) {
+    if (question.answerMode === 'free' && !isGuessScoreQuestion(question) && !hasAnswered) {
       const trimmed = freeDraft.trim();
       if (trimmed) {
         setSubmittedFreeText(trimmed);
@@ -595,6 +611,12 @@ export function GameView({
                     <strong className="font-mono font-bold text-[#C49BFF]">31524</strong>,{' '}
                     <strong className="font-mono font-bold text-[#C49BFF]">3 1 5 2 4</strong> ou{' '}
                     <strong className="font-mono font-bold text-[#C49BFF]">3, 1, 5, 2, 4</strong>)
+                  </>
+                ) : isGuessScoreQuestion(question) ? (
+                  <>
+                    Chat Twitch : envoyez le score exact (ex :{' '}
+                    <strong className="font-mono font-bold text-[#C49BFF]">2-1</strong> ou{' '}
+                    <strong className="font-mono font-bold text-[#C49BFF]">2 1</strong>)
                   </>
                 ) : (
                   'Chat Twitch : écrivez votre réponse directement dans le chat'
@@ -715,7 +737,9 @@ export function GameView({
                     ? 'Classement'
                     : question.answerMode === 'map'
                       ? 'Carte'
-                      : 'Réponse libre'}
+                      : isGuessScoreQuestion(question)
+                        ? 'Score exact'
+                        : 'Réponse libre'}
               </span>
             </motion.div>
           </div>
@@ -770,9 +794,12 @@ export function GameView({
                 defaultTimeSec={
                   question?.answerMode === 'order'
                     ? (room.settings?.orderTimeSec ?? 30)
-                    : question?.mediaType === 'audio' || question?.mediaType === 'video'
-                      ? (room.settings?.mediaTimeSec ?? 25)
-                      : (room.settings?.timePerQuestion ?? 20)
+                    : question?.answerMode === 'map' ||
+                        (question && (isFutCardQuestion(question) || isGuessScoreQuestion(question)))
+                      ? Math.max(20, room.settings?.timePerQuestion ?? 20)
+                      : question?.mediaType === 'audio' || question?.mediaType === 'video'
+                        ? (room.settings?.mediaTimeSec ?? 25)
+                        : (room.settings?.timePerQuestion ?? 20)
                 }
                 isStreamerMode={isStreamerMode}
                 isMobilePerf={isMobilePerf}
@@ -792,9 +819,12 @@ export function GameView({
             defaultTimeSec={
               question?.answerMode === 'order'
                 ? (room.settings?.orderTimeSec ?? 30)
-                : question?.mediaType === 'audio' || question?.mediaType === 'video'
-                  ? (room.settings?.mediaTimeSec ?? 25)
-                  : (room.settings?.timePerQuestion ?? 20)
+                : question?.answerMode === 'map' ||
+                    (question && (isFutCardQuestion(question) || isGuessScoreQuestion(question)))
+                  ? Math.max(20, room.settings?.timePerQuestion ?? 20)
+                  : question?.mediaType === 'audio' || question?.mediaType === 'video'
+                    ? (room.settings?.mediaTimeSec ?? 25)
+                    : (room.settings?.timePerQuestion ?? 20)
             }
             isStreamerMode={isStreamerMode}
             isMobilePerf={isMobilePerf}
@@ -965,7 +995,7 @@ export function GameView({
             {isFutCardQuestion(question) && question.futCardClues && (
               <Suspense
                 fallback={
-                  <div className="mx-auto mt-4 h-[398px] w-[276px] rounded-2xl bg-amber-500/15" />
+                  <div className="mx-auto mt-4 h-[430px] w-[288px] rounded-2xl bg-amber-500/10" />
                 }
               >
                 <FutCardStage
@@ -973,6 +1003,25 @@ export function GameView({
                   clues={question.futCardClues}
                   hasAnswered={hasAnswered}
                   onRevealHint={onRevealFutHint}
+                />
+              </Suspense>
+            )}
+
+            {isGuessScoreQuestion(question) && question.guessScoreMatch && (
+              <Suspense
+                fallback={
+                  <div className="mx-auto mt-4 h-[230px] w-full max-w-[640px] rounded-xl border border-white/10 bg-[#0C111E]" />
+                }
+              >
+                <GuessScoreStage
+                  questionId={question.id}
+                  match={question.guessScoreMatch}
+                  streamerMode={isStreamerMode}
+                  hasAnswered={hasAnswered}
+                  hideChoiceLive={hideChoiceLive}
+                  submittedScoreText={submittedFreeText}
+                  onDraftChange={onUpdateDraft}
+                  onSubmitScore={handleSubmitGuessScore}
                 />
               </Suspense>
             )}
@@ -1062,7 +1111,7 @@ export function GameView({
             )}
 
             {/* Free Text Input */}
-            {question.answerMode === 'free' && (
+            {question.answerMode === 'free' && !isGuessScoreQuestion(question) && (
               <div className="mt-4 sm:mt-6">
                 {room.phase === 'QUESTION' && !hasAnswered && (
                   <div>

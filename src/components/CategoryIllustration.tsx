@@ -3,6 +3,7 @@ import {
   FOOTBALL_CLUBS_CATEGORY,
   FUT_CARD_CATEGORY,
   GUESS_LANGUAGE_CATEGORY,
+  GUESS_SCORE_CATEGORY,
   HISTORY_ORDER_CATEGORY,
   MAP_COUNTRY_CATEGORY,
   MAP_FRANCE_CATEGORY,
@@ -257,6 +258,45 @@ export function CategoryIllustration({
           {/* Stat bars */}
           <path d="M8.5 20.5 H23.5" stroke="#4D3309" strokeOpacity="0.45" strokeWidth="0.9" />
           <path d="M9.5 23 H14.5 M17.5 23 H22.5 M9.5 25.5 H14.5 M17.5 25.5 H22.5" stroke="#2D1C05" strokeWidth="1.3" strokeLinecap="round" />
+        </svg>
+      );
+
+    case GUESS_SCORE_CATEGORY:
+      return (
+        <svg viewBox="0 0 32 32" fill="none" className={className} aria-hidden="true">
+          {/* Matte broadcast scoreboard chassis */}
+          <rect x="2.5" y="7" width="27" height="18" rx="3" fill="#0F172A" stroke="#475569" strokeWidth="1.2" />
+          {/* Split team-color top accent */}
+          <path d="M3.5 9.5C3.5 8.1 4.6 7.5 5.8 7.5H16V9.2H3.5V9.5Z" fill="#3B82F6" />
+          <path d="M28.5 9.5C28.5 8.1 27.4 7.5 26.2 7.5H16V9.2H28.5V9.5Z" fill="#EF4444" />
+          {/* Left & right score slots */}
+          <rect x="5.5" y="12" width="8.2" height="9.8" rx="1.6" fill="#020617" stroke="#FBBF24" strokeOpacity="0.7" strokeWidth="1" />
+          <rect x="18.3" y="12" width="8.2" height="9.8" rx="1.6" fill="#020617" stroke="#FBBF24" strokeOpacity="0.7" strokeWidth="1" />
+          {/* Dash divider */}
+          <path d="M14.7 16.9H17.3" stroke="#94A3B8" strokeWidth="1.6" strokeLinecap="round" />
+          {/* Crisp ? glyphs inside score slots */}
+          <text
+            x="9.6"
+            y="19.8"
+            textAnchor="middle"
+            fill="#FDE68A"
+            fontSize="8.8"
+            fontWeight="800"
+            fontFamily="ui-monospace, SFMono-Regular, monospace"
+          >
+            ?
+          </text>
+          <text
+            x="22.4"
+            y="19.8"
+            textAnchor="middle"
+            fill="#FDE68A"
+            fontSize="8.8"
+            fontWeight="800"
+            fontFamily="ui-monospace, SFMono-Regular, monospace"
+          >
+            ?
+          </text>
         </svg>
       );
 

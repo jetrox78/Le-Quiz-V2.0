@@ -37,6 +37,7 @@ export const MAP_FRANCE_CATEGORY = 'Villes de France';
 export const COUNTRY_SHAPE_CATEGORY = 'Devine le pays (forme)';
 export const FOOTBALL_CLUBS_CATEGORY = 'Qui suis-je ? (Foot)';
 export const FUT_CARD_CATEGORY = 'Carte FUT (FC 27)';
+export const GUESS_SCORE_CATEGORY = 'Devine le score';
 
 export function isFutCardQuestion(
   q:
@@ -48,6 +49,18 @@ export function isFutCardQuestion(
   if (q.category === FUT_CARD_CATEGORY) return true;
   if (typeof q.futPlayerId === 'number' && q.futPlayerId > 0) return true;
   return Boolean(q.futCardClues);
+}
+
+export function isGuessScoreQuestion(
+  q:
+    | { category?: string; guessScoreId?: string; guessScoreMatch?: GuessScoreMatch }
+    | null
+    | undefined,
+): boolean {
+  if (!q) return false;
+  if (q.category === GUESS_SCORE_CATEGORY) return true;
+  if (typeof q.guessScoreId === 'string' && q.guessScoreId.length > 0) return true;
+  return Boolean(q.guessScoreMatch);
 }
 
 export function isFootballClubsQuestion(prompt: string): boolean {
@@ -186,7 +199,13 @@ export const THEME_GROUPS: ThemeGroup[] = [
   {
     id: 'Sport',
     label: 'Sport',
-    categories: ['Sport', 'Football', FOOTBALL_CLUBS_CATEGORY, FUT_CARD_CATEGORY],
+    categories: [
+      'Sport',
+      'Football',
+      FOOTBALL_CLUBS_CATEGORY,
+      FUT_CARD_CATEGORY,
+      GUESS_SCORE_CATEGORY,
+    ],
   },
   {
     id: 'Thématiques',
@@ -226,6 +245,7 @@ export const CATEGORY_EMOJIS: Record<string, string> = {
   Football: '⚽',
   [FOOTBALL_CLUBS_CATEGORY]: '👕',
   [FUT_CARD_CATEGORY]: '🟨',
+  [GUESS_SCORE_CATEGORY]: '🎯',
   Cuisine: '🍽️',
   Animaux: '🐾',
   Drapeaux: '🚩',
@@ -252,6 +272,7 @@ export const NEW_CATEGORIES = new Set<string>([
   MAP_FRANCE_CATEGORY,
   COUNTRY_SHAPE_CATEGORY,
   FUT_CARD_CATEGORY,
+  GUESS_SCORE_CATEGORY,
   MATH_CATEGORY,
   'Blindtest V2 (Bêta)',
   ORDER_GENERAL_CATEGORY,
@@ -592,6 +613,7 @@ export interface QuizQuestion {
   mapToleranceKm?: number;
   shapeCountryId?: string;
   futPlayerId?: number;
+  guessScoreId?: string;
   disableTypoTolerance?: boolean;
   explanation?: string;
   explanationMediaType?: MediaType;
@@ -600,11 +622,12 @@ export interface QuizQuestion {
   isRavus?: boolean;
 }
 
-export type FutRevealKey = 'pos' | 'league' | 's0' | 's1' | 's2' | 's3' | 's4' | 's5';
+export type FutRevealKey = 'pos' | 'league' | 'club' | 's0' | 's1' | 's2' | 's3' | 's4' | 's5';
 
 export const FUT_REVEAL_KEYS: readonly FutRevealKey[] = [
   'pos',
   'league',
+  'club',
   's0',
   's1',
   's2',
@@ -614,6 +637,7 @@ export const FUT_REVEAL_KEYS: readonly FutRevealKey[] = [
 ];
 
 export const FUT_HINT_PENALTY_PER_REVEAL = 1;
+export const FUT_CLUB_PENALTY = 2;
 export const FUT_MIN_CORRECT_BASE_POINTS = 2;
 
 export interface FutCardClues {
@@ -645,9 +669,42 @@ export interface FutHintRevealAck {
   ok: boolean;
   key?: FutRevealKey;
   value?: string | number;
+  clubLogoUrl?: string;
+  leagueValue?: string;
   revealedCount?: number;
   penalty?: number;
   remainingBasePoints?: number;
+}
+
+export interface GuessScoreMatch {
+  id: string;
+  homeName: string;
+  homeCode: string;
+  homeKind: 'club' | 'nation';
+  homeLogoUrl?: string;
+  homeColor: string;
+  awayName: string;
+  awayCode: string;
+  awayKind: 'club' | 'nation';
+  awayLogoUrl?: string;
+  awayColor: string;
+  competition: string;
+  stage: string;
+  dateLabel: string;
+  venue: string;
+  /** Subtle neutral note clarifying extra time / penalties without spoiling the score */
+  scoreRuleNote?: string;
+  /** Public tagline / context (e.g. "La Remontada", "Finale de la Coupe du Monde") */
+  contextLabel?: string;
+}
+
+export interface GuessScoreReveal extends GuessScoreMatch {
+  homeScore: number;
+  awayScore: number;
+  homeScorers?: string[];
+  awayScorers?: string[];
+  penaltiesNote?: string;
+  matchFact?: string;
 }
 
 export interface RoomSettings {
@@ -715,6 +772,7 @@ export interface SanitizedQuestion {
   mapToleranceKm?: number;
   shapeCountryId?: string;
   futCardClues?: FutCardClues;
+  guessScoreMatch?: GuessScoreMatch;
   author?: string;
 }
 
@@ -770,6 +828,7 @@ export interface RevealPayload {
   mapToleranceKm?: number;
   shapeCountryId?: string;
   futCardReveal?: FutCardReveal;
+  guessScoreReveal?: GuessScoreReveal;
   playerResults: PlayerRoundResult[];
   totalResultsCount?: number;
   correctResultsCount?: number;

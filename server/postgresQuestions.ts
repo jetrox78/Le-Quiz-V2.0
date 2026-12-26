@@ -1,4 +1,5 @@
 import { Pool } from 'pg';
+import { buildFutAcceptedAnswers, getFutPlayerById } from '../src/shared/futCardQuestions.ts';
 import { normalizeMediaUrl } from '../src/shared/mediaUrl.ts';
 import { deriveShortIdFromSeed, normalizeShortId } from '../src/shared/shortId.ts';
 import {
@@ -6,6 +7,7 @@ import {
   FOOTBALL_CLUBS_CATEGORY,
   FUT_CARD_CATEGORY,
   GUESS_LANGUAGE_CATEGORY,
+  GUESS_SCORE_CATEGORY,
   HISTORY_ORDER_CATEGORY,
   MAP_COUNTRY_CATEGORY,
   MAP_FRANCE_CATEGORY,
@@ -66,6 +68,9 @@ const SLUG_CATEGORY_MAP: Record<string, { category: string; theme: string }> = {
   cartefut: { category: FUT_CARD_CATEGORY, theme: 'Sport' },
   cartefutfc27: { category: FUT_CARD_CATEGORY, theme: 'Sport' },
   fut27: { category: FUT_CARD_CATEGORY, theme: 'Sport' },
+  devinelescore: { category: GUESS_SCORE_CATEGORY, theme: 'Sport' },
+  guessscore: { category: GUESS_SCORE_CATEGORY, theme: 'Sport' },
+  scoreexact: { category: GUESS_SCORE_CATEGORY, theme: 'Sport' },
   cuisine: { category: 'Cuisine', theme: 'Thématiques' },
   animaux: { category: 'Animaux', theme: 'Thématiques' },
   drapeaux: { category: 'Drapeaux', theme: 'Thématiques' },
@@ -619,6 +624,18 @@ function mapQuizContentItem(
       ? rawFutPlayerId
       : undefined;
 
+  const futPlayer = category === FUT_CARD_CATEGORY && futPlayerId ? getFutPlayerById(futPlayerId) : undefined;
+  if (category === FUT_CARD_CATEGORY && futPlayerId && !futPlayer) {
+    return null;
+  }
+  const mergedAccepted = futPlayer ? buildFutAcceptedAnswers(futPlayer, accepted) : accepted;
+  const resolvedDisplay = futPlayer ? futPlayer.name : (fallbackDisplay || accepted[0]);
+
+  const guessScoreId =
+    typeof raw['guessScoreId'] === 'string' && raw['guessScoreId'].trim()
+      ? raw['guessScoreId'].trim()
+      : undefined;
+
   return {
     id,
     shortId,
@@ -629,10 +646,11 @@ function mapQuizContentItem(
     answerMode: 'free',
     mediaType,
     mediaUrl,
-    acceptedAnswers: accepted,
-    correctAnswerDisplay: fallbackDisplay || accepted[0],
+    acceptedAnswers: mergedAccepted,
+    correctAnswerDisplay: resolvedDisplay,
     shapeCountryId,
     futPlayerId,
+    guessScoreId,
     disableTypoTolerance: disableTypoTolerance || undefined,
     explanation,
     explanationMediaType,

@@ -123,12 +123,19 @@ import { COUNTRY_SHAPE_QUESTIONS } from './src/shared/countryShapeQuestions.ts';
 import {
   FUT_CARD_QUESTIONS,
   computeFutBasePointsAfterPenalty,
+  computeFutTotalPenalty,
   getFutCardCluesById,
   getFutCardRevealById,
   getFutHintValue,
   getFutPlayerById,
   isValidFutRevealKey,
 } from './src/shared/futCardQuestions.ts';
+import {
+  GUESS_SCORE_QUESTIONS,
+  evaluateExactScoreSubmission,
+  getGuessScoreMatchById,
+  getGuessScoreRevealById,
+} from './src/shared/guessScoreQuestions.ts';
 import { PROTOTYPE_QUESTIONS } from './src/shared/prototypeQuestions.ts';
 import { MAP_QUESTIONS } from './src/shared/mapQuestions.ts';
 import {
@@ -151,11 +158,14 @@ import {
   BUG_REPORT_CATEGORIES,
   COUNTRY_SHAPE_CATEGORY,
   FUT_CARD_CATEGORY,
+  GUESS_SCORE_CATEGORY,
   MAP_COUNTRY_CATEGORY,
   MAP_FRANCE_CATEGORY,
   ORDER_MUSIC_CATEGORY,
   QUESTION_REPORT_REASONS,
   STREAMER_DISABLED_CATEGORIES,
+  isFutCardQuestion,
+  isGuessScoreQuestion,
 } from './src/shared/types.ts';
 import type {
   BugReportCategory,
@@ -534,6 +544,9 @@ function getGlobalQuestionBank(): QuizQuestion[] {
   if (!postgresQuestions.some((q) => q.category === FUT_CARD_CATEGORY)) {
     extraDefaults.push(...FUT_CARD_QUESTIONS);
   }
+  if (!postgresQuestions.some((q) => q.category === GUESS_SCORE_CATEGORY)) {
+    extraDefaults.push(...GUESS_SCORE_QUESTIONS);
+  }
   if (extraDefaults.length === 0) {
     return postgresQuestions;
   }
@@ -623,7 +636,7 @@ function getFutBasePointsForDifficulty(difficulty?: QuestionDifficulty): number 
 function getFutPenaltyForPlayer(player: InternalPlayer, question: QuizQuestion): number {
   if (!question.futPlayerId) return 0;
   if (!player.futRevealed || player.futRevealed.questionId !== question.id) return 0;
-  return player.futRevealed.keys.length;
+  return computeFutTotalPenalty(player.futRevealed.keys);
 }
 
 function sanitizeQuestion(q: QuizQuestion, speedBonusEnabled = true): SanitizedQuestion {
@@ -664,6 +677,7 @@ function sanitizeQuestion(q: QuizQuestion, speedBonusEnabled = true): SanitizedQ
           speedBonusEnabled ? 3 : 0,
         )
       : undefined,
+    guessScoreMatch: q.guessScoreId ? getGuessScoreMatchById(q.guessScoreId) : undefined,
     author: q.author,
   };
 }
@@ -6209,7 +6223,9 @@ async function startServer() {
     const effectiveSec =
       activeQ.answerMode === 'order'
         ? Math.max(10, Math.min(180, Math.round(room.settings.orderTimeSec ?? 30)))
-        : activeQ.answerMode === 'map'
+        : activeQ.answerMode === 'map' ||
+            isFutCardQuestion(activeQ) ||
+            isGuessScoreQuestion(activeQ)
           ? Math.max(20, room.settings.timePerQuestion)
           : isMediaQ
             ? room.settings.mediaTimeSec
@@ -6296,18 +6312,26 @@ async function startServer() {
         player.pendingFreeDraft = undefined;
         player.pendingOrderDraft = undefined;
         if (!draft || draft.questionId !== question.id) continue;
-        const answerText = draft.text.trim().slice(0, 140);
-        if (!answerText) continue;
+        const answerTextRaw = draft.text.trim().slice(0, 140);
+        if (!answerTextRaw) continue;
 
-        const isCorrect = isFreeAnswerMatch(
-          answerText,
-          question.acceptedAnswers ?? [],
-          {
-            tolerance: room.settings.freeTextTolerance,
-            ambiguousWords: getRoomAmbiguousWords(room),
-            disableTypoTolerance: question.disableTypoTolerance,
-          },
-        );
+        let isCorrect = false;
+        let answerText = answerTextRaw;
+        if (question.guessScoreId) {
+          const scored = evaluateExactScoreSubmission(question.guessScoreId, answerTextRaw);
+          isCorrect = scored.isCorrect;
+          answerText = scored.formattedAnswer;
+        } else {
+          isCorrect = isFreeAnswerMatch(
+            answerTextRaw,
+            question.acceptedAnswers ?? [],
+            {
+              tolerance: room.settings.freeTextTolerance,
+              ambiguousWords: getRoomAmbiguousWords(room),
+              disableTypoTolerance: question.disableTypoTolerance,
+            },
+          );
+        }
         const pointsEarned = computeAnswerPoints(
           isCorrect,
           room.settings.speedBonus,
@@ -6573,6 +6597,12 @@ async function startServer() {
         ? (() => {
             const futCardReveal = getFutCardRevealById(question.futPlayerId);
             return futCardReveal ? { futCardReveal } : {};
+          })()
+        : {}),
+      ...(question.guessScoreId
+        ? (() => {
+            const guessScoreReveal = getGuessScoreRevealById(question.guessScoreId);
+            return guessScoreReveal ? { guessScoreReveal } : {};
           })()
         : {}),
       playerResults,
@@ -8151,15 +8181,22 @@ async function startServer() {
         if (!player.futRevealed.keys.includes(payload.key)) {
           player.futRevealed.keys.push(payload.key);
         }
+        // Revealing the club automatically unlocks its league (no double-charging if league was already revealed).
+        if (payload.key === 'club' && !player.futRevealed.keys.includes('league')) {
+          player.futRevealed.keys.push('league');
+        }
         const revealedCount = player.futRevealed.keys.length;
+        const totalPenalty = computeFutTotalPenalty(player.futRevealed.keys);
         const basePoints = getFutBasePointsForDifficulty(question.difficulty);
-        const remainingBasePoints = computeFutBasePointsAfterPenalty(basePoints, revealedCount);
+        const remainingBasePoints = computeFutBasePointsAfterPenalty(basePoints, totalPenalty);
         const penalty = Math.max(0, basePoints - remainingBasePoints);
 
         respond({
           ok: true,
           key: payload.key,
           value: getFutHintValue(futPlayer, payload.key),
+          clubLogoUrl: payload.key === 'club' ? futPlayer.clubLogoUrl : undefined,
+          leagueValue: payload.key === 'club' ? futPlayer.league : undefined,
           revealedCount,
           penalty,
           remainingBasePoints,
@@ -8281,16 +8318,23 @@ async function startServer() {
             answerText = question.options?.[optionIndex] ?? `Option ${optionIndex + 1}`;
             isCorrect = optionIndex === question.correctIndex;
           } else if (question.answerMode === 'free' && typeof freeText === 'string') {
-            answerText = freeText.trim().slice(0, 140) || '—';
-            isCorrect = isFreeAnswerMatch(
-              answerText,
-              question.acceptedAnswers ?? [],
-              {
-                tolerance: room.settings.freeTextTolerance,
-                ambiguousWords: getRoomAmbiguousWords(room),
-                disableTypoTolerance: question.disableTypoTolerance,
-              },
-            );
+            const rawText = freeText.trim().slice(0, 140) || '—';
+            if (question.guessScoreId) {
+              const scored = evaluateExactScoreSubmission(question.guessScoreId, rawText);
+              answerText = scored.formattedAnswer;
+              isCorrect = scored.isCorrect;
+            } else {
+              answerText = rawText;
+              isCorrect = isFreeAnswerMatch(
+                answerText,
+                question.acceptedAnswers ?? [],
+                {
+                  tolerance: room.settings.freeTextTolerance,
+                  ambiguousWords: getRoomAmbiguousWords(room),
+                  disableTypoTolerance: question.disableTypoTolerance,
+                },
+              );
+            }
           } else {
             return;
           }

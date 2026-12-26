@@ -22,6 +22,7 @@ import {
   GUESS_LANGUAGE_CATEGORY,
   HISTORY_ORDER_CATEGORY,
   isFutCardQuestion,
+  isGuessScoreQuestion,
   MATH_CATEGORY,
   ORDER_MUSIC_CATEGORY,
 } from '../shared/types.ts';
@@ -62,6 +63,9 @@ const CountryShapeStage = lazy(() =>
 );
 const FutCardStage = lazy(() =>
   import('./FutCardStage.tsx').then((m) => ({ default: m.FutCardStage })),
+);
+const GuessScoreStage = lazy(() =>
+  import('./GuessScoreStage.tsx').then((m) => ({ default: m.GuessScoreStage })),
 );
 
 const OPTION_LABELS = ['A', 'B', 'C', 'D'];
@@ -446,9 +450,12 @@ export const RevealStage = React.memo(function RevealStage({
   const effectiveRevealTimeSec =
     question?.answerMode === 'order'
       ? (room.settings?.orderTimeSec ?? 30)
-      : question?.mediaType === 'audio' || question?.mediaType === 'video'
-        ? (room.settings?.mediaTimeSec ?? 25)
-        : (room.settings?.timePerQuestion ?? 20);
+      : question?.answerMode === 'map' ||
+          (question && (isFutCardQuestion(question) || isGuessScoreQuestion(question)))
+        ? Math.max(20, room.settings?.timePerQuestion ?? 20)
+        : question?.mediaType === 'audio' || question?.mediaType === 'video'
+          ? (room.settings?.mediaTimeSec ?? 25)
+          : (room.settings?.timePerQuestion ?? 20);
   const maxQuestionMs = Math.max(1000, effectiveRevealTimeSec * 1000);
 
   const animatedMyPoints = useAnimatedNumber(
@@ -528,6 +535,9 @@ export const RevealStage = React.memo(function RevealStage({
       if (myRevealResult?.isCorrect) return 'Dans les frontières !';
       return myRevealResult?.mapPin ? 'Hors des frontières' : 'Aucune épingle posée';
     }
+    if (isGuessScoreQuestion(question) || Boolean(reveal.guessScoreReveal)) {
+      return myRevealResult?.isCorrect ? 'Score exact !' : 'Score inexact';
+    }
     return myRevealResult?.isCorrect ? 'Bonne réponse !' : 'Raté pour cette manche';
   })();
 
@@ -554,7 +564,11 @@ export const RevealStage = React.memo(function RevealStage({
     hasExplanationMedia &&
     (reveal.explanationMediaType === 'audio' || reveal.explanationMediaType === 'video');
   const showFastestPanel =
-    !isOrderQuestion && question.answerMode !== 'map' && Boolean(fastest || totalResultsCount > 0);
+    !isOrderQuestion &&
+    question.answerMode !== 'map' &&
+    !isGuessScoreQuestion(question) &&
+    !reveal.guessScoreReveal &&
+    Boolean(fastest || totalResultsCount > 0);
 
   return (
     <motion.div
@@ -853,7 +867,7 @@ export const RevealStage = React.memo(function RevealStage({
             (reveal.futCardReveal || question.futCardClues) && (
               <Suspense
                 fallback={
-                  <div className="mx-auto mt-2 h-[332px] w-[228px] rounded-2xl bg-amber-500/15" />
+                  <div className="mx-auto mt-2 h-[358px] w-[238px] rounded-2xl bg-amber-500/10" />
                 }
               >
                 <FutCardStage
@@ -876,6 +890,30 @@ export const RevealStage = React.memo(function RevealStage({
               </Suspense>
             )}
 
+          {/* Devine le score scoreboard reveal */}
+          {(isGuessScoreQuestion(question) || Boolean(reveal.guessScoreReveal)) &&
+            (reveal.guessScoreReveal || question.guessScoreMatch) && (
+              <Suspense
+                fallback={
+                  <div className="mx-auto mt-2 h-[180px] w-full max-w-[640px] rounded-xl border border-white/10 bg-[#0C111E]" />
+                }
+              >
+                <GuessScoreStage
+                  questionId={question.id}
+                  match={question.guessScoreMatch ?? reveal.guessScoreReveal!}
+                  reveal={reveal.guessScoreReveal}
+                  compact={true}
+                  streamerMode={isStreamerMode}
+                  submittedScoreText={
+                    myRevealResult?.answerText && myRevealResult.answerText !== '—'
+                      ? myRevealResult.answerText
+                      : submittedFreeText
+                  }
+                  isCorrect={myRevealResult?.isCorrect}
+                />
+              </Suspense>
+            )}
+
           {/* Question Media kept directly in the reveal flow */}
           {hasQuestionMedia && (
             <QuestionMedia
@@ -893,7 +931,8 @@ export const RevealStage = React.memo(function RevealStage({
           )}
 
           {/* Answer showcase per mode */}
-          {question.answerMode === 'free' && (
+          {question.answerMode === 'free' &&
+            !(isGuessScoreQuestion(question) && Boolean(reveal.guessScoreReveal)) && (
             <motion.div
               initial={prefersReducedMotion ? false : { opacity: 0, y: 6 }}
               animate={{ opacity: 1, y: 0 }}

@@ -28,6 +28,7 @@ import {
   COUNTRY_SHAPE_CATEGORY,
   FUT_CARD_CATEGORY,
   GUESS_LANGUAGE_CATEGORY,
+  GUESS_SCORE_CATEGORY,
   HISTORY_ORDER_CATEGORY,
   isBetaCategory,
   isNewCategory,
@@ -844,7 +845,9 @@ export function LobbySettingsView({
                   ? `${selectedOrderGenres.size}/${BLINDTEST_V2_GENRES.length} · Musique${isBeta ? ' · Bêta' : ''}`
                   : cat === FUT_CARD_CATEGORY
                     ? 'FC 27 · Notes 80+'
-                    : null;
+                    : cat === GUESS_SCORE_CATEGORY
+                      ? 'Score exact · Matchs cultes'
+                      : null;
 
             return (
               <div

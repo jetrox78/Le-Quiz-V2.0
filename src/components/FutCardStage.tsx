@@ -1,6 +1,7 @@
-import { motion, useReducedMotion } from 'motion/react';
-import React, { useCallback, useEffect, useState } from 'react';
+import { AnimatePresence, motion, useAnimationControls, useReducedMotion } from 'motion/react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  FUT_CLUB_PENALTY,
   FUT_HINT_PENALTY_PER_REVEAL,
   FUT_MIN_CORRECT_BASE_POINTS,
 } from '../shared/types.ts';
@@ -10,6 +11,7 @@ import type {
   FutHintRevealAck,
   FutRevealKey,
 } from '../shared/types.ts';
+import { isLowPowerDevice } from '../utils/perfMode.ts';
 import { soundFx } from '../utils/soundFx.ts';
 
 interface FutCardStageProps {
@@ -21,6 +23,24 @@ interface FutCardStageProps {
   hasAnswered?: boolean;
   onRevealHint?: (questionId: string, key: FutRevealKey) => Promise<FutHintRevealAck>;
 }
+
+interface FloatingDelta {
+  id: number;
+  startX: number;
+  startY: number;
+  targetX: number;
+  targetY: number;
+  label: string;
+  isFree: boolean;
+  cost: number;
+}
+
+const SPARK_OFFSETS = [
+  { x: -18, y: -16, rot: -35 },
+  { x: 18, y: -14, rot: 35 },
+  { x: -16, y: 14, rot: 45 },
+  { x: 16, y: 16, rot: -45 },
+];
 
 const OUTFIELD_LABELS: [string, string, string, string, string, string] = [
   'VIT',
@@ -42,11 +62,12 @@ const GK_LABELS: [string, string, string, string, string, string] = [
 
 const STAT_KEYS: FutRevealKey[] = ['s0', 's1', 's2', 's3', 's4', 's5'];
 
+// Fuller lower bevel so both League (above Flag/Club) and Flag · Club sit comfortably inside.
 const SHIELD_CLIP_PATH =
-  'polygon(50% 0%, 89% 5.5%, 97% 13%, 97% 84.5%, 78% 93.5%, 50% 100%, 22% 93.5%, 3% 84.5%, 3% 13%, 11% 5.5%)';
+  'polygon(50% 0%, 89% 5%, 97.5% 12%, 97.5% 85.5%, 79% 94.5%, 50% 100%, 21% 94.5%, 2.5% 85.5%, 2.5% 12%, 11% 5%)';
 
 const INNER_CLIP_PATH =
-  'polygon(50% 1.2%, 88% 6.4%, 95.5% 13.5%, 95.5% 83.8%, 77% 92.3%, 50% 98.5%, 23% 92.3%, 4.5% 83.8%, 4.5% 13.5%, 12% 6.4%)';
+  'polygon(50% 1.1%, 88% 5.9%, 96% 12.6%, 96% 84.8%, 78.2% 93.4%, 50% 98.7%, 21.8% 93.4%, 4% 84.8%, 4% 12.6%, 12% 5.9%)';
 
 function PlayerSilhouette({ showQuestionMark }: { showQuestionMark: boolean }) {
   return (
@@ -73,9 +94,9 @@ function PlayerSilhouette({ showQuestionMark }: { showQuestionMark: boolean }) {
         />
       </svg>
       {showQuestionMark && (
-        <div className="pointer-events-none absolute inset-0 flex items-center justify-center pb-5">
+        <div className="pointer-events-none absolute inset-0 flex items-center justify-center pb-4">
           <span
-            className="font-display text-[56px] font-black leading-none text-[#FFF6D6] sm:text-[64px]"
+            className="font-display text-[52px] font-black leading-none text-[#FFF6D6] sm:text-[60px]"
             style={{ textShadow: '0 2px 10px rgba(0,0,0,0.45)' }}
           >
             ?
@@ -88,22 +109,23 @@ function PlayerSilhouette({ showQuestionMark }: { showQuestionMark: boolean }) {
 
 function MaskedClubShield({ sizeClass }: { sizeClass: string }) {
   return (
-    <div className={`flex items-center justify-center ${sizeClass}`} aria-label="Club masqué">
-      <svg viewBox="0 0 36 40" className="h-full w-full" aria-hidden="true">
+    <div className={`flex items-center justify-center ${sizeClass}`} aria-hidden="true">
+      <svg viewBox="0 0 36 40" className="h-full w-full">
         <path
           d="M18 2 L32 7 V19 C32 28.5 25.6 34.8 18 38 C10.4 34.8 4 28.5 4 19 V7 Z"
           fill="#3B2809"
-          fillOpacity="0.82"
-          stroke="#F7E4A6"
-          strokeOpacity="0.6"
-          strokeWidth="1.8"
+          fillOpacity="0.22"
+          stroke="#4A310A"
+          strokeOpacity="0.65"
+          strokeWidth="2"
+          strokeDasharray="3.2 2.2"
           strokeLinejoin="round"
         />
         <text
           x="18"
           y="25.5"
           textAnchor="middle"
-          fill="#FFF3C8"
+          fill="#2B1C06"
           fontSize="16"
           fontWeight="800"
           fontFamily="ui-sans-serif, system-ui, sans-serif"
@@ -125,57 +147,190 @@ export const FutCardStage = React.memo(function FutCardStage({
   onRevealHint,
 }: FutCardStageProps) {
   const prefersReducedMotion = Boolean(useReducedMotion());
+  const isLowPower = useMemo(() => isLowPowerDevice(), []);
+  const cardControls = useAnimationControls();
   const isRevealed = Boolean(reveal);
   const data = reveal ?? clues;
   const labels = data.isGk ? GK_LABELS : OUTFIELD_LABELS;
+
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const scoreRef = useRef<HTMLSpanElement | null>(null);
+  const deltaIdRef = useRef(0);
+  const cleanupTimersRef = useRef<number[]>([]);
+  const basePointsRef = useRef<number>(clues.basePoints);
 
   const [avatarFailed, setAvatarFailed] = useState(false);
   const [flagFailed, setFlagFailed] = useState(false);
   const [clubFailed, setClubFailed] = useState(false);
 
   const [revealedHints, setRevealedHints] = useState<Partial<Record<FutRevealKey, string | number>>>({});
+  const [revealedClubLogoUrl, setRevealedClubLogoUrl] = useState<string | null>(null);
   const [pendingKey, setPendingKey] = useState<FutRevealKey | null>(null);
   const [serverBasePoints, setServerBasePoints] = useState<number>(clues.basePoints);
   const [serverRevealedCount, setServerRevealedCount] = useState<number>(0);
+  const [floatingDeltas, setFloatingDeltas] = useState<FloatingDelta[]>([]);
+  const [scoreHitKey, setScoreHitKey] = useState(0);
 
   useEffect(() => {
     setRevealedHints({});
+    setRevealedClubLogoUrl(null);
     setPendingKey(null);
     setServerBasePoints(clues.basePoints);
+    basePointsRef.current = clues.basePoints;
     setServerRevealedCount(0);
+    setFloatingDeltas([]);
+    setScoreHitKey(0);
   }, [questionId, clues.basePoints]);
+
+  useEffect(() => {
+    if (prefersReducedMotion) {
+      cardControls.set({ opacity: 1, scale: 1, rotateX: 0, rotateY: 0, y: 0 });
+      return;
+    }
+    cardControls.set(
+      isRevealed
+        ? { opacity: 0.72, scale: 0.94, rotateX: 0, rotateY: -20, y: 0 }
+        : { opacity: 0, scale: 0.95, rotateX: 0, rotateY: 0, y: 10 },
+    );
+    void cardControls.start({
+      opacity: 1,
+      scale: 1,
+      rotateX: 0,
+      rotateY: 0,
+      y: 0,
+      transition: { duration: 0.42, ease: [0.16, 1, 0.3, 1] },
+    });
+  }, [cardControls, isRevealed, prefersReducedMotion, questionId]);
+
+  useEffect(() => {
+    return () => {
+      for (const timer of cleanupTimersRef.current) {
+        window.clearTimeout(timer);
+      }
+      cleanupTimersRef.current = [];
+    };
+  }, []);
 
   useEffect(() => {
     setAvatarFailed(false);
     setFlagFailed(false);
     setClubFailed(false);
-  }, [reveal?.avatarUrl, data.nationFlagUrl, reveal?.clubLogoUrl]);
+  }, [reveal?.avatarUrl, data.nationFlagUrl, reveal?.clubLogoUrl, revealedClubLogoUrl]);
 
   const canRevealMore = !isRevealed && !hasAnswered && Boolean(onRevealHint);
   const atFloor = serverBasePoints <= FUT_MIN_CORRECT_BASE_POINTS;
   const penaltyTotal = Math.max(0, clues.basePoints - serverBasePoints);
+  const remainingMargin = Math.max(0, serverBasePoints - FUT_MIN_CORRECT_BASE_POINTS);
+
+  const getEffectiveCost = useCallback(
+    (rawCost: number) => Math.min(rawCost, remainingMargin),
+    [remainingMargin],
+  );
+
+  const spawnFloatingDelta = useCallback(
+    (sourceEl: HTMLElement | null, actualCost: number) => {
+      if (prefersReducedMotion || !containerRef.current) return;
+      const containerRect = containerRef.current.getBoundingClientRect();
+      const sourceRect = sourceEl?.getBoundingClientRect();
+      const startX = sourceRect
+        ? sourceRect.left - containerRect.left + sourceRect.width / 2
+        : containerRect.width / 2;
+      const startY = sourceRect
+        ? sourceRect.top - containerRect.top + sourceRect.height / 2
+        : containerRect.height / 2;
+
+      const scoreRect = scoreRef.current?.getBoundingClientRect();
+      const targetX = scoreRect
+        ? scoreRect.left - containerRect.left + scoreRect.width / 2
+        : containerRect.width / 2;
+      const targetY = scoreRect
+        ? scoreRect.top - containerRect.top + scoreRect.height / 2
+        : 16;
+
+      // Tactile card tilt toward the clicked tile without remounting DOM or images
+      const relX = (startX / Math.max(1, containerRect.width) - 0.5) * 2;
+      const relY = (startY / Math.max(1, containerRect.height) - 0.5) * 2;
+      if (isLowPower) {
+        void cardControls.start({
+          scale: [0.98, 1],
+          transition: { duration: 0.24, ease: [0.16, 1, 0.3, 1] },
+        });
+      } else {
+        const rx = Math.max(-5, Math.min(5, -relY * 5));
+        const ry = Math.max(-6, Math.min(6, relX * 6));
+        void cardControls.start({
+          scale: [0.978, 1],
+          rotateX: [rx, 0],
+          rotateY: [ry, 0],
+          transition: { duration: 0.34, ease: [0.16, 1, 0.3, 1] },
+        });
+      }
+
+      const id = ++deltaIdRef.current;
+      const isFree = actualCost <= 0;
+      const label = isFree ? 'GRATUIT' : `−${actualCost} pt${actualCost > 1 ? 's' : ''}`;
+
+      setFloatingDeltas((prev) => [
+        ...prev.slice(-5),
+        { id, startX, startY, targetX, targetY, label, isFree, cost: actualCost },
+      ]);
+
+      // Punch the score counter right as the flying label lands (after readable pop + hold + glide)
+      if (!isFree) {
+        const hitDelay = isLowPower ? 780 : 1000;
+        const hitTimer = window.setTimeout(() => {
+          setScoreHitKey((k) => k + 1);
+        }, hitDelay);
+        cleanupTimersRef.current.push(hitTimer);
+      }
+
+      const timer = window.setTimeout(() => {
+        setFloatingDeltas((prev) => prev.filter((item) => item.id !== id));
+      }, 1500);
+      cleanupTimersRef.current.push(timer);
+    },
+    [cardControls, isLowPower, prefersReducedMotion],
+  );
 
   const handleTileClick = useCallback(
-    async (key: FutRevealKey) => {
+    async (key: FutRevealKey, event?: React.MouseEvent<HTMLButtonElement>) => {
       if (!canRevealMore || !onRevealHint) return;
       if (revealedHints[key] !== undefined || pendingKey === key) return;
+      const sourceEl = event?.currentTarget ?? null;
       setPendingKey(key);
       try {
         const ack = await onRevealHint(questionId, key);
         if (ack.ok && ack.key !== undefined && ack.value !== undefined) {
-          setRevealedHints((prev) => ({ ...prev, [ack.key!]: ack.value! }));
+          const prevBasePoints = basePointsRef.current;
+          setRevealedHints((prev) => {
+            const next: Partial<Record<FutRevealKey, string | number>> = {
+              ...prev,
+              [ack.key!]: ack.value!,
+            };
+            if (ack.key === 'club' && ack.leagueValue !== undefined) {
+              next.league = ack.leagueValue;
+            }
+            return next;
+          });
+          if (ack.key === 'club' && ack.clubLogoUrl) {
+            setRevealedClubLogoUrl(ack.clubLogoUrl);
+          }
           const nextCount = ack.revealedCount ?? serverRevealedCount + 1;
           setServerRevealedCount(nextCount);
-          if (typeof ack.remainingBasePoints === 'number') {
-            setServerBasePoints(ack.remainingBasePoints);
-          } else {
-            setServerBasePoints(
-              Math.max(
-                FUT_MIN_CORRECT_BASE_POINTS,
-                clues.basePoints - nextCount * FUT_HINT_PENALTY_PER_REVEAL,
-              ),
-            );
-          }
+          const rawCost =
+            ack.key === 'club'
+              ? revealedHints.league !== undefined
+                ? FUT_CLUB_PENALTY
+                : FUT_CLUB_PENALTY + FUT_HINT_PENALTY_PER_REVEAL
+              : FUT_HINT_PENALTY_PER_REVEAL;
+          const nextBasePoints =
+            typeof ack.remainingBasePoints === 'number'
+              ? ack.remainingBasePoints
+              : Math.max(FUT_MIN_CORRECT_BASE_POINTS, prevBasePoints - rawCost);
+          basePointsRef.current = nextBasePoints;
+          setServerBasePoints(nextBasePoints);
+          const actualCost = Math.max(0, prevBasePoints - nextBasePoints);
+          spawnFloatingDelta(sourceEl, actualCost);
           soundFx.playOrderStepFocus(Math.min(5, nextCount));
         }
       } finally {
@@ -184,17 +339,17 @@ export const FutCardStage = React.memo(function FutCardStage({
     },
     [
       canRevealMore,
-      clues.basePoints,
       onRevealHint,
       pendingKey,
       questionId,
       revealedHints,
       serverRevealedCount,
+      spawnFloatingDelta,
     ],
   );
 
-  const cardWidth = compact ? 'w-[228px] sm:w-[244px]' : 'w-[276px] sm:w-[308px]';
-  const cardHeight = compact ? 'h-[332px] sm:h-[354px]' : 'h-[398px] sm:h-[436px]';
+  const cardWidth = compact ? 'w-[238px] sm:w-[254px]' : 'w-[288px] sm:w-[318px]';
+  const cardHeight = compact ? 'h-[358px] sm:h-[378px]' : 'h-[430px] sm:h-[464px]';
 
   const isEliteReveal = isRevealed && reveal && reveal.ovr >= 87;
   const outerGradient = isEliteReveal
@@ -204,13 +359,25 @@ export const FutCardStage = React.memo(function FutCardStage({
   const statusRing =
     isRevealed && typeof isCorrect === 'boolean'
       ? isCorrect
-        ? 'drop-shadow-[0_14px_28px_rgba(16,185,129,0.28)]'
-        : 'drop-shadow-[0_14px_28px_rgba(0,0,0,0.45)]'
-      : 'drop-shadow-[0_16px_32px_rgba(0,0,0,0.5)]';
+        ? 'drop-shadow-[0_14px_26px_rgba(0,0,0,0.52)]'
+        : 'drop-shadow-[0_14px_26px_rgba(0,0,0,0.48)]'
+      : 'drop-shadow-[0_16px_30px_rgba(0,0,0,0.52)]';
 
   const posValue = isRevealed && reveal ? reveal.pos : (revealedHints.pos as string | undefined);
   const leagueValue =
     isRevealed && reveal ? reveal.league : (revealedHints.league as string | undefined);
+  const clubNameValue =
+    isRevealed && reveal ? reveal.club : (revealedHints.club as string | undefined);
+  const clubLogoValue =
+    isRevealed && reveal ? reveal.clubLogoUrl : revealedClubLogoUrl ?? undefined;
+  const isClubRevealed = clubNameValue !== undefined;
+
+  const statCost = getEffectiveCost(FUT_HINT_PENALTY_PER_REVEAL);
+  const clubRawCost =
+    leagueValue !== undefined
+      ? FUT_CLUB_PENALTY
+      : FUT_CLUB_PENALTY + FUT_HINT_PENALTY_PER_REVEAL;
+  const clubCost = getEffectiveCost(clubRawCost);
 
   const renderStatRow = (idx: number) => {
     const key = STAT_KEYS[idx];
@@ -222,14 +389,27 @@ export const FutCardStage = React.memo(function FutCardStage({
       return (
         <motion.div
           key={key}
-          initial={prefersReducedMotion || isRevealed ? false : { opacity: 0.4, scale: 0.85 }}
-          animate={{ opacity: 1, scale: 1 }}
-          transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
-          className={`flex items-center justify-center gap-1.5 leading-tight ${
-            compact ? 'h-[22px] text-[13px] sm:text-[14px]' : 'h-[28px] text-[15px] sm:text-[17px]'
+          initial={
+            prefersReducedMotion || isRevealed
+              ? false
+              : { opacity: 0, rotateX: -75, scale: 0.82 }
+          }
+          animate={{ opacity: 1, rotateX: 0, scale: 1 }}
+          transition={{ duration: 0.28, ease: [0.16, 1, 0.3, 1] }}
+          className={`relative flex items-center justify-center gap-1.5 leading-tight ${
+            compact ? 'h-[22px] text-[13px] sm:text-[14px]' : 'h-[27px] text-[15px] sm:text-[17px]'
           }`}
         >
-          <span className="w-7 text-right font-display font-black tabular-nums text-[#1E1304]">
+          {!prefersReducedMotion && !isRevealed && (
+            <motion.span
+              aria-hidden="true"
+              initial={{ opacity: 0.75, scale: 0.9 }}
+              animate={{ opacity: 0, scale: 1.45 }}
+              transition={{ duration: 0.42, ease: 'easeOut' }}
+              className="pointer-events-none absolute inset-x-1 inset-y-0 rounded-[4px] border border-[#FFF4C4]"
+            />
+          )}
+          <span className="w-7 text-right font-mono font-extrabold tabular-nums text-[#1E1304]">
             {val}
           </span>
           <span className="w-7 text-left text-[10px] font-bold tracking-wider text-[#432C0B] sm:text-[11px]">
@@ -243,22 +423,22 @@ export const FutCardStage = React.memo(function FutCardStage({
       <div
         key={key}
         className={`flex items-center justify-center gap-1.5 ${
-          compact ? 'h-[22px]' : 'h-[28px]'
+          compact ? 'h-[22px]' : 'h-[27px]'
         }`}
       >
         <button
           type="button"
-          onClick={() => void handleTileClick(key)}
+          onClick={(e) => void handleTileClick(key, e)}
           disabled={!canRevealMore || isLoading}
           title={
             canRevealMore
-              ? `Révéler ${label} (${atFloor ? 'gratuit, plancher atteint' : '-1 pt'})`
+              ? `Révéler ${label} (${statCost === 0 ? 'gratuit, plancher atteint' : `−${statCost} pt`})`
               : `${label} masqué`
           }
-          aria-label={`Révéler la stat ${label}`}
-          className={`group relative flex h-[24px] w-[36px] items-center justify-center rounded-[5px] border border-dashed border-[#4A310A]/55 bg-[#3B2708]/16 font-display text-[12px] font-black text-[#2B1C06] transition duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1E1304] ${
+          aria-label={`Révéler la stat ${label} (${statCost === 0 ? 'gratuit' : `-${statCost} pt`})`}
+          className={`group relative flex h-[24px] w-[38px] items-center justify-center rounded-[5px] border border-dashed border-[#4A310A]/60 bg-[#3B2708]/16 font-mono text-[12px] font-extrabold tabular-nums text-[#2B1C06] transition duration-150 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#1E1304] ${
             canRevealMore
-              ? 'cursor-pointer hover:border-[#2A1A05] hover:bg-[#3B2708]/28 active:scale-95'
+              ? 'cursor-pointer hover:-translate-y-px hover:border-[#2A1A05] hover:bg-[#3B2708]/30 active:translate-y-px active:scale-95'
               : 'cursor-default opacity-65'
           } ${isLoading ? 'opacity-50' : ''}`}
         >
@@ -267,7 +447,7 @@ export const FutCardStage = React.memo(function FutCardStage({
           </span>
           {canRevealMore && (
             <span className="hidden text-[10px] font-extrabold tracking-tight text-[#231503] group-hover:inline">
-              {atFloor ? '0' : '-1'}
+              {statCost === 0 ? '0' : `−${statCost}`}
             </span>
           )}
         </button>
@@ -280,54 +460,108 @@ export const FutCardStage = React.memo(function FutCardStage({
 
   return (
     <div
-      className={`flex flex-col items-center ${compact ? 'mt-2' : 'mt-3 sm:mt-4'}`}
+      ref={containerRef}
+      className={`relative flex flex-col items-center ${compact ? 'mt-2' : 'mt-3 sm:mt-4'}`}
       style={{ perspective: '1000px' }}
     >
-      {/* Clear live points readout & 1-line guide (QUESTION phase only) */}
+      {/* Ultra-compact 2-line points & rules header (QUESTION phase only) */}
       {!isRevealed && (
-        <div className="mb-3 flex w-full max-w-[360px] flex-col items-center gap-1 text-center">
-          <div className="flex flex-wrap items-center justify-center gap-x-2.5 gap-y-0.5 text-sm">
-            <span className="text-slate-400">Gain de base</span>
+        <div className="mb-2.5 flex w-full max-w-[390px] flex-col items-center gap-0.5 text-center">
+          <div className="flex flex-wrap items-center justify-center gap-x-1.5 gap-y-0.5 text-xs sm:text-sm">
+            <span className="text-slate-300">À gagner :</span>
             <motion.span
-              key={serverBasePoints}
-              initial={prefersReducedMotion ? false : { scale: 1.18, y: -2 }}
-              animate={{ scale: 1, y: 0 }}
-              transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
-              className={`font-display text-base font-black tabular-nums ${
-                penaltyTotal > 0 ? 'text-amber-300' : 'text-emerald-300'
-              }`}
+              ref={scoreRef}
+              key={`score-${serverBasePoints}-${scoreHitKey}`}
+              initial={
+                prefersReducedMotion || scoreHitKey === 0
+                  ? false
+                  : { scale: 1.32, y: -3, color: '#FCA5A5' }
+              }
+              animate={{
+                scale: 1,
+                y: 0,
+                color: atFloor ? '#FCD34D' : penaltyTotal > 0 ? '#FBBF24' : '#6EE7B7',
+              }}
+              transition={{ duration: 0.34, ease: [0.16, 1, 0.3, 1] }}
+              className="inline-block font-mono text-base font-extrabold tabular-nums sm:text-[18px]"
             >
               {serverBasePoints} pts
             </motion.span>
             {penaltyTotal > 0 && (
-              <span className="text-xs font-semibold tabular-nums text-rose-300">
-                (-{penaltyTotal} pt{penaltyTotal > 1 ? 's' : ''})
+              <span className="font-mono text-[11px] font-bold tabular-nums text-rose-300 sm:text-xs">
+                (−{penaltyTotal})
               </span>
             )}
             {clues.maxSpeedBonus > 0 && (
               <>
-                <span aria-hidden="true" className="text-slate-600">
+                <span aria-hidden="true" className="text-white/20">
                   ·
                 </span>
-                <span className="text-xs text-slate-400 tabular-nums">
+                <span className="font-mono text-[11px] text-slate-400 tabular-nums sm:text-xs">
                   +{clues.maxSpeedBonus} rapidité
                 </span>
               </>
             )}
           </div>
-          <p className="text-[12px] leading-snug text-slate-400">
+
+          <p className="max-w-[390px] text-[11.5px] leading-tight text-slate-300 sm:text-xs">
             {hasAnswered ? (
-              'Réponse enregistrée — en attente de la révélation'
+              'Réponse envoyée — joueur révélé juste après.'
             ) : atFloor ? (
-              `Plancher atteint (${FUT_MIN_CORRECT_BASE_POINTS} pts min.) : les cases restantes sont gratuites`
+              <>
+                Plancher atteint :{' '}
+                <span className="font-semibold text-amber-300">
+                  tous les ? restants sont gratuits !
+                </span>
+              </>
+            ) : isClubRevealed ? (
+              <>
+                Clique les <span className="font-mono font-bold text-amber-300">?</span> pour
+                t’aider{' '}
+                <span className="text-slate-400">
+                  (<span className="font-mono tabular-nums text-slate-200">−{FUT_HINT_PENALTY_PER_REVEAL} pt</span>{' '}
+                  par indice · min.{' '}
+                  <span className="font-mono tabular-nums text-slate-200">
+                    {FUT_MIN_CORRECT_BASE_POINTS} pts
+                  </span>
+                  )
+                </span>
+              </>
+            ) : leagueValue !== undefined ? (
+              <>
+                <span className="font-mono font-semibold tabular-nums text-slate-200">
+                  −{FUT_HINT_PENALTY_PER_REVEAL} pt
+                </span>{' '}
+                par indice{' '}
+                <span className="text-slate-400">
+                  (club{' '}
+                  <span className="font-mono tabular-nums text-slate-200">
+                    −{FUT_CLUB_PENALTY} pts
+                  </span>{' '}
+                  · min.{' '}
+                  <span className="font-mono tabular-nums text-slate-200">
+                    {FUT_MIN_CORRECT_BASE_POINTS} pts
+                  </span>
+                  )
+                </span>
+              </>
             ) : (
               <>
-                Clique sur une case{' '}
-                <span className="inline-flex h-4 w-4 items-center justify-center rounded-[3px] border border-dashed border-amber-400/55 bg-amber-400/15 font-display text-[10px] font-black text-amber-200">
-                  ?
+                <span className="font-mono font-semibold tabular-nums text-slate-200">
+                  −{FUT_HINT_PENALTY_PER_REVEAL} pt
                 </span>{' '}
-                pour la révéler (<span className="font-semibold text-amber-200">-1 pt</span> · min.{' '}
-                {FUT_MIN_CORRECT_BASE_POINTS} pts)
+                par indice{' '}
+                <span className="text-slate-400">
+                  (club + ligue{' '}
+                  <span className="font-mono tabular-nums text-slate-200">
+                    −{FUT_CLUB_PENALTY + FUT_HINT_PENALTY_PER_REVEAL} pts
+                  </span>{' '}
+                  · min.{' '}
+                  <span className="font-mono tabular-nums text-slate-200">
+                    {FUT_MIN_CORRECT_BASE_POINTS} pts
+                  </span>
+                  )
+                </span>
               </>
             )}
           </p>
@@ -335,15 +569,9 @@ export const FutCardStage = React.memo(function FutCardStage({
       )}
 
       <motion.div
-        initial={
-          prefersReducedMotion
-            ? { opacity: 1 }
-            : isRevealed
-              ? { opacity: 0.7, scale: 0.94, rotateY: -22 }
-              : { opacity: 0, scale: 0.95, y: 10 }
-        }
-        animate={{ opacity: 1, scale: 1, rotateY: 0, y: 0 }}
-        transition={{ duration: prefersReducedMotion ? 0 : 0.42, ease: [0.16, 1, 0.3, 1] }}
+        key={isRevealed ? `reveal-${questionId}` : `clue-${questionId}`}
+        initial={false}
+        animate={cardControls}
         className={`relative ${cardWidth} ${cardHeight} ${statusRing}`}
       >
         {/* Outer bevelled metallic gold shield */}
@@ -382,12 +610,13 @@ export const FutCardStage = React.memo(function FutCardStage({
               <path d="M32 36 Q130 10 228 36" fill="none" stroke="#FFF7D4" strokeWidth="1" />
             </svg>
 
-            {/* Diagonal metallic sheen on reveal */}
-            {isRevealed && !prefersReducedMotion && (
+            {/* One-shot diagonal metallic sheen on entrance and reveal (no perpetual loop) */}
+            {!prefersReducedMotion && !isLowPower && (
               <motion.div
+                key={isRevealed ? `sheen-rev-${questionId}` : `sheen-in-${questionId}`}
                 initial={{ x: '-115%', opacity: 0 }}
-                animate={{ x: '135%', opacity: [0, 0.55, 0] }}
-                transition={{ duration: 0.78, delay: 0.12, ease: 'easeOut' }}
+                animate={{ x: '145%', opacity: [0, isRevealed ? 0.55 : 0.32, 0] }}
+                transition={{ duration: isRevealed ? 0.78 : 0.92, delay: 0.14, ease: 'easeOut' }}
                 className="pointer-events-none absolute inset-y-0 w-1/2"
                 style={{
                   background:
@@ -397,17 +626,23 @@ export const FutCardStage = React.memo(function FutCardStage({
             )}
 
             {/* Card content layout */}
-            <div className="relative z-10 flex h-full flex-col px-4 pt-5 pb-6 text-[#271906] sm:px-5 sm:pt-6 sm:pb-7">
+            <div
+              className={`relative z-10 flex h-full flex-col text-[#271906] ${
+                compact
+                  ? 'px-4 pt-4 pb-6 sm:px-4 sm:pt-5 sm:pb-7'
+                  : 'px-4 pt-5 pb-7 sm:px-5 sm:pt-6 sm:pb-8'
+              }`}
+            >
               {/* Top hero row: OVR + clickable Position + Silhouette/Portrait */}
               <div
-                className={`relative flex ${
-                  compact ? 'h-[146px] sm:h-[156px]' : 'h-[170px] sm:h-[188px]'
-                } w-full items-stretch`}
+                className={`relative flex w-full items-stretch ${
+                  compact ? 'h-[126px] sm:h-[136px]' : 'h-[154px] sm:h-[172px]'
+                }`}
               >
-                <div className="z-10 flex w-[66px] shrink-0 flex-col items-center pt-1 sm:w-[72px]">
+                <div className="z-10 flex w-[66px] shrink-0 flex-col items-center pt-1 sm:w-[74px]">
                   <span
                     className={`font-display font-black leading-none tracking-tight tabular-nums ${
-                      compact ? 'text-[38px] sm:text-[42px]' : 'text-[44px] sm:text-[50px]'
+                      compact ? 'text-[36px] sm:text-[40px]' : 'text-[44px] sm:text-[50px]'
                     }`}
                   >
                     {data.ovr}
@@ -417,10 +652,12 @@ export const FutCardStage = React.memo(function FutCardStage({
                   {posValue !== undefined ? (
                     <motion.span
                       initial={
-                        prefersReducedMotion || isRevealed ? false : { opacity: 0.4, scale: 0.85 }
+                        prefersReducedMotion || isRevealed
+                          ? false
+                          : { opacity: 0, rotateX: -75, scale: 0.8 }
                       }
-                      animate={{ opacity: 1, scale: 1 }}
-                      transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+                      animate={{ opacity: 1, rotateX: 0, scale: 1 }}
+                      transition={{ duration: 0.28, ease: [0.16, 1, 0.3, 1] }}
                       className={`mt-1.5 font-display font-extrabold tracking-wide text-[#3D2709] ${
                         compact ? 'text-sm sm:text-base' : 'text-base sm:text-lg'
                       }`}
@@ -430,17 +667,17 @@ export const FutCardStage = React.memo(function FutCardStage({
                   ) : (
                     <button
                       type="button"
-                      onClick={() => void handleTileClick('pos')}
+                      onClick={(e) => void handleTileClick('pos', e)}
                       disabled={!canRevealMore || pendingKey === 'pos'}
                       title={
                         canRevealMore
-                          ? `Révéler le poste (${atFloor ? 'gratuit' : '-1 pt'})`
+                          ? `Révéler le poste (${statCost === 0 ? 'gratuit' : `−${statCost} pt`})`
                           : 'Poste masqué'
                       }
-                      aria-label="Révéler le poste"
-                      className={`group mt-1.5 flex h-[26px] w-[48px] items-center justify-center rounded-[5px] border border-dashed border-[#4A310A]/55 bg-[#3B2708]/16 font-display text-[11px] font-black text-[#2B1C06] transition duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1E1304] ${
+                      aria-label={`Révéler le poste (${statCost === 0 ? 'gratuit' : `-${statCost} pt`})`}
+                      className={`group mt-1.5 flex h-[26px] w-[50px] items-center justify-center rounded-[5px] border border-dashed border-[#4A310A]/60 bg-[#3B2708]/16 font-display text-[11px] font-black text-[#2B1C06] transition duration-150 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#1E1304] ${
                         canRevealMore
-                          ? 'cursor-pointer hover:border-[#2A1A05] hover:bg-[#3B2708]/28 active:scale-95'
+                          ? 'cursor-pointer hover:-translate-y-px hover:border-[#2A1A05] hover:bg-[#3B2708]/30 active:translate-y-px active:scale-95'
                           : 'cursor-default opacity-65'
                       }`}
                     >
@@ -448,16 +685,16 @@ export const FutCardStage = React.memo(function FutCardStage({
                         {pendingKey === 'pos' ? '…' : '?'}
                       </span>
                       {canRevealMore && (
-                        <span className="hidden text-[10px] font-extrabold tracking-tight text-[#231503] group-hover:inline">
-                          {atFloor ? 'Poste' : '-1 pt'}
+                        <span className="hidden font-mono text-[10px] font-extrabold tabular-nums tracking-tight text-[#231503] group-hover:inline">
+                          {statCost === 0 ? 'Poste' : `−${statCost}`}
                         </span>
                       )}
                     </button>
                   )}
 
-                  <span className="mt-2 h-px w-8 bg-[#4A310A]/30" aria-hidden="true" />
-                  <span className="mt-1.5 text-[10px] font-bold uppercase tracking-wider text-[#4A310A]/80">
-                    {data.isWomen ? 'F' : 'H'}
+                  <span className="mt-2 h-px w-8 bg-[#4A310A]/28" aria-hidden="true" />
+                  <span className="mt-1 text-[9px] font-bold uppercase tracking-wider text-[#4A310A]/75">
+                    {posValue !== undefined ? 'POSTE' : 'NOTE'}
                   </span>
                 </div>
 
@@ -467,6 +704,7 @@ export const FutCardStage = React.memo(function FutCardStage({
                     <img
                       src={reveal.avatarUrl}
                       alt={reveal.name}
+                      decoding="async"
                       referrerPolicy="no-referrer"
                       onError={() => setAvatarFailed(true)}
                       className="h-[104%] w-auto max-w-full object-contain object-bottom drop-shadow-[0_4px_10px_rgba(32,20,4,0.3)]"
@@ -501,7 +739,7 @@ export const FutCardStage = React.memo(function FutCardStage({
                   {renderStatRow(2)}
                 </div>
 
-                <div className="h-16 w-px bg-[#4A310A]/28 sm:h-[76px]" aria-hidden="true" />
+                <div className="h-16 w-px bg-[#4A310A]/28 sm:h-[74px]" aria-hidden="true" />
 
                 <div className="space-y-1">
                   {renderStatRow(3)}
@@ -510,60 +748,21 @@ export const FutCardStage = React.memo(function FutCardStage({
                 </div>
               </div>
 
-              {/* Bottom row: Flag (always visible) · Club (hidden until REVEAL) · League (clickable) */}
-              <div className="mt-auto flex flex-col items-center gap-1.5 pt-2">
-                <div className="flex items-center justify-center gap-4">
-                  <div className="flex flex-col items-center">
-                    {!flagFailed && data.nationFlagUrl ? (
-                      <img
-                        src={data.nationFlagUrl}
-                        alt={data.nation}
-                        title={data.nation}
-                        referrerPolicy="no-referrer"
-                        onError={() => setFlagFailed(true)}
-                        className={`${
-                          compact ? 'h-5 w-7' : 'h-[22px] w-8'
-                        } rounded-[2px] border border-[#3B2809]/30 object-cover shadow-xs`}
-                      />
-                    ) : (
-                      <span className="text-[11px] font-bold text-[#2D1D07]">{data.nation}</span>
-                    )}
-                  </div>
+              <div className="my-1.5 h-px w-full bg-[#4A310A]/22" aria-hidden="true" />
 
-                  <span className="h-5 w-px bg-[#4A310A]/25" aria-hidden="true" />
-
-                  {isRevealed && reveal ? (
-                    !clubFailed && reveal.clubLogoUrl ? (
-                      <img
-                        src={reveal.clubLogoUrl}
-                        alt={reveal.club}
-                        title={reveal.club}
-                        referrerPolicy="no-referrer"
-                        onError={() => setClubFailed(true)}
-                        className={`${
-                          compact ? 'h-7 w-7' : 'h-8 w-8'
-                        } object-contain drop-shadow-[0_1px_2px_rgba(0,0,0,0.2)]`}
-                      />
-                    ) : (
-                      <span className="max-w-[82px] truncate text-[11px] font-bold text-[#2D1D07]">
-                        {reveal.club}
-                      </span>
-                    )
-                  ) : (
-                    <MaskedClubShield sizeClass={compact ? 'h-7 w-6' : 'h-8 w-7'} />
-                  )}
-                </div>
-
-                {/* League (clickable mystery button during QUESTION) */}
+              {/* League bar placed in the wide section BEFORE the lower shield bevel */}
+              <div className="flex items-center justify-center px-1.5">
                 {leagueValue !== undefined ? (
                   <motion.p
                     initial={
-                      prefersReducedMotion || isRevealed ? false : { opacity: 0.4, scale: 0.92 }
+                      prefersReducedMotion || isRevealed
+                        ? false
+                        : { opacity: 0, rotateX: -75, scale: 0.9 }
                     }
-                    animate={{ opacity: 1, scale: 1 }}
-                    transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
-                    className={`max-w-[88%] truncate text-center font-bold tracking-wide text-[#332107] ${
-                      compact ? 'text-[10px]' : 'text-[11px] sm:text-[12px]'
+                    animate={{ opacity: 1, rotateX: 0, scale: 1 }}
+                    transition={{ duration: 0.28, ease: [0.16, 1, 0.3, 1] }}
+                    className={`w-full text-center font-bold leading-tight tracking-wide text-[#2D1C06] ${
+                      compact ? 'text-[10.5px] sm:text-[11px]' : 'text-[11.5px] sm:text-[12.5px]'
                     }`}
                     title={leagueValue}
                   >
@@ -572,34 +771,201 @@ export const FutCardStage = React.memo(function FutCardStage({
                 ) : (
                   <button
                     type="button"
-                    onClick={() => void handleTileClick('league')}
+                    onClick={(e) => void handleTileClick('league', e)}
                     disabled={!canRevealMore || pendingKey === 'league'}
                     title={
                       canRevealMore
-                        ? `Révéler le championnat (${atFloor ? 'gratuit' : '-1 pt'})`
+                        ? `Révéler le championnat (${statCost === 0 ? 'gratuit' : `−${statCost} pt`})`
                         : 'Championnat masqué'
                     }
-                    aria-label="Révéler le championnat"
-                    className={`group flex h-[24px] items-center justify-center gap-1 rounded-[5px] border border-dashed border-[#4A310A]/55 bg-[#3B2708]/16 px-2.5 text-[10px] font-extrabold tracking-wide text-[#2B1C06] transition duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1E1304] sm:text-[11px] ${
+                    aria-label={`Révéler le championnat (${statCost === 0 ? 'gratuit' : `-${statCost} pt`})`}
+                    className={`group flex h-[26px] items-center justify-center gap-1.5 rounded-[5px] border border-dashed border-[#4A310A]/60 bg-[#3B2708]/16 px-2.5 text-[10.5px] font-extrabold tracking-wide text-[#2B1C06] transition duration-150 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#1E1304] sm:text-[11.5px] ${
                       canRevealMore
-                        ? 'cursor-pointer hover:border-[#2A1A05] hover:bg-[#3B2708]/28 active:scale-95'
+                        ? 'cursor-pointer hover:-translate-y-px hover:border-[#2A1A05] hover:bg-[#3B2708]/30 active:translate-y-px active:scale-95'
                         : 'cursor-default opacity-65'
                     }`}
                   >
                     <span>
                       {pendingKey === 'league'
                         ? '…'
-                        : canRevealMore
-                          ? `? Championnat${atFloor ? '' : ' (-1)'}`
-                          : '? Championnat'}
+                        : '? Championnat'}
                     </span>
+                    {canRevealMore && (
+                      <span className="font-mono text-[10px] font-extrabold tabular-nums text-[#3D2709]/85">
+                        {statCost === 0 ? '0' : `−${statCost}`}
+                      </span>
+                    )}
                   </button>
                 )}
+              </div>
+
+              {/* Bottom icons row: Nation Flag (always visible) | Club (clickable -2 pts!) */}
+              <div className="mt-auto flex items-center justify-center gap-4 pt-2 sm:gap-5">
+                <div className="flex flex-col items-center gap-0.5">
+                  {!flagFailed && data.nationFlagUrl ? (
+                    <img
+                      src={data.nationFlagUrl}
+                      alt={data.nation}
+                      title={data.nation}
+                      decoding="async"
+                      referrerPolicy="no-referrer"
+                      onError={() => setFlagFailed(true)}
+                      className={`${
+                        compact ? 'h-5 w-7' : 'h-[24px] w-[34px]'
+                      } rounded-[2px] border border-[#3B2809]/35 object-cover shadow-xs`}
+                    />
+                  ) : (
+                    <span className="max-w-[72px] truncate text-[10px] font-bold text-[#2D1D07]">
+                      {data.nation}
+                    </span>
+                  )}
+                  <span className="text-[9px] font-bold uppercase tracking-wider text-[#4A310A]/75">
+                    Pays
+                  </span>
+                </div>
+
+                <span className="h-7 w-px bg-[#4A310A]/28" aria-hidden="true" />
+
+                <div className="flex flex-col items-center gap-0.5">
+                  {isClubRevealed ? (
+                    <motion.div
+                      initial={
+                        prefersReducedMotion || isRevealed
+                          ? false
+                          : { opacity: 0, rotateY: -90, scale: 0.78 }
+                      }
+                      animate={{ opacity: 1, rotateY: 0, scale: 1 }}
+                      transition={{ duration: 0.34, ease: [0.16, 1, 0.3, 1] }}
+                      className="flex flex-col items-center gap-0.5"
+                    >
+                      {!clubFailed && clubLogoValue ? (
+                        <img
+                          src={clubLogoValue}
+                          alt={clubNameValue}
+                          title={clubNameValue}
+                          decoding="async"
+                          referrerPolicy="no-referrer"
+                          onError={() => setClubFailed(true)}
+                          className={`${
+                            compact ? 'h-7 w-7' : 'h-8 w-8'
+                          } object-contain drop-shadow-[0_1px_2px_rgba(0,0,0,0.22)]`}
+                        />
+                      ) : (
+                        <span className="max-w-[78px] truncate text-[10.5px] font-extrabold text-[#2D1D07]">
+                          {clubNameValue}
+                        </span>
+                      )}
+                      <span className="text-[9px] font-bold uppercase tracking-wider text-[#4A310A]/75">
+                        Club
+                      </span>
+                    </motion.div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={(e) => void handleTileClick('club', e)}
+                      disabled={!canRevealMore || pendingKey === 'club'}
+                      title={
+                        canRevealMore
+                          ? `Révéler le club (${clubCost === 0 ? 'gratuit, plancher atteint' : `−${clubCost} pts`})`
+                          : 'Club masqué'
+                      }
+                      aria-label={`Révéler le club (${clubCost === 0 ? 'gratuit' : `-${clubCost} pts`})`}
+                      className={`group flex flex-col items-center gap-0.5 rounded-[6px] px-1.5 py-0.5 transition duration-150 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#1E1304] ${
+                        canRevealMore
+                          ? 'cursor-pointer hover:-translate-y-px hover:bg-[#3B2708]/16 active:translate-y-px active:scale-95'
+                          : 'cursor-default opacity-65'
+                      }`}
+                    >
+                      <MaskedClubShield sizeClass={compact ? 'h-6 w-5' : 'h-7 w-6'} />
+                      <span className="font-mono text-[9.5px] font-extrabold tabular-nums tracking-tight text-[#2B1C06]">
+                        {pendingKey === 'club'
+                          ? '…'
+                          : canRevealMore
+                            ? `Club ${clubCost === 0 ? '0' : `−${clubCost}`}`
+                            : 'Club'}
+                      </span>
+                    </button>
+                  )}
+                </div>
               </div>
             </div>
           </div>
         </div>
       </motion.div>
+
+      {/* GPU-only flying -X pt / GRATUIT chips + lightweight spark burst rendered outside clip-path */}
+      {!prefersReducedMotion && (
+        <div className="pointer-events-none absolute inset-0 z-30 overflow-visible" aria-hidden="true">
+          <AnimatePresence>
+            {floatingDeltas.map((item) => {
+              const holdY = item.startY - 26;
+              const endX = item.isFree ? item.startX : item.targetX;
+              const endY = item.isFree ? item.startY - 72 : item.targetY;
+              return (
+                <React.Fragment key={item.id}>
+                  {/* 4 ultra-light geometric ticks bursting from the revealed tile (desktop only) */}
+                  {!isLowPower &&
+                    SPARK_OFFSETS.map((spark, idx) => (
+                      <motion.span
+                        key={`${item.id}-s-${idx}`}
+                        initial={{
+                          x: item.startX,
+                          y: item.startY,
+                          opacity: 0.9,
+                          scale: 0.7,
+                          rotate: spark.rot,
+                        }}
+                        animate={{
+                          x: item.startX + spark.x,
+                          y: item.startY + spark.y,
+                          opacity: 0,
+                          scale: 0.15,
+                        }}
+                        transition={{ duration: 0.5, ease: [0.16, 1, 0.3, 1] }}
+                        className="absolute top-0 left-0 h-[2px] w-2.5 -translate-x-1/2 -translate-y-1/2 rounded-[1px] bg-[#FCE6A0]"
+                      />
+                    ))}
+
+                  {/* 3-beat readable chip: pop up -> brief hold -> glide cleanly to score counter */}
+                  <motion.div
+                    initial={{
+                      x: item.startX,
+                      y: item.startY,
+                      opacity: 0,
+                      scale: 0.68,
+                      rotate: -5,
+                    }}
+                    animate={{
+                      x: [item.startX, item.startX, item.startX, endX],
+                      y: [item.startY, holdY, holdY - 6, endY],
+                      opacity: [0, 1, 1, 0],
+                      scale: [0.68, 1.22, 1.08, 0.85],
+                      rotate: [-5, 2, 0, 0],
+                    }}
+                    exit={{ opacity: 0 }}
+                    transition={{
+                      duration: isLowPower ? 1.1 : 1.32,
+                      times: [0, 0.14, 0.44, 1],
+                      ease: [0.22, 1, 0.36, 1],
+                    }}
+                    className="absolute top-0 left-0 -translate-x-1/2 -translate-y-1/2 whitespace-nowrap"
+                  >
+                    <span
+                      className={`inline-block rounded-lg border px-2.5 py-1 font-mono text-[13px] font-extrabold tabular-nums tracking-tight shadow-[0_8px_18px_rgba(0,0,0,0.5)] ${
+                        item.isFree
+                          ? 'border-amber-300/60 bg-[#1B1508] text-amber-300'
+                          : 'border-rose-400/65 bg-[#230F14] text-rose-100'
+                      }`}
+                    >
+                      {item.label}
+                    </span>
+                  </motion.div>
+                </React.Fragment>
+              );
+            })}
+          </AnimatePresence>
+        </div>
+      )}
 
       {/* Clean unboxed metadata strip below card */}
       <div className="mt-2.5 flex flex-wrap items-center justify-center gap-x-2 gap-y-0.5 text-center text-xs text-slate-300">
@@ -612,22 +978,12 @@ export const FutCardStage = React.memo(function FutCardStage({
             <span>{leagueValue}</span>
           </>
         )}
-        {isRevealed && reveal && (
+        {clubNameValue && (
           <>
             <span aria-hidden="true" className="text-slate-500">
               ·
             </span>
-            <span className="font-semibold text-amber-300">{reveal.club}</span>
-          </>
-        )}
-        {!isRevealed && (
-          <>
-            <span aria-hidden="true" className="text-slate-500">
-              ·
-            </span>
-            <span className="text-slate-400">
-              {data.isWomen ? 'Football féminin' : 'Football masculin'}
-            </span>
+            <span className="font-semibold text-amber-300">{clubNameValue}</span>
           </>
         )}
       </div>
