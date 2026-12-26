@@ -355,6 +355,32 @@ export const RevealStage = React.memo(function RevealStage({
     setRevealExtraTotal(null);
   }, [reveal.questionId]);
 
+  // Allow host to advance quickly with Enter or Space in manual advance mode
+  useEffect(() => {
+    if (!isHost || room.settings?.advanceMode !== 'manual') return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
+      if (e.key !== 'Enter' && e.key !== ' ') return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.tagName === 'BUTTON' ||
+          target.tagName === 'A' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (document.querySelector('[role="dialog"]')) return;
+      e.preventDefault();
+      onNextQuestion();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isHost, room.settings?.advanceMode, onNextQuestion]);
+
   const fetchRevealResultsPage = async (opts: {
     search?: string;
     offset?: number;

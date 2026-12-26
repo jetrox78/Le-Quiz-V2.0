@@ -246,8 +246,13 @@ function QuizClientApp() {
     if (room.phase === 'LOBBY' || room.phase === 'COUNTDOWN') {
       void import('./components/CountdownView.tsx').catch(() => {});
       void import('./components/GameView.tsx').catch(() => {});
+    } else if (
+      (room.phase === 'QUESTION' || room.phase === 'REVEAL') &&
+      room.currentQuestionIndex + 1 >= room.totalQuestions
+    ) {
+      void import('./components/PodiumView.tsx').catch(() => {});
     }
-  }, [room?.phase]);
+  }, [room?.phase, room?.currentQuestionIndex, room?.totalQuestions]);
 
   const triggerSafeReload = useCallback(() => {
     if (hasTriggeredReloadRef.current) return;
@@ -1228,7 +1233,7 @@ function QuizClientApp() {
           : 'game';
 
   return (
-    <div className="relative flex min-h-screen w-full flex-col overflow-x-hidden text-slate-100">
+    <div className="relative flex min-h-dvh w-full flex-col overflow-x-hidden text-slate-100">
       <ArcadeBackdrop flash={backdropFlash} streamerMode={isStreamerMode} />
 
       <HeaderBar

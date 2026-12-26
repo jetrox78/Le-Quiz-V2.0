@@ -29,6 +29,7 @@ import type {
   QuestionDifficulty,
   RoomPhase,
 } from '../shared/types.ts';
+import { isLowPowerDevice } from '../utils/perfMode.ts';
 
 const MAP_W = 960;
 const MAP_H = 600;
@@ -323,16 +324,33 @@ export const FranceMapPinStage = React.memo(function FranceMapPinStage({
   const [isDragging, setIsDragging] = useState(false);
   const [outsideWarning, setOutsideWarning] = useState(false);
   const outsideTimerRef = useRef<number | null>(null);
+  const isLowPower = useMemo(() => isLowPowerDevice(), []);
+  const viewRef = useRef<ViewTransform>(view);
+  viewRef.current = view;
 
+  const pointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
+  const dragModeRef = useRef<'none' | 'pan' | 'pinch'>('none');
   const dragRef = useRef<{
-    active: boolean;
-    pointerId: number;
     startClientX: number;
     startClientY: number;
     startTx: number;
     startTy: number;
+    startScale: number;
     moved: boolean;
-  } | null>(null);
+    pinchDist: number;
+    pinchMidX: number;
+    pinchMidY: number;
+  }>({
+    startClientX: 0,
+    startClientY: 0,
+    startTx: 0,
+    startTy: 0,
+    startScale: 1,
+    moved: false,
+    pinchDist: 0,
+    pinchMidX: 0,
+    pinchMidY: 0,
+  });
 
   const isReveal = phase === 'REVEAL';
   const canInteract = phase === 'QUESTION' && !hasAnswered;
@@ -545,24 +563,82 @@ export const FranceMapPinStage = React.memo(function FranceMapPinStage({
   const handlePointerDown = useCallback(
     (e: React.PointerEvent<SVGSVGElement>) => {
       if (e.button !== 0 && e.pointerType === 'mouse') return;
-      e.currentTarget.setPointerCapture?.(e.pointerId);
+      try {
+        e.currentTarget.setPointerCapture?.(e.pointerId);
+      } catch {
+        // ignore
+      }
+
+      pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      const pointers = Array.from(pointersRef.current.values());
+      const cur = viewRef.current;
+
+      if (pointers.length >= 2) {
+        dragModeRef.current = 'pinch';
+        setIsDragging(true);
+        const dx = pointers[1].x - pointers[0].x;
+        const dy = pointers[1].y - pointers[0].y;
+        const midClientX = (pointers[0].x + pointers[1].x) / 2;
+        const midClientY = (pointers[0].y + pointers[1].y) / 2;
+        const svgMid = clientToSvg(midClientX, midClientY) ?? [MAP_W / 2, MAP_H / 2];
+        dragRef.current = {
+          startClientX: midClientX,
+          startClientY: midClientY,
+          startTx: cur.tx,
+          startTy: cur.ty,
+          startScale: cur.scale,
+          moved: true,
+          pinchDist: Math.max(10, Math.hypot(dx, dy)),
+          pinchMidX: svgMid[0],
+          pinchMidY: svgMid[1],
+        };
+        return;
+      }
+
+      dragModeRef.current = 'pan';
       dragRef.current = {
-        active: true,
-        pointerId: e.pointerId,
         startClientX: e.clientX,
         startClientY: e.clientY,
-        startTx: view.tx,
-        startTy: view.ty,
+        startTx: cur.tx,
+        startTy: cur.ty,
+        startScale: cur.scale,
         moved: false,
+        pinchDist: 0,
+        pinchMidX: 0,
+        pinchMidY: 0,
       };
     },
-    [view.tx, view.ty],
+    [clientToSvg],
   );
 
   const handlePointerMove = useCallback(
     (e: React.PointerEvent<SVGSVGElement>) => {
+      if (!pointersRef.current.has(e.pointerId)) return;
+      pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      const pointers = Array.from(pointersRef.current.values());
+
+      if (dragModeRef.current === 'pinch' && pointers.length >= 2) {
+        const dx = pointers[1].x - pointers[0].x;
+        const dy = pointers[1].y - pointers[0].y;
+        const dist = Math.max(10, Math.hypot(dx, dy));
+        const midClientX = (pointers[0].x + pointers[1].x) / 2;
+        const midClientY = (pointers[0].y + pointers[1].y) / 2;
+        const svgMid = clientToSvg(midClientX, midClientY);
+        if (!svgMid) return;
+
+        const d = dragRef.current;
+        const scaleFactor = dist / d.pinchDist;
+        const nextScale = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, d.startScale * scaleFactor));
+        const startMapX = (d.pinchMidX - d.startTx) / d.startScale;
+        const startMapY = (d.pinchMidY - d.startTy) / d.startScale;
+        const next = clampView(nextScale, svgMid[0] - startMapX * nextScale, svgMid[1] - startMapY * nextScale);
+        viewRef.current = next;
+        setView(next);
+        return;
+      }
+
+      if (dragModeRef.current !== 'pan') return;
       const drag = dragRef.current;
-      if (!drag || !drag.active || drag.pointerId !== e.pointerId) return;
       const dxClient = e.clientX - drag.startClientX;
       const dyClient = e.clientY - drag.startClientY;
       if (!drag.moved && Math.hypot(dxClient, dyClient) < DRAG_THRESHOLD_PX) return;
@@ -573,22 +649,46 @@ export const FranceMapPinStage = React.memo(function FranceMapPinStage({
       if (!svg) return;
       const rect = svg.getBoundingClientRect();
       const fitScale = Math.min(rect.width / MAP_W, rect.height / MAP_H) || 1;
-      setView((prev) =>
-        clampView(prev.scale, drag.startTx + dxClient / fitScale, drag.startTy + dyClient / fitScale),
-      );
+      const next = clampView(drag.startScale, drag.startTx + dxClient / fitScale, drag.startTy + dyClient / fitScale);
+      viewRef.current = next;
+      setView(next);
     },
-    [],
+    [clientToSvg],
   );
 
   const handlePointerUp = useCallback(
     (e: React.PointerEvent<SVGSVGElement>) => {
-      const drag = dragRef.current;
-      dragRef.current = null;
-      setIsDragging(false);
-      if (!drag || drag.pointerId !== e.pointerId) return;
-      e.currentTarget.releasePointerCapture?.(e.pointerId);
-      if (!drag.moved && canInteract) {
+      const mode = dragModeRef.current;
+      const moved = dragRef.current.moved;
+      pointersRef.current.delete(e.pointerId);
+      try {
+        e.currentTarget.releasePointerCapture?.(e.pointerId);
+      } catch {
+        // ignore
+      }
+
+      if (mode === 'pan' && !moved && e.type === 'pointerup' && canInteract) {
         placePinAtClient(e.clientX, e.clientY);
+      }
+
+      if (pointersRef.current.size === 0) {
+        dragModeRef.current = 'none';
+        setIsDragging(false);
+      } else if (pointersRef.current.size === 1) {
+        const remaining = Array.from(pointersRef.current.values())[0];
+        const cur = viewRef.current;
+        dragModeRef.current = 'pan';
+        dragRef.current = {
+          startClientX: remaining.x,
+          startClientY: remaining.y,
+          startTx: cur.tx,
+          startTy: cur.ty,
+          startScale: cur.scale,
+          moved: true,
+          pinchDist: 0,
+          pinchMidX: 0,
+          pinchMidY: 0,
+        };
       }
     },
     [canInteract, placePinAtClient],
@@ -690,20 +790,20 @@ export const FranceMapPinStage = React.memo(function FranceMapPinStage({
     <div className="mt-3 space-y-2.5 sm:mt-4">
       <div className="relative overflow-hidden rounded-xl border border-[#6B563E]/60 bg-[#DFD7C2] shadow-[0_10px_30px_rgba(0,0,0,0.45)]">
         {/* Top-left Precision Rule Tag */}
-        <div className="pointer-events-none absolute left-3 top-3 z-10 flex items-center gap-2 rounded-lg border border-[#5B4935]/40 bg-[#F8F3E6]/92 px-2.5 py-1 text-[11px] font-semibold text-[#3C3022] shadow-[0_1px_2px_rgba(0,0,0,0.18)]">
+        <div className="pointer-events-none absolute left-2.5 top-2.5 z-10 flex max-w-[calc(100%-68px)] items-center gap-1.5 rounded-lg border border-[#5B4935]/40 bg-[#F8F3E6]/92 px-2.5 py-1 text-[11px] font-semibold text-[#3C3022] shadow-[0_1px_2px_rgba(0,0,0,0.18)] sm:left-3 sm:top-3 sm:gap-2">
           <MapPin className="h-3.5 w-3.5 shrink-0 text-[#B91C1C]" />
-          <span className="font-mono tabular-nums">≤ {toleranceKm} km</span>
-          <span className="text-[#8D7A61]" aria-hidden="true">·</span>
-          <span>Dépt. = bonus max</span>
+          <span className="shrink-0 font-mono tabular-nums">≤ {toleranceKm} km</span>
+          <span className="shrink-0 text-[#8D7A61]" aria-hidden="true">·</span>
+          <span className="truncate">Dépt. = bonus max</span>
         </div>
 
         {/* Zoom Controls */}
-        <div className="absolute right-3 top-3 z-10 flex flex-col gap-1">
+        <div className="absolute right-3 top-3 z-10 flex flex-col gap-1.5 sm:gap-1">
           <button
             type="button"
             onClick={handleZoomIn}
             aria-label="Zoomer"
-            className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border border-[#5B4935]/40 bg-[#F8F3E6]/92 text-[#3C3022] shadow-[0_1px_2px_rgba(0,0,0,0.2)] transition-colors hover:bg-white active:translate-y-px"
+            className="flex h-10 w-10 cursor-pointer items-center justify-center rounded-lg border border-[#5B4935]/40 bg-[#F8F3E6]/92 text-[#3C3022] shadow-[0_1px_2px_rgba(0,0,0,0.2)] transition-colors hover:bg-white active:translate-y-px sm:h-8 sm:w-8"
           >
             <Plus className="h-4 w-4" />
           </button>
@@ -711,7 +811,7 @@ export const FranceMapPinStage = React.memo(function FranceMapPinStage({
             type="button"
             onClick={handleZoomOut}
             aria-label="Dézoomer"
-            className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border border-[#5B4935]/40 bg-[#F8F3E6]/92 text-[#3C3022] shadow-[0_1px_2px_rgba(0,0,0,0.2)] transition-colors hover:bg-white active:translate-y-px"
+            className="flex h-10 w-10 cursor-pointer items-center justify-center rounded-lg border border-[#5B4935]/40 bg-[#F8F3E6]/92 text-[#3C3022] shadow-[0_1px_2px_rgba(0,0,0,0.2)] transition-colors hover:bg-white active:translate-y-px sm:h-8 sm:w-8"
           >
             <Minus className="h-4 w-4" />
           </button>
@@ -720,9 +820,9 @@ export const FranceMapPinStage = React.memo(function FranceMapPinStage({
               type="button"
               onClick={handleResetView}
               aria-label="Réinitialiser la vue"
-              className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border border-[#5B4935]/40 bg-[#F8F3E6]/92 text-[#3C3022] shadow-[0_1px_2px_rgba(0,0,0,0.2)] transition-colors hover:bg-white active:translate-y-px"
+              className="flex h-10 w-10 cursor-pointer items-center justify-center rounded-lg border border-[#5B4935]/40 bg-[#F8F3E6]/92 text-[#3C3022] shadow-[0_1px_2px_rgba(0,0,0,0.2)] transition-colors hover:bg-white active:translate-y-px sm:h-8 sm:w-8"
             >
-              <LocateFixed className="h-3.5 w-3.5" />
+              <LocateFixed className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
             </button>
           )}
         </div>
@@ -749,6 +849,7 @@ export const FranceMapPinStage = React.memo(function FranceMapPinStage({
                     ? 'cursor-crosshair'
                     : 'cursor-grab'
               }`}
+              style={{ touchAction: 'none' }}
               onPointerDown={handlePointerDown}
               onPointerMove={handlePointerMove}
               onPointerUp={handlePointerUp}
@@ -770,12 +871,14 @@ export const FranceMapPinStage = React.memo(function FranceMapPinStage({
                   vectorEffect="non-scaling-stroke"
                 />
 
-                {/* Soft coastal drop shadow halo underneath France */}
-                <g transform="translate(1.5, 2.5)" opacity={0.18} pointerEvents="none">
-                  {atlas.departments.map((dept) => (
-                    <path key={`sh-${dept.code}`} d={dept.d} fill="#4D3E2B" />
-                  ))}
-                </g>
+                {/* Soft coastal drop shadow halo underneath France (desktop only to keep mobile pinch 60fps) */}
+                {!isLowPower && (
+                  <g transform="translate(1.5, 2.5)" opacity={0.18} pointerEvents="none">
+                    {atlas.departments.map((dept) => (
+                      <path key={`sh-${dept.code}`} d={dept.d} fill="#4D3E2B" />
+                    ))}
+                  </g>
+                )}
 
                 {/* All 96 Metropolitan Departments + Region borders */}
                 <FranceMapDepartmentsLayer
@@ -1240,7 +1343,8 @@ export const FranceMapPinStage = React.memo(function FranceMapPinStage({
               </span>
             ) : outsideWarning ? (
               <span className="text-amber-300 font-medium">
-                Clique à l’intérieur de la France pour poser ton épingle.
+                <span className="sm:hidden">Touche à l’intérieur de la France pour poser ton épingle.</span>
+                <span className="hidden sm:inline">Clique à l’intérieur de la France pour poser ton épingle.</span>
               </span>
             ) : activePin ? (
               <span>
@@ -1248,12 +1352,14 @@ export const FranceMapPinStage = React.memo(function FranceMapPinStage({
                 <span className="font-mono tabular-nums text-slate-400">
                   ({formatCoords(activePin)})
                 </span>{' '}
-                · clique ailleurs en France pour ajuster
+                <span className="sm:hidden">· touche ailleurs pour ajuster</span>
+                <span className="hidden sm:inline">· clique ailleurs en France pour ajuster</span>
               </span>
             ) : (
               <span className="inline-flex items-center gap-1.5">
                 <ZoomIn className="h-3.5 w-3.5 shrink-0 text-slate-400" />
-                <span>Clique en France pour placer ton épingle (molette pour zoomer).</span>
+                <span className="sm:hidden">Pince pour zoomer, puis touche la France pour placer ton épingle.</span>
+                <span className="hidden sm:inline">Clique en France pour placer ton épingle (molette pour zoomer).</span>
               </span>
             )}
           </div>
@@ -1262,7 +1368,7 @@ export const FranceMapPinStage = React.memo(function FranceMapPinStage({
             type="button"
             disabled={!canInteract || !draftPin}
             onClick={handleSubmit}
-            className={`inline-flex min-h-[42px] shrink-0 items-center justify-center gap-2 rounded-lg px-4 py-2 text-xs font-bold whitespace-nowrap transition-colors ${
+            className={`inline-flex min-h-[48px] w-full shrink-0 items-center justify-center gap-2 rounded-lg px-4 py-2 text-xs font-bold whitespace-nowrap transition-colors sm:min-h-[42px] sm:w-auto ${
               hasAnswered
                 ? 'cursor-default border border-emerald-400/35 bg-emerald-500/15 text-emerald-200'
                 : !draftPin

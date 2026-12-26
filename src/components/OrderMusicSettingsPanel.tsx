@@ -729,14 +729,14 @@ export function OrderMusicSettingsPanel({
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Filtrer un style..."
               aria-label="Filtrer les styles musicaux"
-              className="min-h-[38px] w-full rounded-lg border border-white/[0.1] bg-[#080B13] pl-8.5 pr-8 text-xs text-white placeholder:text-slate-500 transition-colors focus:border-white/30 focus:outline-none"
+              className="min-h-[42px] w-full rounded-lg border border-white/[0.1] bg-[#080B13] pl-8.5 pr-10 text-base text-white placeholder:text-slate-500 transition-colors focus:border-white/30 focus:outline-none sm:min-h-[38px] sm:pr-8 sm:text-xs"
             />
             {searchQuery && (
               <button
                 type="button"
                 onClick={() => setSearchQuery('')}
                 aria-label="Effacer le filtre"
-                className="absolute right-2 top-1/2 flex h-6 w-6 -translate-y-1/2 cursor-pointer items-center justify-center rounded-md text-slate-400 hover:bg-white/10 hover:text-white"
+                className="absolute right-1 top-1/2 flex h-9 w-9 -translate-y-1/2 cursor-pointer items-center justify-center rounded-md text-slate-400 hover:bg-white/10 hover:text-white sm:right-2 sm:h-6 sm:w-6"
               >
                 <X className="h-3.5 w-3.5" />
               </button>

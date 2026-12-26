@@ -1496,7 +1496,7 @@ export function LobbySettingsView({
                             type="button"
                             onClick={() => setCategorySearch('')}
                             aria-label="Effacer la recherche"
-                            className="absolute right-1 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-md text-slate-400 hover:text-white cursor-pointer"
+                            className="absolute right-0.5 top-1/2 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-md text-slate-400 hover:text-white cursor-pointer sm:right-1 sm:h-8 sm:w-8"
                           >
                             <X className="h-3.5 w-3.5" />
                           </button>

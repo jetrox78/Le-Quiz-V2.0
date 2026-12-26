@@ -273,6 +273,15 @@ export function DeezerTrackModal({
   }, [open, fetchTracks, stopPreview]);
 
   useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, onClose]);
+
+  useEffect(() => {
     return () => {
       if (previewAudioRef.current) {
         previewAudioRef.current.pause();
@@ -423,7 +432,7 @@ export function DeezerTrackModal({
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
                   placeholder="Titre, artiste, film, animé... (ex : Daft Punk, Indochine, Naruto)"
-                  className="min-h-[42px] w-full rounded-xl border border-white/12 bg-[#070A12] pl-10 pr-3.5 py-2 text-sm text-white placeholder:text-slate-500 focus:border-sky-400 focus:outline-none"
+                  className="min-h-[44px] w-full rounded-xl border border-white/12 bg-[#070A12] pl-10 pr-3.5 py-2 text-base text-white placeholder:text-slate-500 focus:border-sky-400 focus:outline-none sm:min-h-[42px] sm:text-sm"
                 />
               </div>
               <button

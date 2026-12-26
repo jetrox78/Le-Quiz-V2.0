@@ -487,18 +487,61 @@ export function GameView({
     [room.phase, hasAnswered, onSubmitAnswer],
   );
 
+  const handleChooseOption = useCallback(
+    (idx: number) => {
+      if (room.phase !== 'QUESTION' || hasAnswered) return;
+      setSelectedOption(idx);
+      onSubmitAnswer({ optionIndex: idx });
+    },
+    [room.phase, hasAnswered, onSubmitAnswer],
+  );
+
+  // Keyboard shortcuts (A-D or 1-4) for fast QCM answering on desktop
+  useEffect(() => {
+    if (
+      !question ||
+      room.phase !== 'QUESTION' ||
+      hasAnswered ||
+      question.answerMode !== 'qcm' ||
+      !question.options?.length
+    ) {
+      return;
+    }
+    const optionCount = question.options.length;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (document.querySelector('[role="dialog"]')) return;
+      const key = e.key.toLowerCase();
+      let idx = -1;
+      if (key === '1' || key === 'a') idx = 0;
+      else if (key === '2' || key === 'b') idx = 1;
+      else if (key === '3' || key === 'c') idx = 2;
+      else if (key === '4' || key === 'd') idx = 3;
+      if (idx >= 0 && idx < optionCount) {
+        e.preventDefault();
+        handleChooseOption(idx);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [question, room.phase, hasAnswered, handleChooseOption]);
+
   if (!question) return null;
 
   const isStreamerMode = room.mode === 'streamer';
   const hideChoiceLive = isStreamerMode && room.settings?.hideStreamerChoice !== false;
   const connectedCount = room.connectedPlayersCount ?? room.players.filter((p) => p.connected).length;
   const answeredCount = room.answeredPlayersCount ?? room.players.filter((p) => p.hasAnsweredCurrent).length;
-
-  const handleChooseOption = (idx: number) => {
-    if (room.phase !== 'QUESTION' || hasAnswered) return;
-    setSelectedOption(idx);
-    onSubmitAnswer({ optionIndex: idx });
-  };
 
   const handleSubmitFree = (e: React.FormEvent) => {
     e.preventDefault();

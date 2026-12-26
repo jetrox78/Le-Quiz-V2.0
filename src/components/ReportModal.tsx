@@ -265,7 +265,7 @@ export function ReportModal({
             exit={{ opacity: 0 }}
             transition={{ duration: 0.2, ease: EASE_OUT_EXPO }}
             onClick={() => !submitting && onClose()}
-            className="absolute inset-0 bg-[#04060C]/80 backdrop-blur-[2px]"
+            className="absolute inset-0 bg-[#04060C]/86 sm:bg-[#04060C]/80 sm:backdrop-blur-[2px]"
           />
 
           {/* Dialog Panel with subtle perspective settle */}
@@ -291,7 +291,7 @@ export function ReportModal({
                 : { type: 'spring', stiffness: 420, damping: 32, mass: 0.9 }
             }
             style={{ boxShadow: '0 24px 64px rgba(0, 0, 0, 0.72)' }}
-            className={`relative z-10 flex max-h-[92vh] w-full max-w-xl flex-col overflow-hidden rounded-t-2xl border border-white/[0.10] sm:rounded-2xl ${surfaceBg}`}
+            className={`relative z-10 flex max-h-[92dvh] w-full max-w-xl flex-col overflow-hidden rounded-t-2xl border border-white/[0.10] sm:rounded-2xl ${surfaceBg}`}
           >
             {/* Top accent hairline */}
             <div
@@ -335,7 +335,7 @@ export function ReportModal({
                 type="button"
                 onClick={() => !submitting && onClose()}
                 aria-label="Fermer"
-                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-white/[0.08] text-slate-400 transition-colors hover:border-white/[0.18] hover:bg-white/[0.06] hover:text-white cursor-pointer"
+                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-white/[0.08] text-slate-400 transition-colors hover:border-white/[0.18] hover:bg-white/[0.06] hover:text-white cursor-pointer sm:h-8 sm:w-8"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -559,7 +559,7 @@ export function ReportModal({
                                 <select
                                   value={suggestedCategory}
                                   onChange={(e) => setSuggestedCategory(e.target.value)}
-                                  className={`w-full rounded-lg border border-white/[0.10] px-3 py-2 text-xs text-white focus:border-white/[0.25] focus:outline-none ${subSurfaceBg}`}
+                                  className={`w-full rounded-lg border border-white/[0.10] px-3 py-2.5 text-base text-white focus:border-white/[0.25] focus:outline-none sm:py-2 sm:text-xs ${subSurfaceBg}`}
                                 >
                                   <option value="">Choisir une catégorie…</option>
                                   {categoryChoices.map((cat) => (
@@ -590,7 +590,7 @@ export function ReportModal({
                                         onClick={() =>
                                           setSuggestedDifficulty((cur) => (cur === diff ? '' : diff))
                                         }
-                                        className={`relative rounded-md py-1.5 text-xs font-semibold transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-35 ${
+                                        className={`relative min-h-[40px] rounded-md py-1.5 text-xs font-semibold transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-35 sm:min-h-0 ${
                                           active
                                             ? streamerMode
                                               ? 'text-white'
@@ -656,7 +656,7 @@ export function ReportModal({
                               : 'Expliquez brièvement le souci si besoin…'
                             : 'Ex. sur mobile, le bouton Suivant reste bloqué après la manche 3…'
                         }
-                        className={`w-full resize-none rounded-lg border border-white/[0.10] px-3 py-2.5 text-xs leading-relaxed text-white placeholder:text-slate-500 focus:border-white/[0.25] focus:outline-none ${subSurfaceBg}`}
+                        className={`w-full resize-none rounded-lg border border-white/[0.10] px-3 py-2.5 text-base leading-relaxed text-white placeholder:text-slate-500 focus:border-white/[0.25] focus:outline-none sm:text-xs ${subSurfaceBg}`}
                       />
                     </div>
 
