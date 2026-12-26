@@ -8,6 +8,8 @@ import {
   MATH_CATEGORY,
   ORDER_MUSIC_CATEGORY,
 } from '../shared/types.ts';
+import { isCountryShapeQuestion } from '../shared/countryShapeQuestions.ts';
+import { isFranceMapQuestion } from '../shared/franceCities.ts';
 import type { MapPinCoords, PlayerInfo, PlayerRoundResult, RoomStatePayload } from '../shared/types.ts';
 import { isLowPowerDevice } from '../utils/perfMode.ts';
 import { soundFx } from '../utils/soundFx.ts';
@@ -35,6 +37,12 @@ const HistoryOrderStage = lazy(() =>
 );
 const WorldMapPinStage = lazy(() =>
   import('./WorldMapPinStage.tsx').then((m) => ({ default: m.WorldMapPinStage })),
+);
+const FranceMapPinStage = lazy(() =>
+  import('./FranceMapPinStage.tsx').then((m) => ({ default: m.FranceMapPinStage })),
+);
+const CountryShapeStage = lazy(() =>
+  import('./CountryShapeStage.tsx').then((m) => ({ default: m.CountryShapeStage })),
 );
 
 interface GameViewProps {
@@ -328,6 +336,8 @@ export function GameView({
       }
       if (myRevealResult.isCorrect) {
         soundFx.playCorrect();
+      } else if (myRevealResult.pointsEarned > 0) {
+        soundFx.playPartial();
       } else {
         soundFx.playWrong();
       }
@@ -925,6 +935,20 @@ export function GameView({
               </p>
             )}
 
+            {isCountryShapeQuestion(question) && question.shapeCountryId && (
+              <Suspense
+                fallback={
+                  <div className="mt-4 h-[280px] rounded-xl border border-[#6B563E]/40 bg-[#DFD7C2]/30" />
+                }
+              >
+                <CountryShapeStage
+                  countryId={question.shapeCountryId}
+                  phase={room.phase}
+                  hasAnswered={hasAnswered}
+                />
+              </Suspense>
+            )}
+
             {question.mediaType !== 'none' && question.mediaUrl && (
               <div className="mt-4 sm:mt-5">
                 <QuestionMedia
@@ -1165,23 +1189,37 @@ export function GameView({
               </Suspense>
             )}
 
-            {/* Carte du monde (Pin Country) */}
+            {/* Carte du monde / Villes de France */}
             {question.answerMode === 'map' && (
               <Suspense
                 fallback={
                   <div className="mt-4 h-[340px] rounded-xl border border-[#6B563E]/40 bg-[#251D15]" />
                 }
               >
-                <WorldMapPinStage
-                  questionId={question.id}
-                  phase={room.phase}
-                  hasAnswered={hasAnswered}
-                  streamerMode={isStreamerMode}
-                  submittedPin={submittedMapPin}
-                  isClosingSoon={isClosingSoon}
-                  onUpdateMapDraft={onUpdateMapDraft}
-                  onSubmitMapPin={handleSubmitMapPin}
-                />
+                {isFranceMapQuestion(question) ? (
+                  <FranceMapPinStage
+                    questionId={question.id}
+                    phase={room.phase}
+                    hasAnswered={hasAnswered}
+                    streamerMode={isStreamerMode}
+                    submittedPin={submittedMapPin}
+                    toleranceKm={question.mapToleranceKm}
+                    isClosingSoon={isClosingSoon}
+                    onUpdateMapDraft={onUpdateMapDraft}
+                    onSubmitMapPin={handleSubmitMapPin}
+                  />
+                ) : (
+                  <WorldMapPinStage
+                    questionId={question.id}
+                    phase={room.phase}
+                    hasAnswered={hasAnswered}
+                    streamerMode={isStreamerMode}
+                    submittedPin={submittedMapPin}
+                    isClosingSoon={isClosingSoon}
+                    onUpdateMapDraft={onUpdateMapDraft}
+                    onSubmitMapPin={handleSubmitMapPin}
+                  />
+                )}
               </Suspense>
             )}
 

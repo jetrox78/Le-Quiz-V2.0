@@ -18,6 +18,7 @@ import type {
 import {
   HISTORY_ORDER_CATEGORY,
   MAP_COUNTRY_CATEGORY,
+  MAP_FRANCE_CATEGORY,
   MATH_CATEGORY,
   ORDER_GENERAL_CATEGORY,
 } from '../../shared/types.ts';
@@ -211,7 +212,7 @@ export function createEmptyOrderItem(index: number, kind: OrderItemKind = 'gener
 
 export function createEmptyForm(defaultCategory = 'Culture générale'): QuestionFormState {
   const inferredMode: AnswerMode =
-    defaultCategory === MAP_COUNTRY_CATEGORY
+    defaultCategory === MAP_COUNTRY_CATEGORY || defaultCategory === MAP_FRANCE_CATEGORY
       ? 'map'
       : defaultCategory === HISTORY_ORDER_CATEGORY || defaultCategory === ORDER_GENERAL_CATEGORY
         ? 'order'

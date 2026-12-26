@@ -4,6 +4,8 @@ import { ORDER_COUNTRY_QUESTIONS } from '../src/shared/orderCountries.ts';
 import { GUESS_LANGUAGE_QUESTIONS } from '../src/shared/guessLanguageQuestions.ts';
 import { MATH_QUESTIONS } from '../src/shared/mathQuestions.ts';
 import { MAP_QUESTIONS } from '../src/shared/mapQuestions.ts';
+import { FRANCE_MAP_QUESTIONS } from '../src/shared/franceCities.ts';
+import { COUNTRY_SHAPE_QUESTIONS } from '../src/shared/countryShapeQuestions.ts';
 import { HISTORY_ORDER_QUESTIONS } from '../src/shared/historyOrderQuestions.ts';
 import {
   allocateUniqueShortId,
@@ -12,10 +14,12 @@ import {
 } from '../src/shared/shortId.ts';
 import {
   ALL_DIFFICULTIES,
+  COUNTRY_SHAPE_CATEGORY,
   FOOTBALL_CLUBS_CATEGORY,
   GUESS_LANGUAGE_CATEGORY,
   HISTORY_ORDER_CATEGORY,
   MAP_COUNTRY_CATEGORY,
+  MAP_FRANCE_CATEGORY,
   MATH_CATEGORY,
   ORDER_GENERAL_CATEGORY,
   ORDER_MUSIC_CATEGORY,
@@ -48,6 +52,8 @@ const CATEGORY_TO_SLUG: Record<string, string> = {
   [HISTORY_ORDER_CATEGORY]: 'replacelhistoire',
   Géographie: 'geography',
   [MAP_COUNTRY_CATEGORY]: 'cartedumonde',
+  [MAP_FRANCE_CATEGORY]: 'cartedefrance',
+  [COUNTRY_SHAPE_CATEGORY]: 'devinelepaysforme',
   [MATH_CATEGORY]: 'mathematiques',
   Cinéma: 'cinema',
   Séries: 'series',
@@ -406,8 +412,15 @@ export interface AdminQuestionInput {
   orderItems?: OrderMusicItem[];
   correctOrderIds?: string[];
   orderGenreLabel?: string;
+  mapKind?: 'world' | 'france';
   mapTargetCountryId?: string;
   mapTargetCountryName?: string;
+  mapTargetCityId?: string;
+  mapTargetCityName?: string;
+  mapTargetLat?: number;
+  mapTargetLng?: number;
+  mapToleranceKm?: number;
+  shapeCountryId?: string;
   disableTypoTolerance?: boolean;
   explanation?: string;
   explanationMediaType?: MediaType;
@@ -539,6 +552,66 @@ export function validateAdminQuestionInput(
   }
 
   if (answerMode === 'map') {
+    const isFrance =
+      obj['mapKind'] === 'france' ||
+      category === MAP_FRANCE_CATEGORY ||
+      (typeof obj['mapTargetLat'] === 'number' && typeof obj['mapTargetLng'] === 'number');
+    if (isFrance) {
+      const mapTargetLat = typeof obj['mapTargetLat'] === 'number' ? obj['mapTargetLat'] : Number.NaN;
+      const mapTargetLng = typeof obj['mapTargetLng'] === 'number' ? obj['mapTargetLng'] : Number.NaN;
+      if (
+        !Number.isFinite(mapTargetLat) ||
+        !Number.isFinite(mapTargetLng) ||
+        mapTargetLat < 40 ||
+        mapTargetLat > 52 ||
+        mapTargetLng < -6 ||
+        mapTargetLng > 11
+      ) {
+        return { ok: false, error: 'Coordonnées de la ville française invalides.' };
+      }
+      const mapTargetCityId =
+        typeof obj['mapTargetCityId'] === 'string' && obj['mapTargetCityId'].trim()
+          ? obj['mapTargetCityId'].trim().slice(0, 64)
+          : undefined;
+      const mapTargetCityName =
+        typeof obj['mapTargetCityName'] === 'string' && obj['mapTargetCityName'].trim()
+          ? obj['mapTargetCityName'].trim().slice(0, 80)
+          : undefined;
+      const mapToleranceKm =
+        typeof obj['mapToleranceKm'] === 'number' &&
+        Number.isFinite(obj['mapToleranceKm']) &&
+        obj['mapToleranceKm'] >= 5 &&
+        obj['mapToleranceKm'] <= 250
+          ? Math.round(obj['mapToleranceKm'])
+          : undefined;
+      const correctAnswerDisplay =
+        typeof obj['correctAnswerDisplay'] === 'string' && obj['correctAnswerDisplay'].trim()
+          ? obj['correctAnswerDisplay'].trim().slice(0, 80)
+          : mapTargetCityName || prompt;
+      return {
+        ok: true,
+        data: {
+          prompt,
+          category,
+          difficulty,
+          answerMode: 'map',
+          mediaType: 'none',
+          mapKind: 'france',
+          mapTargetCityId,
+          mapTargetCityName,
+          mapTargetLat: Math.round(mapTargetLat * 10000) / 10000,
+          mapTargetLng: Math.round(mapTargetLng * 10000) / 10000,
+          mapToleranceKm,
+          correctAnswerDisplay,
+          explanation,
+          explanationMediaType,
+          explanationMediaUrl: explanationMediaType === 'none' ? undefined : explMediaCheck.value,
+          author,
+          isRavus,
+        },
+      };
+    }
+
     const mapTargetCountryId =
       typeof obj['mapTargetCountryId'] === 'string' ? obj['mapTargetCountryId'].trim().slice(0, 16) : '';
     if (!mapTargetCountryId) {
@@ -560,6 +633,7 @@ export function validateAdminQuestionInput(
         difficulty,
         answerMode: 'map',
         mediaType: 'none',
+        mapKind: 'world',
         mapTargetCountryId,
         mapTargetCountryName,
         correctAnswerDisplay,
@@ -709,6 +783,11 @@ export function validateAdminQuestionInput(
 
   const disableTypoTolerance = obj['disableTypoTolerance'] === true;
 
+  const shapeCountryId =
+    typeof obj['shapeCountryId'] === 'string' && obj['shapeCountryId'].trim()
+      ? obj['shapeCountryId'].trim().slice(0, 16)
+      : undefined;
+
   return {
     ok: true,
     data: {
@@ -720,6 +799,7 @@ export function validateAdminQuestionInput(
       mediaUrl: mediaType === 'none' ? undefined : mediaCheck.value,
       acceptedAnswers,
       correctAnswerDisplay: displayRaw || acceptedAnswers[0],
+      shapeCountryId,
       disableTypoTolerance,
       explanation,
       explanationMediaType,
@@ -848,13 +928,34 @@ function buildRawQuizContentItem(
     delete next['acceptedAnswers'];
     delete next['disableTypoTolerance'];
   } else if (data.answerMode === 'map') {
-    next['mapTargetCountryId'] = data.mapTargetCountryId ?? '';
-    if (data.mapTargetCountryName) {
-      next['mapTargetCountryName'] = data.mapTargetCountryName;
-    } else {
+    if (data.mapKind === 'france' || data.category === MAP_FRANCE_CATEGORY) {
+      next['mapKind'] = 'france';
+      if (data.mapTargetCityId) next['mapTargetCityId'] = data.mapTargetCityId;
+      else delete next['mapTargetCityId'];
+      if (data.mapTargetCityName) next['mapTargetCityName'] = data.mapTargetCityName;
+      else delete next['mapTargetCityName'];
+      if (typeof data.mapTargetLat === 'number') next['mapTargetLat'] = data.mapTargetLat;
+      if (typeof data.mapTargetLng === 'number') next['mapTargetLng'] = data.mapTargetLng;
+      if (typeof data.mapToleranceKm === 'number') next['mapToleranceKm'] = data.mapToleranceKm;
+      else delete next['mapToleranceKm'];
+      next['correctAnswerDisplay'] = data.correctAnswerDisplay ?? data.mapTargetCityName ?? '';
+      delete next['mapTargetCountryId'];
       delete next['mapTargetCountryName'];
+    } else {
+      next['mapKind'] = 'world';
+      next['mapTargetCountryId'] = data.mapTargetCountryId ?? '';
+      if (data.mapTargetCountryName) {
+        next['mapTargetCountryName'] = data.mapTargetCountryName;
+      } else {
+        delete next['mapTargetCountryName'];
+      }
+      next['correctAnswerDisplay'] = data.correctAnswerDisplay ?? data.mapTargetCountryName ?? '';
+      delete next['mapTargetCityId'];
+      delete next['mapTargetCityName'];
+      delete next['mapTargetLat'];
+      delete next['mapTargetLng'];
+      delete next['mapToleranceKm'];
     }
-    next['correctAnswerDisplay'] = data.correctAnswerDisplay ?? data.mapTargetCountryName ?? '';
     delete next['choices'];
     delete next['correctIndex'];
     delete next['acceptedAnswers'];
@@ -865,6 +966,11 @@ function buildRawQuizContentItem(
   } else {
     next['acceptedAnswers'] = data.acceptedAnswers ?? [];
     next['correctAnswerDisplay'] = data.correctAnswerDisplay ?? data.acceptedAnswers?.[0] ?? '';
+    if (data.shapeCountryId) {
+      next['shapeCountryId'] = data.shapeCountryId;
+    } else {
+      delete next['shapeCountryId'];
+    }
     if (data.disableTypoTolerance) {
       next['disableTypoTolerance'] = true;
     } else {
@@ -875,8 +981,14 @@ function buildRawQuizContentItem(
     delete next['orderItems'];
     delete next['correctOrderIds'];
     delete next['orderGenreLabel'];
+    delete next['mapKind'];
     delete next['mapTargetCountryId'];
     delete next['mapTargetCountryName'];
+    delete next['mapTargetCityId'];
+    delete next['mapTargetCityName'];
+    delete next['mapTargetLat'];
+    delete next['mapTargetLng'];
+    delete next['mapToleranceKm'];
   }
 
   return next;
@@ -912,8 +1024,15 @@ export function buildQuizQuestionFromInput(
     orderItems: data.answerMode === 'order' ? data.orderItems : undefined,
     correctOrderIds: data.answerMode === 'order' ? data.correctOrderIds : undefined,
     orderGenreLabel: data.answerMode === 'order' ? data.orderGenreLabel : undefined,
+    mapKind: data.answerMode === 'map' ? data.mapKind : undefined,
     mapTargetCountryId: data.answerMode === 'map' ? data.mapTargetCountryId : undefined,
     mapTargetCountryName: data.answerMode === 'map' ? data.mapTargetCountryName : undefined,
+    mapTargetCityId: data.answerMode === 'map' ? data.mapTargetCityId : undefined,
+    mapTargetCityName: data.answerMode === 'map' ? data.mapTargetCityName : undefined,
+    mapTargetLat: data.answerMode === 'map' ? data.mapTargetLat : undefined,
+    mapTargetLng: data.answerMode === 'map' ? data.mapTargetLng : undefined,
+    mapToleranceKm: data.answerMode === 'map' ? data.mapToleranceKm : undefined,
+    shapeCountryId: data.answerMode === 'free' ? data.shapeCountryId : undefined,
     correctAnswerDisplay: data.correctAnswerDisplay,
     disableTypoTolerance: data.disableTypoTolerance || undefined,
     explanation: data.explanation,
@@ -1089,7 +1208,7 @@ export async function seedDefaultOrderCountryQuestionsIfNeeded(): Promise<boolea
 export async function seedDefaultGuessLanguageQuestionsIfNeeded(): Promise<boolean> {
   const pool = getPool();
   if (!pool) return false;
-  const SEED_KEY = 'seeded_guess_language_v5';
+  const SEED_KEY = 'seeded_guess_language_v6';
   try {
     await initAdminSchema();
     const flagRes = await pool.query<{ value: string }>(
@@ -1508,6 +1627,208 @@ export async function seedDefaultMapQuestionsIfNeeded(): Promise<boolean> {
     }
   } catch (err) {
     console.error('[admin] Map seed check failed:', err);
+    return false;
+  }
+}
+
+export async function seedDefaultFranceMapQuestionsIfNeeded(): Promise<boolean> {
+  const pool = getPool();
+  if (!pool) return false;
+  const SEED_KEY = 'seeded_france_map_v2';
+  try {
+    await initAdminSchema();
+    const flagRes = await pool.query<{ value: string }>(
+      `SELECT value FROM public.quiz_admin_config WHERE key = $1 LIMIT 1`,
+      [SEED_KEY],
+    );
+    if (flagRes.rows[0]?.value === '1') {
+      return false;
+    }
+
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const res = await client.query<{ id: number; content: unknown; col_type: string }>(
+        `SELECT id, content, pg_typeof(content)::text AS col_type FROM public.quiz_content ORDER BY id ASC LIMIT 1 FOR UPDATE`,
+      );
+      const row = res.rows[0];
+      const parsedContent = parseJsonObjectColumn(row?.content);
+      if (!row || !parsedContent) {
+        await client.query('ROLLBACK');
+        return false;
+      }
+      const existingArr = Array.isArray(parsedContent['questions'])
+        ? [...parsedContent['questions']]
+        : [];
+      const existingIds = new Set<string>();
+      const seenShortIds = new Set<string>();
+      for (const entry of existingArr) {
+        if (entry && typeof entry === 'object') {
+          const rec = entry as Record<string, unknown>;
+          if (typeof rec['id'] === 'string') {
+            existingIds.add(rec['id'].trim());
+          }
+          const sid = normalizeShortId(rec['shortId']);
+          if (sid) seenShortIds.add(sid);
+        }
+      }
+
+      const toInsert: Record<string, unknown>[] = [];
+      for (const q of FRANCE_MAP_QUESTIONS) {
+        if (existingIds.has(q.id)) continue;
+        const shortId = allocateUniqueShortId(q.id, seenShortIds);
+        toInsert.push(
+          buildRawQuizContentItem(
+            q.id,
+            {
+              prompt: q.prompt,
+              category: q.category,
+              difficulty: q.difficulty ?? 'moyen',
+              answerMode: 'map',
+              mediaType: 'none',
+              mapKind: 'france',
+              mapTargetCityId: q.mapTargetCityId,
+              mapTargetCityName: q.mapTargetCityName,
+              mapTargetLat: q.mapTargetLat,
+              mapTargetLng: q.mapTargetLng,
+              mapToleranceKm: q.mapToleranceKm,
+              correctAnswerDisplay: q.correctAnswerDisplay,
+              explanation: q.explanation,
+            },
+            undefined,
+            shortId,
+          ),
+        );
+      }
+
+      if (toInsert.length > 0) {
+        const nextContent = {
+          ...parsedContent,
+          questions: [...toInsert, ...existingArr],
+        };
+        const valueExpr = sqlCastExprForType(row.col_type);
+        await client.query(
+          `UPDATE public.quiz_content SET content = ${valueExpr} WHERE id = $2`,
+          [JSON.stringify(nextContent), row.id],
+        );
+      }
+
+      await client.query(
+        `INSERT INTO public.quiz_admin_config (key, value, updated_at)
+         VALUES ($1, $2, $3)
+         ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = EXCLUDED.updated_at`,
+        [SEED_KEY, '1', Date.now()],
+      );
+      await client.query('COMMIT');
+      return toInsert.length > 0;
+    } catch (err) {
+      await client.query('ROLLBACK').catch(() => undefined);
+      console.error('[admin] Failed to seed default France map questions:', err);
+      return false;
+    } finally {
+      client.release();
+    }
+  } catch (err) {
+    console.error('[admin] France map seed check failed:', err);
+    return false;
+  }
+}
+
+export async function seedDefaultCountryShapeQuestionsIfNeeded(): Promise<boolean> {
+  const pool = getPool();
+  if (!pool) return false;
+  const SEED_KEY = 'seeded_country_shape_v1';
+  try {
+    await initAdminSchema();
+    const flagRes = await pool.query<{ value: string }>(
+      `SELECT value FROM public.quiz_admin_config WHERE key = $1 LIMIT 1`,
+      [SEED_KEY],
+    );
+    if (flagRes.rows[0]?.value === '1') {
+      return false;
+    }
+
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const res = await client.query<{ id: number; content: unknown; col_type: string }>(
+        `SELECT id, content, pg_typeof(content)::text AS col_type FROM public.quiz_content ORDER BY id ASC LIMIT 1 FOR UPDATE`,
+      );
+      const row = res.rows[0];
+      const parsedContent = parseJsonObjectColumn(row?.content);
+      if (!row || !parsedContent) {
+        await client.query('ROLLBACK');
+        return false;
+      }
+      const existingArr = Array.isArray(parsedContent['questions'])
+        ? [...parsedContent['questions']]
+        : [];
+      const existingIds = new Set<string>();
+      const seenShortIds = new Set<string>();
+      for (const entry of existingArr) {
+        if (entry && typeof entry === 'object') {
+          const rec = entry as Record<string, unknown>;
+          if (typeof rec['id'] === 'string') {
+            existingIds.add(rec['id'].trim());
+          }
+          const sid = normalizeShortId(rec['shortId']);
+          if (sid) seenShortIds.add(sid);
+        }
+      }
+
+      const toInsert: Record<string, unknown>[] = [];
+      for (const q of COUNTRY_SHAPE_QUESTIONS) {
+        if (existingIds.has(q.id)) continue;
+        const shortId = allocateUniqueShortId(q.id, seenShortIds);
+        toInsert.push(
+          buildRawQuizContentItem(
+            q.id,
+            {
+              prompt: q.prompt,
+              category: q.category,
+              difficulty: q.difficulty ?? 'moyen',
+              answerMode: 'free',
+              mediaType: 'none',
+              acceptedAnswers: q.acceptedAnswers,
+              correctAnswerDisplay: q.correctAnswerDisplay,
+              shapeCountryId: q.shapeCountryId,
+              explanation: q.explanation,
+            },
+            undefined,
+            shortId,
+          ),
+        );
+      }
+
+      if (toInsert.length > 0) {
+        const nextContent = {
+          ...parsedContent,
+          questions: [...toInsert, ...existingArr],
+        };
+        const valueExpr = sqlCastExprForType(row.col_type);
+        await client.query(
+          `UPDATE public.quiz_content SET content = ${valueExpr} WHERE id = $2`,
+          [JSON.stringify(nextContent), row.id],
+        );
+      }
+
+      await client.query(
+        `INSERT INTO public.quiz_admin_config (key, value, updated_at)
+         VALUES ($1, $2, $3)
+         ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = EXCLUDED.updated_at`,
+        [SEED_KEY, '1', Date.now()],
+      );
+      await client.query('COMMIT');
+      return toInsert.length > 0;
+    } catch (err) {
+      await client.query('ROLLBACK').catch(() => undefined);
+      console.error('[admin] Failed to seed default country shape questions:', err);
+      return false;
+    } finally {
+      client.release();
+    }
+  } catch (err) {
+    console.error('[admin] Country shape seed check failed:', err);
     return false;
   }
 }

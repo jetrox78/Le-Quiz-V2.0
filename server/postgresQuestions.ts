@@ -2,15 +2,18 @@ import { Pool } from 'pg';
 import { normalizeMediaUrl } from '../src/shared/mediaUrl.ts';
 import { deriveShortIdFromSeed, normalizeShortId } from '../src/shared/shortId.ts';
 import {
+  COUNTRY_SHAPE_CATEGORY,
   FOOTBALL_CLUBS_CATEGORY,
   GUESS_LANGUAGE_CATEGORY,
   HISTORY_ORDER_CATEGORY,
   MAP_COUNTRY_CATEGORY,
+  MAP_FRANCE_CATEGORY,
   MATH_CATEGORY,
   ORDER_GENERAL_CATEGORY,
   ORDER_MUSIC_CATEGORY,
   THEME_GROUPS,
   isFootballClubsQuestion,
+  isGeographyCountryShapeQuestion,
 } from '../src/shared/types.ts';
 import type {
   AnswerMode,
@@ -40,6 +43,11 @@ const SLUG_CATEGORY_MAP: Record<string, { category: string; theme: string }> = {
   geography: { category: 'Géographie', theme: 'Culture' },
   geographie: { category: 'Géographie', theme: 'Culture' },
   cartedumonde: { category: MAP_COUNTRY_CATEGORY, theme: 'Culture' },
+  cartedefrance: { category: MAP_FRANCE_CATEGORY, theme: 'Culture' },
+  villesdefrance: { category: MAP_FRANCE_CATEGORY, theme: 'Culture' },
+  devinelepaysforme: { category: COUNTRY_SHAPE_CATEGORY, theme: 'Culture' },
+  devinelepays: { category: COUNTRY_SHAPE_CATEGORY, theme: 'Culture' },
+  formedupays: { category: COUNTRY_SHAPE_CATEGORY, theme: 'Culture' },
   mathematiques: { category: MATH_CATEGORY, theme: 'Culture' },
   maths: { category: MATH_CATEGORY, theme: 'Culture' },
   cinema: { category: 'Cinéma', theme: 'Divertissement' },
@@ -251,6 +259,15 @@ function mapQuizContentItem(
   const { mediaType, mediaUrl } = inferMediaFromItem(rawType, raw['mediaUrl']);
   const { explanationMediaType, explanationMediaUrl } = inferExplanationMediaFromItem(raw);
 
+  // Exclude legacy Geography "guess the country by its shape" questions now that
+  // we have the dedicated "Devine le pays (forme)" category.
+  if (
+    category === 'Géographie' &&
+    isGeographyCountryShapeQuestion(prompt, mediaType === 'image' && Boolean(mediaUrl))
+  ) {
+    return null;
+  }
+
   const rawDiff = raw['difficulty'] ?? raw['level'] ?? raw['niveau'] ?? raw['difficulte'];
   const normDiffKey = typeof rawDiff === 'string' ? normKey(rawDiff) : '';
   const difficulty: QuestionDifficulty =
@@ -281,7 +298,18 @@ function mapQuizContentItem(
     typeof raw['mapTargetCountryId'] === 'string' && raw['mapTargetCountryId'].trim()
       ? raw['mapTargetCountryId'].trim()
       : '';
-  const isMapType = rawType.toLowerCase().includes('map') || rawMapCountryId.length > 0;
+  const rawMapCityId =
+    typeof raw['mapTargetCityId'] === 'string' && raw['mapTargetCityId'].trim()
+      ? raw['mapTargetCityId'].trim()
+      : '';
+  const rawMapLat = typeof raw['mapTargetLat'] === 'number' ? raw['mapTargetLat'] : Number.NaN;
+  const rawMapLng = typeof raw['mapTargetLng'] === 'number' ? raw['mapTargetLng'] : Number.NaN;
+  const hasFranceCoords = Number.isFinite(rawMapLat) && Number.isFinite(rawMapLng);
+  const isMapType =
+    rawType.toLowerCase().includes('map') ||
+    rawMapCountryId.length > 0 ||
+    hasFranceCoords ||
+    rawMapCityId.length > 0;
   const isOrderType = !isMapType && (rawType.toLowerCase().includes('order') || rawOrderItems.length >= 3);
 
   const isQcmType =
@@ -334,6 +362,45 @@ function mapQuizContentItem(
     extractAuthorStr(raw['username']);
 
   if (answerMode === 'map') {
+    if (hasFranceCoords || category === MAP_FRANCE_CATEGORY) {
+      if (!hasFranceCoords) return null;
+      const cityName =
+        typeof raw['mapTargetCityName'] === 'string' && raw['mapTargetCityName'].trim()
+          ? raw['mapTargetCityName'].trim()
+          : typeof raw['correctAnswerDisplay'] === 'string' && raw['correctAnswerDisplay'].trim()
+            ? raw['correctAnswerDisplay'].trim()
+            : prompt;
+      const rawTol =
+        typeof raw['mapToleranceKm'] === 'number' && Number.isFinite(raw['mapToleranceKm']) && raw['mapToleranceKm'] > 0
+          ? Math.round(raw['mapToleranceKm'])
+          : undefined;
+      return {
+        id,
+        shortId,
+        theme,
+        category,
+        difficulty,
+        prompt,
+        answerMode: 'map',
+        mediaType,
+        mediaUrl,
+        mapKind: 'france',
+        mapTargetCityId: rawMapCityId || undefined,
+        mapTargetCityName: cityName,
+        mapTargetLat: rawMapLat,
+        mapTargetLng: rawMapLng,
+        mapToleranceKm: rawTol,
+        correctAnswerDisplay:
+          typeof raw['correctAnswerDisplay'] === 'string' && raw['correctAnswerDisplay'].trim()
+            ? raw['correctAnswerDisplay'].trim()
+            : cityName,
+        explanation,
+        explanationMediaType,
+        explanationMediaUrl,
+        author,
+        isRavus: isRavus || undefined,
+      };
+    }
     if (!rawMapCountryId) return null;
     const countryName =
       typeof raw['mapTargetCountryName'] === 'string' && raw['mapTargetCountryName'].trim()
@@ -351,6 +418,7 @@ function mapQuizContentItem(
       answerMode: 'map',
       mediaType,
       mediaUrl,
+      mapKind: 'world',
       mapTargetCountryId: rawMapCountryId,
       mapTargetCountryName: countryName,
       correctAnswerDisplay:
@@ -536,6 +604,11 @@ function mapQuizContentItem(
     raw['allowTypos'] === false ||
     raw['tolerance'] === 'strict';
 
+  const shapeCountryId =
+    typeof raw['shapeCountryId'] === 'string' && raw['shapeCountryId'].trim()
+      ? raw['shapeCountryId'].trim()
+      : undefined;
+
   return {
     id,
     shortId,
@@ -548,6 +621,7 @@ function mapQuizContentItem(
     mediaUrl,
     acceptedAnswers: accepted,
     correctAnswerDisplay: fallbackDisplay || accepted[0],
+    shapeCountryId,
     disableTypoTolerance: disableTypoTolerance || undefined,
     explanation,
     explanationMediaType,

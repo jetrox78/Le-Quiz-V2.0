@@ -24,6 +24,8 @@ import {
   MATH_CATEGORY,
   ORDER_MUSIC_CATEGORY,
 } from '../shared/types.ts';
+import { isCountryShapeQuestion } from '../shared/countryShapeQuestions.ts';
+import { formatDistanceKm, isFranceMapQuestion } from '../shared/franceCities.ts';
 import type {
   MapPinCoords,
   PlayerRoundResult,
@@ -50,6 +52,12 @@ const HistoryOrderStage = lazy(() =>
 );
 const WorldMapPinStage = lazy(() =>
   import('./WorldMapPinStage.tsx').then((m) => ({ default: m.WorldMapPinStage })),
+);
+const FranceMapPinStage = lazy(() =>
+  import('./FranceMapPinStage.tsx').then((m) => ({ default: m.FranceMapPinStage })),
+);
+const CountryShapeStage = lazy(() =>
+  import('./CountryShapeStage.tsx').then((m) => ({ default: m.CountryShapeStage })),
 );
 
 const OPTION_LABELS = ['A', 'B', 'C', 'D'];
@@ -492,6 +500,27 @@ export const RevealStage = React.memo(function RevealStage({
       return `0 / ${orderTotalCount} ${isMusicOrder ? 'bien placée' : 'bien placé'}`;
     }
     if (question.answerMode === 'map') {
+      const isFr = isFranceMapQuestion(question) || reveal.mapKind === 'france';
+      if (isFr) {
+        if (!myRevealResult?.mapPin) return 'Aucune épingle posée';
+        const dist =
+          typeof myRevealResult.mapDistanceKm === 'number'
+            ? ` (${formatDistanceKm(myRevealResult.mapDistanceKm)})`
+            : '';
+        if (myRevealResult.mapInRadius && myRevealResult.mapDeptMatched) {
+          return `Parfait : périmètre et département !${dist}`;
+        }
+        if (myRevealResult.mapInRadius) {
+          return `Dans le périmètre ! (autre département)${dist}`;
+        }
+        if (myRevealResult.mapDeptMatched) {
+          return `Bon département ! (hors périmètre)${dist}`;
+        }
+        if (myRevealResult.isCorrect) {
+          return `Dans le périmètre !${dist}`;
+        }
+        return `Trop loin de la ville${dist}`;
+      }
       if (myRevealResult?.isCorrect) return 'Dans les frontières !';
       return myRevealResult?.mapPin ? 'Hors des frontières' : 'Aucune épingle posée';
     }
@@ -798,6 +827,23 @@ export const RevealStage = React.memo(function RevealStage({
             {question.prompt}
           </p>
 
+          {/* Country shape reveal with surrounding neighbor context */}
+          {(isCountryShapeQuestion(question) || Boolean(reveal.shapeCountryId)) &&
+            (reveal.shapeCountryId ?? question.shapeCountryId) && (
+              <Suspense
+                fallback={
+                  <div className="mt-2 h-[220px] rounded-xl border border-[#6B563E]/40 bg-[#DFD7C2]/30" />
+                }
+              >
+                <CountryShapeStage
+                  countryId={(reveal.shapeCountryId ?? question.shapeCountryId)!}
+                  phase="REVEAL"
+                  compact={true}
+                  isCorrect={myRevealResult?.isCorrect}
+                />
+              </Suspense>
+            )}
+
           {/* Question Media kept directly in the reveal flow */}
           {hasQuestionMedia && (
             <QuestionMedia
@@ -966,7 +1012,9 @@ export const RevealStage = React.memo(function RevealStage({
             </Suspense>
           )}
 
-          {question.answerMode === 'map' && (
+          {question.answerMode === 'map' && (() => {
+            const isFr = isFranceMapQuestion(question) || reveal.mapKind === 'france';
+            return (
             <div className="space-y-3">
               <motion.div
                 initial={prefersReducedMotion ? false : { opacity: 0, y: 6 }}
@@ -978,7 +1026,7 @@ export const RevealStage = React.memo(function RevealStage({
                   <div className="min-w-0">
                     <div className="flex items-center gap-1.5 text-[11px] font-semibold text-emerald-300/90">
                       <MapPin className="h-3.5 w-3.5 shrink-0" />
-                      <span>Pays à localiser</span>
+                      <span>{isFr ? 'Ville à localiser' : 'Pays à localiser'}</span>
                     </div>
                     <p className="mt-0.5 font-display text-lg font-extrabold text-emerald-200 sm:text-xl [text-wrap:balance]">
                       {reveal.correctAnswerDisplay}
@@ -990,20 +1038,32 @@ export const RevealStage = React.memo(function RevealStage({
                       className={`inline-flex shrink-0 items-center gap-1 rounded-md border px-2.5 py-1 text-xs font-bold ${
                         myRevealResult.isCorrect
                           ? 'border-emerald-400/45 bg-emerald-500/15 text-emerald-200'
-                          : myRevealResult.mapPin
-                            ? 'border-rose-400/45 bg-rose-500/15 text-rose-200'
-                            : 'border-white/15 bg-white/[0.05] text-slate-300'
+                          : isFr && myRevealResult.pointsEarned > 0
+                            ? 'border-amber-400/45 bg-amber-500/15 text-amber-200'
+                            : myRevealResult.mapPin
+                              ? 'border-rose-400/45 bg-rose-500/15 text-rose-200'
+                              : 'border-white/15 bg-white/[0.05] text-slate-300'
                       }`}
                     >
                       {myRevealResult.isCorrect ? (
                         <>
                           <CheckCircle2 className="h-3.5 w-3.5" />
-                          <span>Dans les frontières</span>
+                          <span>{isFr ? 'Périmètre + département' : 'Dans les frontières'}</span>
+                        </>
+                      ) : isFr && myRevealResult.mapInRadius ? (
+                        <>
+                          <CheckCircle2 className="h-3.5 w-3.5" />
+                          <span>Périmètre validé</span>
+                        </>
+                      ) : isFr && myRevealResult.mapDeptMatched ? (
+                        <>
+                          <CheckCircle2 className="h-3.5 w-3.5" />
+                          <span>Bon département</span>
                         </>
                       ) : myRevealResult.mapPin ? (
                         <>
                           <XCircle className="h-3.5 w-3.5" />
-                          <span>Hors frontières</span>
+                          <span>{isFr ? 'Trop loin' : 'Hors frontières'}</span>
                         </>
                       ) : (
                         <span>Non posée</span>
@@ -1018,21 +1078,41 @@ export const RevealStage = React.memo(function RevealStage({
                   <div className="h-[320px] rounded-xl border border-[#6B563E]/40 bg-[#251D15]" />
                 }
               >
-                <WorldMapPinStage
-                  questionId={question.id}
-                  phase="REVEAL"
-                  hasAnswered={hasAnswered}
-                  streamerMode={isStreamerMode}
-                  submittedPin={myRevealResult?.mapPin ?? submittedMapPin ?? null}
-                  revealTargetCountryId={reveal.mapTargetCountryId}
-                  revealTargetCountryName={reveal.correctAnswerDisplay}
-                  revealPlayerResults={reveal.playerResults}
-                  currentPlayerId={currentPlayerId}
-                  myRevealResult={myRevealResult}
-                />
+                {isFr ? (
+                  <FranceMapPinStage
+                    questionId={question.id}
+                    phase="REVEAL"
+                    hasAnswered={hasAnswered}
+                    streamerMode={isStreamerMode}
+                    submittedPin={myRevealResult?.mapPin ?? submittedMapPin ?? null}
+                    toleranceKm={reveal.mapToleranceKm ?? question.mapToleranceKm}
+                    difficulty={question.difficulty}
+                    revealTargetLat={reveal.mapTargetLat}
+                    revealTargetLng={reveal.mapTargetLng}
+                    revealTargetDeptCode={reveal.mapTargetDeptCode}
+                    revealTargetCityName={reveal.mapTargetCityName ?? reveal.correctAnswerDisplay}
+                    revealPlayerResults={reveal.playerResults}
+                    currentPlayerId={currentPlayerId}
+                    myRevealResult={myRevealResult}
+                  />
+                ) : (
+                  <WorldMapPinStage
+                    questionId={question.id}
+                    phase="REVEAL"
+                    hasAnswered={hasAnswered}
+                    streamerMode={isStreamerMode}
+                    submittedPin={myRevealResult?.mapPin ?? submittedMapPin ?? null}
+                    revealTargetCountryId={reveal.mapTargetCountryId}
+                    revealTargetCountryName={reveal.correctAnswerDisplay}
+                    revealPlayerResults={reveal.playerResults}
+                    currentPlayerId={currentPlayerId}
+                    myRevealResult={myRevealResult}
+                  />
+                )}
               </Suspense>
             </div>
-          )}
+            );
+          })()}
             </>
           )}
         </div>

@@ -1,7 +1,7 @@
 import type { QuestionDifficulty, QuizQuestion } from './types.ts';
 import { MAP_COUNTRY_CATEGORY } from './types.ts';
 
-interface CountrySeed {
+export interface CountrySeed {
   id: string; // Exact numeric ISO-3166-1 id string in world-110m-v1.topo.json
   name: string;
   capital: string;
@@ -9,7 +9,7 @@ interface CountrySeed {
   difficulty: QuestionDifficulty;
 }
 
-const COUNTRY_SEEDS: CountrySeed[] = [
+export const COUNTRY_SEEDS: CountrySeed[] = [
   // FACILE (~50 pays emblématiques ou très étendus)
   { id: '250', name: 'France', capital: 'Paris', region: 'Europe de l’Ouest', difficulty: 'facile' },
   { id: '724', name: 'Espagne', capital: 'Madrid', region: 'Europe du Sud', difficulty: 'facile' },

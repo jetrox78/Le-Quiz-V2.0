@@ -448,6 +448,24 @@ class SoundEngine {
     this.tone(1046.5, 0.28, 'triangle', 0.14, 0.27);
   }
 
+  public playPartial() {
+    if (this.muted) return;
+    if (this.correctAudio) {
+      this.correctAudio.pause();
+      this.correctAudio.currentTime = 0;
+    }
+    if (this.wrongAudio) {
+      this.wrongAudio.pause();
+      this.wrongAudio.currentTime = 0;
+    }
+    // Warm, balanced two-note chime (D4 -> G4 with soft fifth overtone) — clearly
+    // neither the celebratory correct fanfare nor the descending wrong buzzer.
+    this.tone(392, 0.16, 'triangle', 0.13, 0);
+    this.tone(587.33, 0.14, 'sine', 0.06, 0.01);
+    this.tone(493.88, 0.28, 'triangle', 0.13, 0.13);
+    this.tone(739.99, 0.24, 'sine', 0.05, 0.14);
+  }
+
   public playWrong() {
     if (this.muted) return;
     if (this.correctAudio) {

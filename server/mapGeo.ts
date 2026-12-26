@@ -5,6 +5,7 @@ import { geoArea, geoBounds, geoCentroid, geoContains } from 'd3-geo';
 import { feature } from 'topojson-client';
 import type { Topology, GeometryCollection } from 'topojson-specification';
 import type { Feature, FeatureCollection, Geometry, MultiPolygon, Polygon } from 'geojson';
+import { haversineDistanceKm } from '../src/shared/franceCities.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -212,4 +213,184 @@ export function getRandomWrongPinNearOrGlobal(
     }
   }
   return { lat: 0, lng: 0 };
+}
+
+const FRANCE_DEPARTS_CANDIDATES = [
+  path.resolve(__dirname, '..', 'public', 'assets', 'france-departements.geo.json'),
+  path.resolve(__dirname, '..', 'dist', 'assets', 'france-departements.geo.json'),
+];
+
+interface FranceDeptEntry {
+  code: string;
+  name: string;
+  feature: Feature<Geometry>;
+}
+
+let loadedFranceDepts: FranceDeptEntry[] | null = null;
+
+function ensureFranceLoaded(): FranceDeptEntry[] {
+  if (loadedFranceDepts) return loadedFranceDepts;
+  const filePath = FRANCE_DEPARTS_CANDIDATES.find((p) => fs.existsSync(p));
+  if (!filePath) {
+    loadedFranceDepts = [];
+    return loadedFranceDepts;
+  }
+  try {
+    const fc = JSON.parse(fs.readFileSync(filePath, 'utf8')) as FeatureCollection<Geometry>;
+    const entries: FranceDeptEntry[] = [];
+    for (const feat of Array.isArray(fc.features) ? fc.features : []) {
+      const props = (feat.properties ?? {}) as Record<string, unknown>;
+      const code = String(props['code'] ?? '').trim();
+      const name = String(props['nom'] ?? '').trim();
+      entries.push({ code, name, feature: feat });
+    }
+    loadedFranceDepts = entries;
+  } catch (err) {
+    console.error('[mapGeo] Failed to parse france-departements.geo.json:', err);
+    loadedFranceDepts = [];
+  }
+  return loadedFranceDepts;
+}
+
+export function getFranceDepartmentAtPoint(
+  lat: number,
+  lng: number,
+): { code: string; name: string } | null {
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+  const entries = ensureFranceLoaded();
+  const hit = entries.find((entry) => geoContains(entry.feature, [lng, lat]));
+  return hit ? { code: hit.code, name: hit.name } : null;
+}
+
+export function isPointInsideFrance(lat: number, lng: number): boolean {
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return false;
+  const entries = ensureFranceLoaded();
+  if (entries.length === 0) return lat >= 41.2 && lat <= 51.2 && lng >= -5.3 && lng <= 9.7;
+  return entries.some((entry) => geoContains(entry.feature, [lng, lat]));
+}
+
+export interface FrancePinEvaluation {
+  isCorrect: boolean;
+  inRadius: boolean;
+  deptMatched: boolean;
+  tier: 'both' | 'radius' | 'dept' | 'none';
+  distanceKm: number;
+  landedDeptCode: string | null;
+  landedDeptName: string | null;
+}
+
+export function evaluateFranceCityPin(
+  targetLat: number | undefined,
+  targetLng: number | undefined,
+  toleranceKm: number,
+  pinLat: number,
+  pinLng: number,
+  targetDeptCode?: string,
+): FrancePinEvaluation {
+  if (
+    typeof targetLat !== 'number' ||
+    typeof targetLng !== 'number' ||
+    !Number.isFinite(targetLat) ||
+    !Number.isFinite(targetLng) ||
+    !Number.isFinite(pinLat) ||
+    !Number.isFinite(pinLng)
+  ) {
+    return {
+      isCorrect: false,
+      inRadius: false,
+      deptMatched: false,
+      tier: 'none',
+      distanceKm: 9999,
+      landedDeptCode: null,
+      landedDeptName: null,
+    };
+  }
+  const distanceKm = haversineDistanceKm(targetLat, targetLng, pinLat, pinLng);
+  const inRadius = distanceKm <= toleranceKm;
+  const landedDept = getFranceDepartmentAtPoint(pinLat, pinLng);
+  const normalizedTargetDept = (targetDeptCode ?? '').trim().toUpperCase();
+  const normalizedLandedDept = (landedDept?.code ?? '').trim().toUpperCase();
+  const deptMatched =
+    normalizedTargetDept.length > 0
+      ? normalizedLandedDept === normalizedTargetDept
+      : (() => {
+          const fallbackTarget = getFranceDepartmentAtPoint(targetLat, targetLng);
+          return Boolean(
+            fallbackTarget &&
+              normalizedLandedDept &&
+              fallbackTarget.code.trim().toUpperCase() === normalizedLandedDept,
+          );
+        })();
+  const tier: FrancePinEvaluation['tier'] =
+    inRadius && deptMatched
+      ? 'both'
+      : inRadius
+        ? 'radius'
+        : deptMatched
+          ? 'dept'
+          : 'none';
+  return {
+    isCorrect: tier === 'both',
+    inRadius,
+    deptMatched,
+    tier,
+    distanceKm: Math.round(distanceKm * 10) / 10,
+    landedDeptCode: landedDept?.code ?? null,
+    landedDeptName: landedDept?.name ?? null,
+  };
+}
+
+function offsetLatLngKm(
+  lat: number,
+  lng: number,
+  distKm: number,
+  bearingRad: number,
+): { lat: number; lng: number } {
+  const latDeg = (distKm * Math.cos(bearingRad)) / 111.32;
+  const lngScale = Math.max(0.2, Math.cos((lat * Math.PI) / 180));
+  const lngDeg = (distKm * Math.sin(bearingRad)) / (111.32 * lngScale);
+  return {
+    lat: Number((lat + latDeg).toFixed(3)),
+    lng: Number((lng + lngDeg).toFixed(3)),
+  };
+}
+
+export function getRandomBotPinInFranceRadius(
+  targetLat: number,
+  targetLng: number,
+  toleranceKm: number,
+): { lat: number; lng: number } {
+  for (let i = 0; i < 12; i++) {
+    const dist = Math.sqrt(Math.random()) * Math.max(4, toleranceKm * 0.82);
+    const angle = Math.random() * Math.PI * 2;
+    const candidate = offsetLatLngKm(targetLat, targetLng, dist, angle);
+    if (
+      isPointInsideFrance(candidate.lat, candidate.lng) &&
+      haversineDistanceKm(targetLat, targetLng, candidate.lat, candidate.lng) <= toleranceKm
+    ) {
+      return candidate;
+    }
+  }
+  return { lat: Number(targetLat.toFixed(3)), lng: Number(targetLng.toFixed(3)) };
+}
+
+export function getRandomWrongBotPinInFrance(
+  targetLat: number,
+  targetLng: number,
+  toleranceKm: number,
+): { lat: number; lng: number } {
+  for (let i = 0; i < 18; i++) {
+    const dist = toleranceKm + 25 + Math.random() * 240;
+    const angle = Math.random() * Math.PI * 2;
+    const candidate = offsetLatLngKm(targetLat, targetLng, dist, angle);
+    if (isPointInsideFrance(candidate.lat, candidate.lng)) {
+      return candidate;
+    }
+  }
+  // Fallback near central France
+  const fallback = { lat: 46.603, lng: 2.439 };
+  if (haversineDistanceKm(targetLat, targetLng, fallback.lat, fallback.lng) > toleranceKm) {
+    return fallback;
+  }
+  return { lat: 44.838, lng: -0.579 };
 }

@@ -73,6 +73,8 @@ import {
   revokeAdminToken,
   saveGameHistoryRecord,
   updateReportRecord,
+  seedDefaultCountryShapeQuestionsIfNeeded,
+  seedDefaultFranceMapQuestionsIfNeeded,
   seedDefaultGuessLanguageQuestionsIfNeeded,
   seedDefaultHistoryOrderQuestionsIfNeeded,
   seedDefaultMapQuestionsIfNeeded,
@@ -83,9 +85,13 @@ import {
   verifyAdminPassword,
 } from './server/adminStore.ts';
 import {
+  evaluateFranceCityPin,
   getCountryInsidePoint,
+  getRandomBotPinInFranceRadius,
+  getRandomWrongBotPinInFrance,
   getRandomWrongPinNearOrGlobal,
   isPointInsideCountry,
+  isPointInsideFrance,
 } from './server/mapGeo.ts';
 import {
   getLanguageClipErrorStatus,
@@ -112,8 +118,17 @@ import {
   warmBlindtestV2Cache,
 } from './server/deezerService.ts';
 import { COUNTRY_NAMES_FR_BY_ID } from './src/shared/countryNamesFr.ts';
+import { COUNTRY_SHAPE_QUESTIONS } from './src/shared/countryShapeQuestions.ts';
 import { PROTOTYPE_QUESTIONS } from './src/shared/prototypeQuestions.ts';
 import { MAP_QUESTIONS } from './src/shared/mapQuestions.ts';
+import {
+  FRANCE_CITY_BY_ID,
+  FRANCE_MAP_QUESTIONS,
+  formatDistanceKm,
+  getFranceCityTierPoints,
+  getFranceToleranceKm,
+  isFranceMapQuestion,
+} from './src/shared/franceCities.ts';
 import {
   allocateUniqueShortId,
   deriveShortIdFromSeed,
@@ -124,7 +139,9 @@ import {
   ALL_CATEGORIES,
   ALL_DIFFICULTIES,
   BUG_REPORT_CATEGORIES,
+  COUNTRY_SHAPE_CATEGORY,
   MAP_COUNTRY_CATEGORY,
+  MAP_FRANCE_CATEGORY,
   ORDER_MUSIC_CATEGORY,
   QUESTION_REPORT_REASONS,
   STREAMER_DISABLED_CATEGORIES,
@@ -326,6 +343,9 @@ interface PlayerSubmission {
   orderCorrectCount?: number;
   orderTotalCount?: number;
   mapPin?: MapPinCoords;
+  mapDistanceKm?: number;
+  mapInRadius?: boolean;
+  mapDeptMatched?: boolean;
   submittedAt: number;
   isCorrect: boolean;
   pointsEarned: number;
@@ -491,6 +511,12 @@ function getGlobalQuestionBank(): QuizQuestion[] {
   if (!postgresQuestions.some((q) => q.category === MAP_COUNTRY_CATEGORY)) {
     extraDefaults.push(...MAP_QUESTIONS);
   }
+  if (!postgresQuestions.some((q) => q.category === MAP_FRANCE_CATEGORY)) {
+    extraDefaults.push(...FRANCE_MAP_QUESTIONS);
+  }
+  if (!postgresQuestions.some((q) => q.category === COUNTRY_SHAPE_CATEGORY)) {
+    extraDefaults.push(...COUNTRY_SHAPE_QUESTIONS);
+  }
   if (extraDefaults.length === 0) {
     return postgresQuestions;
   }
@@ -590,6 +616,17 @@ function sanitizeQuestion(q: QuizQuestion): SanitizedQuestion {
         : undefined,
     orderGenreLabel: q.answerMode === 'order' ? q.orderGenreLabel : undefined,
     orderCriterion: q.answerMode === 'order' ? q.orderCriterion : undefined,
+    mapKind:
+      q.answerMode === 'map'
+        ? isFranceMapQuestion(q)
+          ? 'france'
+          : 'world'
+        : undefined,
+    mapToleranceKm:
+      q.answerMode === 'map' && isFranceMapQuestion(q)
+        ? getFranceToleranceKm(q.mapToleranceKm, q.difficulty)
+        : undefined,
+    shapeCountryId: q.shapeCountryId,
     author: q.author,
   };
 }
@@ -1443,6 +1480,8 @@ async function startServer() {
   const seededLanguages = await seedDefaultGuessLanguageQuestionsIfNeeded();
   const seededMath = await seedDefaultMathQuestionsIfNeeded();
   const seededMap = await seedDefaultMapQuestionsIfNeeded();
+  const seededFranceMap = await seedDefaultFranceMapQuestionsIfNeeded();
+  const seededCountryShape = await seedDefaultCountryShapeQuestionsIfNeeded();
   const seededHistoryOrder = await seedDefaultHistoryOrderQuestionsIfNeeded();
   const backfilledIds = await ensurePostgresQuestionIds();
   const movedFootballClubs = await migrateFootballClubsQuestionsInPostgres();
@@ -1460,6 +1499,12 @@ async function startServer() {
   }
   if (seededMap) {
     console.log('[postgres] Seeded default "Carte du monde" questions');
+  }
+  if (seededFranceMap) {
+    console.log('[postgres] Seeded default "Villes de France" questions');
+  }
+  if (seededCountryShape) {
+    console.log('[postgres] Seeded default "Devine le pays (forme)" questions');
   }
   if (seededHistoryOrder) {
     console.log('[postgres] Seeded default "Replace l\'Histoire" questions');
@@ -1960,9 +2005,11 @@ async function startServer() {
         if (cleanedCodeSearch.length >= 2 && shortLower.includes(cleanedCodeSearch)) {
           return true;
         }
-        const mapName = q.mapTargetCountryId
-          ? COUNTRY_NAMES_FR_BY_ID[q.mapTargetCountryId] ?? q.mapTargetCountryName ?? ''
-          : '';
+        const mapName = q.mapTargetCityName
+          ? q.mapTargetCityName
+          : q.mapTargetCountryId
+            ? COUNTRY_NAMES_FR_BY_ID[q.mapTargetCountryId] ?? q.mapTargetCountryName ?? ''
+            : '';
         const haystack = [
           q.shortId ?? '',
           q.id,
@@ -2121,6 +2168,7 @@ async function startServer() {
   function formatQuestionExpectedPreview(q: QuizQuestion): string {
     if (q.answerMode === 'map') {
       return (
+        q.mapTargetCityName ||
         q.mapTargetCountryName ||
         (q.mapTargetCountryId ? COUNTRY_NAMES_FR_BY_ID[q.mapTargetCountryId] : undefined) ||
         q.correctAnswerDisplay ||
@@ -4280,6 +4328,44 @@ async function startServer() {
     res.send(cachedWorldTopoJson);
   });
 
+  let cachedFranceDeptsGeoJson: Buffer | null = null;
+  app.get('/assets/france-departements.geo.json', (_req, res) => {
+    if (!cachedFranceDeptsGeoJson) {
+      const candidates = [
+        path.resolve(__dirname, 'public', 'assets', 'france-departements.geo.json'),
+        path.resolve(__dirname, 'dist', 'assets', 'france-departements.geo.json'),
+      ];
+      const found = candidates.find((p) => fs.existsSync(p));
+      if (!found) {
+        res.status(404).send('France departments GeoJSON not found');
+        return;
+      }
+      cachedFranceDeptsGeoJson = fs.readFileSync(found);
+    }
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    res.send(cachedFranceDeptsGeoJson);
+  });
+
+  let cachedFranceRegionsGeoJson: Buffer | null = null;
+  app.get('/assets/france-regions.geo.json', (_req, res) => {
+    if (!cachedFranceRegionsGeoJson) {
+      const candidates = [
+        path.resolve(__dirname, 'public', 'assets', 'france-regions.geo.json'),
+        path.resolve(__dirname, 'dist', 'assets', 'france-regions.geo.json'),
+      ];
+      const found = candidates.find((p) => fs.existsSync(p));
+      if (!found) {
+        res.status(404).send('France regions GeoJSON not found');
+        return;
+      }
+      cachedFranceRegionsGeoJson = fs.readFileSync(found);
+    }
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    res.send(cachedFranceRegionsGeoJson);
+  });
+
   function broadcastDelta(
     room: InternalRoom,
     buildDelta: (prevRev: number, nextRev: number) => RoomDeltaPayload,
@@ -4886,6 +4972,76 @@ async function startServer() {
     return Math.min(3, Math.floor(streak / 2));
   }
 
+  function evaluateFranceCitySubmission(
+    question: QuizQuestion,
+    pinLat: number,
+    pinLng: number,
+    speedBonusEnabled: boolean,
+    speedRatio: number,
+  ): {
+    isCorrect: boolean;
+    inRadius: boolean;
+    deptMatched: boolean;
+    distanceKm: number;
+    pointsEarned: number;
+    answerText: string;
+  } {
+    const targetDeptCode =
+      question.mapTargetDeptCode ??
+      (question.mapTargetCityId ? FRANCE_CITY_BY_ID[question.mapTargetCityId]?.departmentCode : undefined);
+    const toleranceKm = getFranceToleranceKm(question.mapToleranceKm, question.difficulty);
+    const evalRes = evaluateFranceCityPin(
+      question.mapTargetLat,
+      question.mapTargetLng,
+      toleranceKm,
+      pinLat,
+      pinLng,
+      targetDeptCode,
+    );
+    const d = normalizeQuestionDifficulty(question.difficulty);
+    const tierPts = getFranceCityTierPoints(d);
+    const distLabel = formatDistanceKm(evalRes.distanceKm);
+
+    if (evalRes.tier === 'both') {
+      return {
+        isCorrect: true,
+        inRadius: true,
+        deptMatched: true,
+        distanceKm: evalRes.distanceKm,
+        pointsEarned: computeAnswerPoints(true, speedBonusEnabled, speedRatio, d),
+        answerText: `Parfait · ${distLabel}`,
+      };
+    }
+    if (evalRes.tier === 'radius') {
+      return {
+        isCorrect: false,
+        inRadius: true,
+        deptMatched: false,
+        distanceKm: evalRes.distanceKm,
+        pointsEarned: tierPts.radiusOnly,
+        answerText: `Périmètre · ${distLabel}`,
+      };
+    }
+    if (evalRes.tier === 'dept') {
+      return {
+        isCorrect: false,
+        inRadius: false,
+        deptMatched: true,
+        distanceKm: evalRes.distanceKm,
+        pointsEarned: tierPts.deptOnly,
+        answerText: `Bon département · ${distLabel}`,
+      };
+    }
+    return {
+      isCorrect: false,
+      inRadius: false,
+      deptMatched: false,
+      distanceKm: evalRes.distanceKm,
+      pointsEarned: 0,
+      answerText: `Trop loin (${distLabel})`,
+    };
+  }
+
   function evaluateOrderSubmission(
     question: QuizQuestion,
     rawOrderedIds: unknown,
@@ -4987,6 +5143,32 @@ async function startServer() {
       }
 
       if (question.answerMode === 'map') {
+        if (isFranceMapQuestion(question)) {
+          const targetLat = question.mapTargetLat ?? 46.603;
+          const targetLng = question.mapTargetLng ?? 2.439;
+          const toleranceKm = getFranceToleranceKm(question.mapToleranceKm, question.difficulty);
+          const pin: MapPinCoords = isCorrect
+            ? getRandomBotPinInFranceRadius(targetLat, targetLng, toleranceKm)
+            : getRandomWrongBotPinInFrance(targetLat, targetLng, toleranceKm);
+          const scored = evaluateFranceCitySubmission(
+            question,
+            pin.lat,
+            pin.lng,
+            room.settings.speedBonus,
+            speedRatio,
+          );
+          room.submissions.set(bot.id, {
+            mapPin: pin,
+            mapDistanceKm: scored.distanceKm,
+            mapInRadius: scored.inRadius,
+            mapDeptMatched: scored.deptMatched,
+            submittedAt: now,
+            isCorrect: scored.isCorrect,
+            pointsEarned: scored.pointsEarned,
+            answerText: scored.answerText,
+          });
+          continue;
+        }
         let pin: MapPinCoords;
         if (isCorrect) {
           const base = getCountryInsidePoint(question.mapTargetCountryId) ?? { lat: 0, lng: 0 };
@@ -6130,6 +6312,27 @@ async function startServer() {
         player.pendingMapDraft = undefined;
         if (!mapDraft || mapDraft.questionId !== question.id) continue;
 
+        if (isFranceMapQuestion(question)) {
+          const scored = evaluateFranceCitySubmission(
+            question,
+            mapDraft.lat,
+            mapDraft.lng,
+            room.settings.speedBonus,
+            speedRatio,
+          );
+          room.submissions.set(player.id, {
+            mapPin: { lat: mapDraft.lat, lng: mapDraft.lng },
+            mapDistanceKm: scored.distanceKm,
+            mapInRadius: scored.inRadius,
+            mapDeptMatched: scored.deptMatched,
+            submittedAt: autoSubmittedAt,
+            isCorrect: scored.isCorrect,
+            pointsEarned: scored.pointsEarned,
+            answerText: scored.answerText,
+          });
+          continue;
+        }
+
         const isCorrect = isPointInsideCountry(
           question.mapTargetCountryId,
           mapDraft.lat,
@@ -6208,6 +6411,9 @@ async function startServer() {
             orderTotalCount: sub.orderTotalCount,
             submittedOrderIds: sub.orderedIds,
             ...(sub.mapPin ? { mapPin: sub.mapPin } : {}),
+            ...(typeof sub.mapDistanceKm === 'number' ? { mapDistanceKm: sub.mapDistanceKm } : {}),
+            ...(typeof sub.mapInRadius === 'boolean' ? { mapInRadius: sub.mapInRadius } : {}),
+            ...(typeof sub.mapDeptMatched === 'boolean' ? { mapDeptMatched: sub.mapDeptMatched } : {}),
           },
         });
       } else {
@@ -6293,9 +6499,28 @@ async function startServer() {
       explanationMediaUrl: question.explanationMediaUrl,
       optionCounts,
       orderResults,
-      ...(question.answerMode === 'map' && question.mapTargetCountryId
-        ? { mapTargetCountryId: question.mapTargetCountryId }
+      ...(question.answerMode === 'map'
+        ? isFranceMapQuestion(question)
+          ? {
+              mapKind: 'france' as const,
+              mapTargetCityName: question.mapTargetCityName ?? correctAnswerDisplay,
+              mapTargetDeptCode:
+                question.mapTargetDeptCode ??
+                (question.mapTargetCityId
+                  ? FRANCE_CITY_BY_ID[question.mapTargetCityId]?.departmentCode
+                  : undefined),
+              mapTargetLat: question.mapTargetLat,
+              mapTargetLng: question.mapTargetLng,
+              mapToleranceKm: getFranceToleranceKm(question.mapToleranceKm, question.difficulty),
+            }
+          : question.mapTargetCountryId
+            ? {
+                mapKind: 'world' as const,
+                mapTargetCountryId: question.mapTargetCountryId,
+              }
+            : {}
         : {}),
+      ...(question.shapeCountryId ? { shapeCountryId: question.shapeCountryId } : {}),
       playerResults,
       totalResultsCount: allResults.length,
       correctResultsCount,
@@ -7827,10 +8052,15 @@ async function startServer() {
         ) {
           return;
         }
+        const roundedLat = Math.round(lat * 1000) / 1000;
+        const roundedLng = Math.round(lng * 1000) / 1000;
+        if (isFranceMapQuestion(question) && !isPointInsideFrance(roundedLat, roundedLng)) {
+          return;
+        }
         player.pendingMapDraft = {
           questionId: question.id,
-          lat: Math.round(lat * 1000) / 1000,
-          lng: Math.round(lng * 1000) / 1000,
+          lat: roundedLat,
+          lng: roundedLng,
         };
       },
     );
@@ -7898,23 +8128,49 @@ async function startServer() {
           }
           const lat = Math.round(rawLat * 1000) / 1000;
           const lng = Math.round(rawLng * 1000) / 1000;
-          const isCorrect = isPointInsideCountry(question.mapTargetCountryId, lat, lng);
-          const pointsEarned = computeAnswerPoints(
-            isCorrect,
-            room.settings.speedBonus,
-            speedRatio,
-            question.difficulty,
-          );
-          player.pendingFreeDraft = undefined;
-          player.pendingOrderDraft = undefined;
-          player.pendingMapDraft = undefined;
-          room.submissions.set(player.id, {
-            mapPin: { lat, lng },
-            submittedAt: now,
-            isCorrect,
-            pointsEarned,
-            answerText: isCorrect ? 'Dans les frontières' : 'Hors frontières',
-          });
+          if (isFranceMapQuestion(question)) {
+            if (!isPointInsideFrance(lat, lng)) {
+              return;
+            }
+            const scored = evaluateFranceCitySubmission(
+              question,
+              lat,
+              lng,
+              room.settings.speedBonus,
+              speedRatio,
+            );
+            player.pendingFreeDraft = undefined;
+            player.pendingOrderDraft = undefined;
+            player.pendingMapDraft = undefined;
+            room.submissions.set(player.id, {
+              mapPin: { lat, lng },
+              mapDistanceKm: scored.distanceKm,
+              mapInRadius: scored.inRadius,
+              mapDeptMatched: scored.deptMatched,
+              submittedAt: now,
+              isCorrect: scored.isCorrect,
+              pointsEarned: scored.pointsEarned,
+              answerText: scored.answerText,
+            });
+          } else {
+            const isCorrect = isPointInsideCountry(question.mapTargetCountryId, lat, lng);
+            const pointsEarned = computeAnswerPoints(
+              isCorrect,
+              room.settings.speedBonus,
+              speedRatio,
+              question.difficulty,
+            );
+            player.pendingFreeDraft = undefined;
+            player.pendingOrderDraft = undefined;
+            player.pendingMapDraft = undefined;
+            room.submissions.set(player.id, {
+              mapPin: { lat, lng },
+              submittedAt: now,
+              isCorrect,
+              pointsEarned,
+              answerText: isCorrect ? 'Dans les frontières' : 'Hors frontières',
+            });
+          }
         } else {
           let isCorrect = false;
           let answerText = '';

@@ -1,8 +1,10 @@
 import {
+  COUNTRY_SHAPE_CATEGORY,
   FOOTBALL_CLUBS_CATEGORY,
   GUESS_LANGUAGE_CATEGORY,
   HISTORY_ORDER_CATEGORY,
   MAP_COUNTRY_CATEGORY,
+  MAP_FRANCE_CATEGORY,
   MATH_CATEGORY,
   ORDER_GENERAL_CATEGORY,
   ORDER_MUSIC_CATEGORY,
@@ -149,6 +151,72 @@ export function CategoryIllustration({
           {/* Red tactile pushpin */}
           <line x1="16" y1="15.5" x2="16" y2="9.5" stroke="#3B2F23" strokeWidth="1.6" strokeLinecap="round" />
           <circle cx="16" cy="8.2" r="3.2" fill="#EF4444" stroke="#FFFBEB" strokeWidth="1.2" />
+        </svg>
+      );
+
+    case MAP_FRANCE_CATEGORY:
+      return (
+        <svg viewBox="0 0 32 32" fill="none" className={className} aria-hidden="true">
+          {/* Stylized metropolitan France hexagon */}
+          <path
+            d="M15.2 4.5L21 7.8L25.6 10.6L24.5 16L25.4 20.6L21.8 24.4L16.5 25.5L11.2 26.2L7.5 23.2L8.4 16.5L5.2 12.6L10.6 9.8L12.6 6.2L15.2 4.5Z"
+            fill="#F3EBD8"
+            stroke="#5F4D38"
+            strokeWidth="1.2"
+            strokeLinejoin="round"
+          />
+          {/* Subtle tricolor wash bands */}
+          <path
+            d="M12.6 6.2L10.6 9.8L5.2 12.6L8.4 16.5L7.5 23.2L11.2 26.2L12.5 26V6.3L12.6 6.2Z"
+            fill="#1D4ED8"
+            fillOpacity="0.18"
+          />
+          <path
+            d="M19.8 7.1V24.9L21.8 24.4L25.4 20.6L24.5 16L25.6 10.6L21 7.8L19.8 7.1Z"
+            fill="#DC2626"
+            fillOpacity="0.18"
+          />
+          {/* Subtle department divider hairlines */}
+          <path
+            d="M8.5 15.8L24.6 14.5M16 5.2L15.2 25.4M10.4 10.4L22.5 19.8"
+            stroke="#7A654A"
+            strokeOpacity="0.45"
+            strokeWidth="0.7"
+            strokeLinecap="round"
+          />
+          {/* Corsica */}
+          <path
+            d="M27.6 22.8L28.8 24.2L28.4 27.3L26.8 26.8L26.9 24.3L27.6 22.8Z"
+            fill="#F3EBD8"
+            stroke="#5F4D38"
+            strokeWidth="1"
+            strokeLinejoin="round"
+          />
+          {/* Tactile red pushpin on Paris */}
+          <line x1="15.8" y1="12.6" x2="15.8" y2="7.2" stroke="#3B2F23" strokeWidth="1.5" strokeLinecap="round" />
+          <circle cx="15.8" cy="6.2" r="2.9" fill="#EF4444" stroke="#FFFBEB" strokeWidth="1.1" />
+        </svg>
+      );
+
+    case COUNTRY_SHAPE_CATEGORY:
+      return (
+        <svg viewBox="0 0 32 32" fill="none" className={className} aria-hidden="true">
+          {/* Warm archival atlas plate */}
+          <rect x="3.5" y="4.5" width="25" height="23" rx="3" fill="#EFE4CC" stroke="#6E5A43" strokeWidth="1.2" />
+          {/* Faint graticule hairlines */}
+          <path d="M4.2 12H27.8M4.2 20H27.8M11.5 5.2V26.8M20.5 5.2V26.8" stroke="#A69378" strokeWidth="0.6" strokeOpacity="0.55" />
+          {/* Stylized recognizable boot silhouette */}
+          <path
+            d="M11.2 8.2L15.4 7.8L16.2 10.6L18.4 13.8L21.8 17.6L23.4 19.6L22.2 20.6L20.4 19.4L20.2 22.8L18.6 24.4L17.4 23.6L18.2 20.8L15.6 17.2L13.2 13.6L10.8 11.4L11.2 8.2Z"
+            fill="#235B4C"
+            stroke="#0F2D26"
+            strokeWidth="1.2"
+            strokeLinejoin="round"
+          />
+          {/* Small island */}
+          <ellipse cx="13.8" cy="23.2" rx="2.1" ry="1.2" fill="#235B4C" stroke="#0F2D26" strokeWidth="0.9" />
+          {/* Subtle compass dot top-right */}
+          <circle cx="24" cy="9" r="1.4" fill="#DC2626" fillOpacity="0.82" />
         </svg>
       );
 

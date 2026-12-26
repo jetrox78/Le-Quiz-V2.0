@@ -25,6 +25,7 @@ import {
   ALL_CATEGORIES,
   ALL_DIFFICULTIES,
   BLINDTEST_V2_GENRES,
+  COUNTRY_SHAPE_CATEGORY,
   GUESS_LANGUAGE_CATEGORY,
   HISTORY_ORDER_CATEGORY,
   isBetaCategory,
@@ -828,7 +829,9 @@ export function LobbySettingsView({
               ? 'Blindtest V2'
               : isOrderMusic
                 ? "Range dans l'ordre"
-                : cat;
+                : cat === COUNTRY_SHAPE_CATEGORY
+                  ? 'Devine le pays'
+                  : cat;
 
             const subtitleLabel = isDisabledForMode
               ? 'Mode Normal uniquement'
@@ -1031,7 +1034,7 @@ export function LobbySettingsView({
                       <div className="min-w-0 flex-1">
                         <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5">
                           <span
-                            title={displayLabel}
+                            title={cat}
                             className={`truncate text-[13px] leading-tight transition-colors duration-150 ${
                               enabled
                                 ? 'font-semibold text-white'
@@ -2068,7 +2071,7 @@ export function LobbySettingsView({
                   </span>
                 </div>
                 <p className="mt-0.5 text-xs text-slate-300">
-                  Exclut les questions déjà marquées Mode Ravus et y ajoute automatiquement les questions jouées dès 80 joueurs au lancement (hors questions passées).
+                  Enlève les questions déjà vues en live par Ravus.
                 </p>
               </div>
             </div>

@@ -33,6 +33,8 @@ export const HISTORY_ORDER_CATEGORY = "Replace l'Histoire";
 export const GUESS_LANGUAGE_CATEGORY = 'Devine la langue';
 export const MATH_CATEGORY = 'Mathématiques';
 export const MAP_COUNTRY_CATEGORY = 'Carte du monde';
+export const MAP_FRANCE_CATEGORY = 'Villes de France';
+export const COUNTRY_SHAPE_CATEGORY = 'Devine le pays (forme)';
 export const FOOTBALL_CLUBS_CATEGORY = 'Qui suis-je ? (Foot)';
 
 export function isFootballClubsQuestion(prompt: string): boolean {
@@ -81,7 +83,63 @@ export function isFootballClubsQuestion(prompt: string): boolean {
   return false;
 }
 
-export const STREAMER_DISABLED_CATEGORIES = new Set<string>([MAP_COUNTRY_CATEGORY]);
+export function isGeographyCountryShapeQuestion(
+  prompt: string,
+  hasMedia: boolean,
+): boolean {
+  const normalized = prompt
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[’‘`]/g, "'")
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (!normalized) return false;
+
+  // Never catch flags, capitals, monuments, food, or other non-shape geography questions
+  if (
+    /\b(drapeau|embleme|armoirie|capitale|monument|fleuve|riviere|montagne|volcan|lac|ocean|mer|desert|plat|specialite|hymne|monnaie|devise|langue|population|habitant|president|roi|ville|pont|tour|palais|temple|statue|cuisine|equipe|maillot)\b/.test(
+      normalized,
+    )
+  ) {
+    return false;
+  }
+
+  const mentionsCountry = /\b(pays|etat|territoire)\b/.test(normalized);
+  if (!mentionsCountry) return false;
+
+  // Explicit shape / silhouette / outline cues
+  if (/\b(silhouette|contour|contours|decoupe)\b/.test(normalized)) {
+    return true;
+  }
+
+  if (
+    /\b(cette|sa|la|par sa|a sa|d'apres (sa|la|cette)|a partir de (sa|la|cette)|grace a (sa|la|cette))\s+forme\b/.test(
+      normalized,
+    )
+  ) {
+    return true;
+  }
+
+  // Image-only "Quel est ce pays ?" / "À quel pays correspond cette carte/image ?"
+  if (
+    hasMedia &&
+    (/\b(quel est ce pays|de quel pays s'agit|a quel pays correspond|reconnaiss?e?z? ce pays|devin(e|ez) (ce|le) pays|nommez? ce pays|trouvez? ce pays|identifiez? ce pays)\b/.test(
+      normalized,
+    ) &&
+      !/\b(photo|paysage|lieu|endroit|rue|plage|ile|vue)\b/.test(normalized))
+  ) {
+    return true;
+  }
+
+  return false;
+}
+
+export const STREAMER_DISABLED_CATEGORIES = new Set<string>([
+  MAP_COUNTRY_CATEGORY,
+  MAP_FRANCE_CATEGORY,
+]);
 
 export const THEME_GROUPS: ThemeGroup[] = [
   {
@@ -94,6 +152,8 @@ export const THEME_GROUPS: ThemeGroup[] = [
       HISTORY_ORDER_CATEGORY,
       'Géographie',
       MAP_COUNTRY_CATEGORY,
+      MAP_FRANCE_CATEGORY,
+      COUNTRY_SHAPE_CATEGORY,
       MATH_CATEGORY,
     ],
   },
@@ -139,6 +199,8 @@ export const CATEGORY_EMOJIS: Record<string, string> = {
   [HISTORY_ORDER_CATEGORY]: '🖋️',
   Géographie: '🌍',
   [MAP_COUNTRY_CATEGORY]: '🗺️',
+  [MAP_FRANCE_CATEGORY]: '📍',
+  [COUNTRY_SHAPE_CATEGORY]: '🗾',
   [MATH_CATEGORY]: '📐',
   Cinéma: '🎬',
   Séries: '📺',
@@ -173,6 +235,8 @@ export function isBetaCategory(category: string): boolean {
 export const NEW_CATEGORIES = new Set<string>([
   HISTORY_ORDER_CATEGORY,
   MAP_COUNTRY_CATEGORY,
+  MAP_FRANCE_CATEGORY,
+  COUNTRY_SHAPE_CATEGORY,
   MATH_CATEGORY,
   'Blindtest V2 (Bêta)',
   ORDER_GENERAL_CATEGORY,
@@ -502,8 +566,16 @@ export interface QuizQuestion {
   correctOrderIds?: string[];
   orderGenreLabel?: string;
   orderCriterion?: 'streams' | 'views' | 'year';
+  mapKind?: 'world' | 'france';
   mapTargetCountryId?: string;
   mapTargetCountryName?: string;
+  mapTargetCityId?: string;
+  mapTargetCityName?: string;
+  mapTargetDeptCode?: string;
+  mapTargetLat?: number;
+  mapTargetLng?: number;
+  mapToleranceKm?: number;
+  shapeCountryId?: string;
   disableTypoTolerance?: boolean;
   explanation?: string;
   explanationMediaType?: MediaType;
@@ -573,6 +645,9 @@ export interface SanitizedQuestion {
   orderItems?: Omit<OrderMusicItem, 'rank' | 'metricValue' | 'metricDisplay'>[];
   orderGenreLabel?: string;
   orderCriterion?: 'streams' | 'views' | 'year';
+  mapKind?: 'world' | 'france';
+  mapToleranceKm?: number;
+  shapeCountryId?: string;
   author?: string;
 }
 
@@ -592,6 +667,9 @@ export interface PlayerRoundResult {
   orderTotalCount?: number;
   submittedOrderIds?: string[];
   mapPin?: MapPinCoords;
+  mapDistanceKm?: number;
+  mapInRadius?: boolean;
+  mapDeptMatched?: boolean;
 }
 
 export interface FastestResponderInfo {
@@ -616,7 +694,14 @@ export interface RevealPayload {
   explanationMediaUrl?: string;
   optionCounts?: number[];
   orderResults?: OrderRevealResult[];
+  mapKind?: 'world' | 'france';
   mapTargetCountryId?: string;
+  mapTargetCityName?: string;
+  mapTargetDeptCode?: string;
+  mapTargetLat?: number;
+  mapTargetLng?: number;
+  mapToleranceKm?: number;
+  shapeCountryId?: string;
   playerResults: PlayerRoundResult[];
   totalResultsCount?: number;
   correctResultsCount?: number;
