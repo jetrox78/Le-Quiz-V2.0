@@ -119,7 +119,10 @@ import {
   warmBlindtestV2Cache,
 } from './server/deezerService.ts';
 import { COUNTRY_NAMES_FR_BY_ID } from './src/shared/countryNamesFr.ts';
-import { COUNTRY_SHAPE_QUESTIONS } from './src/shared/countryShapeQuestions.ts';
+import {
+  COUNTRY_SHAPE_QUESTIONS,
+  getCountryShapeWeight,
+} from './src/shared/countryShapeQuestions.ts';
 import {
   FUT_CARD_QUESTIONS,
   computeFutBasePointsAfterPenalty,
@@ -724,8 +727,28 @@ function buildBalancedDeck(pool: QuizQuestion[], count: number): QuizQuestion[] 
     }
     buckets.get(cat)!.push(q);
   }
+  // Weighted shuffle (Efraimidis–Spirakis) returning items sorted ascending by key
+  // so bucket.pop() draws highest-weight items first without replacement.
+  const weightedShuffleForPop = (
+    items: QuizQuestion[],
+    getWeight: (q: QuizQuestion) => number,
+  ): QuizQuestion[] => {
+    return items
+      .map((item) => {
+        const w = Math.max(getWeight(item), 1e-6);
+        const u = Math.max(Math.random(), 1e-12);
+        return { item, key: Math.pow(u, 1 / w) };
+      })
+      .sort((a, b) => a.key - b.key)
+      .map((entry) => entry.item);
+  };
+
   for (const [cat, list] of buckets.entries()) {
-    buckets.set(cat, shuffle(list));
+    if (cat === COUNTRY_SHAPE_CATEGORY) {
+      buckets.set(cat, weightedShuffleForPop(list, getCountryShapeWeight));
+    } else {
+      buckets.set(cat, shuffle(list));
+    }
   }
 
   // 2. Group categories by theme so smaller games sample evenly across themes & categories
@@ -771,6 +794,13 @@ function buildBalancedDeck(pool: QuizQuestion[], count: number): QuizQuestion[] 
       if (bucket.length > 0) nextRound.push(cat);
     }
     roundOrder = shuffle(nextRound);
+  }
+
+  // Shuffle selected items inside weighted categories so easy/medium/hard
+  // stay naturally interleaved rather than front-loaded in draw order.
+  const shapeSelected = selectedByCategory.get(COUNTRY_SHAPE_CATEGORY);
+  if (shapeSelected && shapeSelected.length > 1) {
+    selectedByCategory.set(COUNTRY_SHAPE_CATEGORY, shuffle(shapeSelected));
   }
 
   // 4. Order selected questions randomly while avoiding consecutive questions from the same category
@@ -878,7 +908,17 @@ function pickReplacementQuestion(
     }
   }
 
-  return bestCandidates[Math.floor(Math.random() * bestCandidates.length)] ?? unused[0];
+  const totalWeight = bestCandidates.reduce(
+    (sum, q) => sum + (q.category === COUNTRY_SHAPE_CATEGORY ? getCountryShapeWeight(q) : 1),
+    0,
+  );
+  if (totalWeight <= 0) return bestCandidates[0] ?? unused[0];
+  let r = Math.random() * totalWeight;
+  for (const q of bestCandidates) {
+    r -= q.category === COUNTRY_SHAPE_CATEGORY ? getCountryShapeWeight(q) : 1;
+    if (r <= 0) return q;
+  }
+  return bestCandidates[bestCandidates.length - 1] ?? unused[0];
 }
 
 function comparePlayersForLeaderboard(a: InternalPlayer, b: InternalPlayer): number {

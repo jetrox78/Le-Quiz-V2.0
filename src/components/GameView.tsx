@@ -449,7 +449,7 @@ export function GameView({
 
   useEffect(() => {
     if (room.phase === 'QUESTION') {
-      void import('./RevealStage.tsx');
+      void import('./RevealStage.tsx').catch(() => {});
     }
   }, [room.phase]);
 
@@ -545,7 +545,7 @@ export function GameView({
         : { label: 'Moyen', textClass: 'text-amber-300' };
 
   return (
-    <main className="relative z-10 mx-auto w-full min-w-0 max-w-6xl flex-1 px-3.5 py-4 sm:px-6 sm:py-6 lg:py-8">
+    <main className="relative z-10 mx-auto w-full min-w-0 max-w-6xl flex-1 px-3 py-3 pb-6 sm:px-6 sm:py-6 lg:py-8">
       {/* Unified Question & Broadcast HUD */}
       <header
         className={`${
@@ -658,7 +658,7 @@ export function GameView({
         )}
 
         {/* Main Question Metadata + Actions + Circular Countdown */}
-        <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 sm:flex-nowrap sm:gap-4 sm:px-5 sm:py-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 sm:flex-nowrap sm:gap-4 sm:px-5 sm:py-3.5">
           {/* Left: Animated Question Index & Clean Unboxed Category Metadata */}
           <div className="flex min-w-0 flex-1 items-center gap-3 sm:gap-4">
             <div
@@ -929,7 +929,7 @@ export function GameView({
               <span
                 data-allow-select="true"
                 title="Identifiant de la question"
-                className={`mt-0.5 inline-flex shrink-0 items-center gap-1.5 rounded-md border px-2 py-1 font-sans text-xs font-extrabold tracking-[0.12em] tabular-nums select-all sm:text-[13px] ${
+                className={`mt-0.5 inline-flex shrink-0 items-center gap-1 rounded-md border px-1.5 py-0.5 font-sans text-[11px] font-extrabold tracking-[0.1em] tabular-nums select-all sm:gap-1.5 sm:px-2 sm:py-1 sm:text-[13px] sm:tracking-[0.12em] ${
                   isMathBoard
                     ? 'border-white/30 bg-black/40 text-white'
                     : isHistoryNotebook
@@ -995,7 +995,7 @@ export function GameView({
             {isFutCardQuestion(question) && question.futCardClues && (
               <Suspense
                 fallback={
-                  <div className="mx-auto mt-4 h-[430px] w-[288px] rounded-2xl bg-amber-500/10" />
+                  <div className="mx-auto mt-4 h-[396px] w-[266px] rounded-2xl bg-amber-500/10 sm:h-[464px] sm:w-[318px]" />
                 }
               >
                 <FutCardStage
@@ -1121,6 +1121,8 @@ export function GameView({
                         autoFocus={!isMobilePerf}
                         enterKeyHint="send"
                         autoComplete="off"
+                        autoCorrect="off"
+                        spellCheck={false}
                         maxLength={140}
                         value={freeDraft}
                         onChange={(e) => setFreeDraft(e.target.value)}
@@ -1315,7 +1317,7 @@ export function GameView({
               <div className="mt-4 flex items-center justify-between gap-3 lg:hidden">
                 <a
                   href="#live-leaderboard"
-                  className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border px-2.5 py-1 font-mono text-[11px] font-semibold tabular-nums transition-colors ${
+                  className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border px-3 py-1 font-mono text-[11px] font-semibold tabular-nums transition-colors ${
                     isMathBoard
                       ? 'border-white/15 bg-black/25 text-white/90 hover:bg-black/40'
                       : isHistoryNotebook

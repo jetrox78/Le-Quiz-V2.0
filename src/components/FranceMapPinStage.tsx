@@ -1185,7 +1185,7 @@ export const FranceMapPinStage = React.memo(function FranceMapPinStage({
                       ),
                     )
                   }
-                  className="inline-flex min-h-[38px] cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-white/15 bg-white/[0.07] px-3.5 py-1.5 text-xs font-semibold whitespace-nowrap shrink-0 text-slate-100 transition-colors hover:border-amber-400/55 hover:text-white"
+                  className="inline-flex min-h-[42px] cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-white/15 bg-white/[0.07] px-3.5 py-1.5 text-xs font-semibold whitespace-nowrap shrink-0 text-slate-100 transition-colors hover:border-amber-400/55 hover:text-white sm:min-h-[38px]"
                 >
                   <Route className="h-3.5 w-3.5 text-amber-300" />
                   <span>Voir trajet</span>
@@ -1205,7 +1205,7 @@ export const FranceMapPinStage = React.memo(function FranceMapPinStage({
                     ),
                   )
                 }
-                className="inline-flex min-h-[38px] cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-emerald-400/35 bg-emerald-500/12 px-3.5 py-1.5 text-xs font-semibold whitespace-nowrap shrink-0 text-emerald-200 transition-colors hover:border-emerald-400/60 hover:text-white"
+                className="inline-flex min-h-[42px] cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-emerald-400/35 bg-emerald-500/12 px-3.5 py-1.5 text-xs font-semibold whitespace-nowrap shrink-0 text-emerald-200 transition-colors hover:border-emerald-400/60 hover:text-white sm:min-h-[38px]"
               >
                 <LocateFixed className="h-3.5 w-3.5 text-emerald-300" />
                 <span>Ville cible</span>

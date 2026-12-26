@@ -5,7 +5,7 @@
 
 import { RefreshCw, X } from 'lucide-react';
 import { motion } from 'motion/react';
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { type ComponentType, lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { io, Socket } from 'socket.io-client';
 import { ArcadeBackdrop } from './components/ArcadeBackdrop.tsx';
 import type { BackdropFlash } from './components/ArcadeBackdrop.tsx';
@@ -101,17 +101,66 @@ function applyPlayersDelta(
   return next;
 }
 
-const HumographPage = lazy(() => import('./humograph/HumographPage.tsx'));
-const AdminDashboardView = lazy(() =>
+const CHUNK_RELOAD_GUARD_KEY = 'quiz_chunk_reload_at';
+
+function isDynamicImportError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err ?? '');
+  return /Failed to fetch dynamically imported module|Importing a module script failed|Loading chunk \d+ failed|error loading dynamically imported module/i.test(
+    msg,
+  );
+}
+
+function lazyWithRetry<T extends ComponentType<any>>(
+  importer: () => Promise<{ default: T }>,
+) {
+  return lazy(async () => {
+    let lastError: unknown;
+    const delays = [250, 750];
+    for (let attempt = 0; attempt <= delays.length; attempt += 1) {
+      try {
+        const mod = await importer();
+        try {
+          sessionStorage.removeItem(CHUNK_RELOAD_GUARD_KEY);
+        } catch {
+          // ignore storage errors
+        }
+        return mod;
+      } catch (err) {
+        lastError = err;
+        if (!isDynamicImportError(err) || attempt >= delays.length) break;
+        await new Promise((resolve) => setTimeout(resolve, delays[attempt]));
+      }
+    }
+
+    if (isDynamicImportError(lastError)) {
+      try {
+        const lastReload = Number(sessionStorage.getItem(CHUNK_RELOAD_GUARD_KEY) || '0');
+        if (!Number.isFinite(lastReload) || Date.now() - lastReload > 15_000) {
+          sessionStorage.setItem(CHUNK_RELOAD_GUARD_KEY, String(Date.now()));
+          window.location.reload();
+          // Keep Suspense pending while the browser reloads cleanly
+          return await new Promise<{ default: T }>(() => {});
+        }
+      } catch {
+        // ignore storage errors and fall through to throw
+      }
+    }
+
+    throw lastError;
+  });
+}
+
+const HumographPage = lazyWithRetry(() => import('./humograph/HumographPage.tsx'));
+const AdminDashboardView = lazyWithRetry(() =>
   import('./components/AdminDashboardView.tsx').then((m) => ({ default: m.AdminDashboardView })),
 );
-const CountdownView = lazy(() =>
+const CountdownView = lazyWithRetry(() =>
   import('./components/CountdownView.tsx').then((m) => ({ default: m.CountdownView })),
 );
-const GameView = lazy(() =>
+const GameView = lazyWithRetry(() =>
   import('./components/GameView.tsx').then((m) => ({ default: m.GameView })),
 );
-const PodiumView = lazy(() =>
+const PodiumView = lazyWithRetry(() =>
   import('./components/PodiumView.tsx').then((m) => ({ default: m.PodiumView })),
 );
 
@@ -195,8 +244,8 @@ function QuizClientApp() {
   useEffect(() => {
     if (!room) return;
     if (room.phase === 'LOBBY' || room.phase === 'COUNTDOWN') {
-      void import('./components/CountdownView.tsx');
-      void import('./components/GameView.tsx');
+      void import('./components/CountdownView.tsx').catch(() => {});
+      void import('./components/GameView.tsx').catch(() => {});
     }
   }, [room?.phase]);
 

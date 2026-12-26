@@ -666,7 +666,7 @@ export const RevealStage = React.memo(function RevealStage({
                       ? 'Question déjà signalée — cliquer pour ajouter un détail'
                       : 'Signaler un problème sur cette question'
                   }
-                  className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[11px] font-semibold transition-colors cursor-pointer ${
+                  className={`inline-flex min-h-[34px] items-center gap-1 rounded-lg border px-2.5 py-0.5 text-[11px] font-semibold transition-colors cursor-pointer sm:min-h-0 sm:px-2 ${
                     isQuestionReported
                       ? 'border-emerald-400/35 bg-emerald-500/12 text-emerald-300 hover:bg-emerald-500/18'
                       : 'border-white/[0.12] bg-white/[0.04] text-slate-300 hover:border-amber-400/45 hover:bg-amber-400/10 hover:text-amber-200'
@@ -867,7 +867,7 @@ export const RevealStage = React.memo(function RevealStage({
             (reveal.futCardReveal || question.futCardClues) && (
               <Suspense
                 fallback={
-                  <div className="mx-auto mt-2 h-[358px] w-[238px] rounded-2xl bg-amber-500/10" />
+                  <div className="mx-auto mt-2 h-[342px] w-[228px] rounded-2xl bg-amber-500/10 sm:h-[378px] sm:w-[254px]" />
                 }
               >
                 <FutCardStage
@@ -1543,7 +1543,7 @@ export const RevealStage = React.memo(function RevealStage({
                       append: true,
                     })
                   }
-                  className="min-h-[40px] rounded-lg border border-white/15 bg-white/5 px-3 py-1.5 text-xs font-semibold text-slate-200 hover:bg-white/10 cursor-pointer disabled:opacity-50 sm:min-h-0 sm:px-2.5"
+                  className="min-h-[42px] rounded-lg border border-white/15 bg-white/5 px-3 py-1.5 text-xs font-semibold text-slate-200 hover:bg-white/10 cursor-pointer disabled:opacity-50 sm:min-h-0 sm:px-2.5"
                 >
                   Charger + ({revealExtraResults.length}/{revealExtraTotal})
                 </button>
@@ -1551,7 +1551,7 @@ export const RevealStage = React.memo(function RevealStage({
             <button
               type="button"
               onClick={() => setAllRevealOpen(false)}
-              className="min-h-[40px] rounded-lg border border-white/10 px-3 py-1.5 text-xs text-slate-400 hover:text-white cursor-pointer sm:min-h-0 sm:px-2.5"
+              className="min-h-[42px] rounded-lg border border-white/10 px-3 py-1.5 text-xs text-slate-400 hover:text-white cursor-pointer sm:min-h-0 sm:px-2.5"
             >
               Réduire
             </button>
@@ -1609,7 +1609,7 @@ export const RevealStage = React.memo(function RevealStage({
                         delay: prefersReducedMotion ? 0 : Math.min(idx, 10) * 0.025,
                         ease: EASE_OUT_EXPO,
                       }}
-                      className={`relative flex flex-wrap items-center justify-between gap-x-2.5 gap-y-2 overflow-hidden px-3.5 py-2.5 text-xs transition-colors sm:flex-nowrap sm:px-4 sm:text-sm ${
+                      className={`relative flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 overflow-hidden px-3 py-2.5 text-xs transition-colors sm:flex-nowrap sm:gap-x-2.5 sm:px-4 sm:text-sm ${
                         isMe
                           ? isStreamerMode
                             ? 'bg-[#9146FF]/[0.14]'
@@ -1679,7 +1679,7 @@ export const RevealStage = React.memo(function RevealStage({
                         )}
 
                         <span
-                          className={`max-w-[96px] shrink-0 truncate font-semibold sm:max-w-[160px] ${
+                          className={`max-w-[110px] shrink-0 truncate font-semibold sm:max-w-[160px] ${
                             isMe ? 'text-white' : 'text-slate-100'
                           }`}
                         >
@@ -1714,7 +1714,7 @@ export const RevealStage = React.memo(function RevealStage({
                           <button
                             type="button"
                             onClick={() => onOverrideAnswer(res.playerId, !res.isCorrect)}
-                            className={`min-h-[38px] rounded-lg border px-2.5 py-1 text-xs font-semibold transition-all active:scale-95 whitespace-nowrap shrink-0 cursor-pointer sm:min-h-[30px] ${
+                            className={`min-h-[40px] rounded-lg border px-2.5 py-1 text-xs font-semibold transition-all active:scale-95 whitespace-nowrap shrink-0 cursor-pointer sm:min-h-[30px] ${
                               res.isCorrect
                                 ? 'border-white/12 bg-white/[0.04] text-slate-300 hover:border-rose-400/45 hover:text-rose-300'
                                 : 'border-emerald-400/35 bg-emerald-400/10 text-emerald-300 hover:bg-emerald-400/20'

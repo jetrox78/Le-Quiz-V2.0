@@ -1,10 +1,11 @@
 import { geoBounds, geoCentroid, geoGraticule, geoMercator, geoNaturalEarth1, geoPath } from 'd3-geo';
 import type { Feature, FeatureCollection, Geometry, MultiPolygon } from 'geojson';
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useId, useMemo, useState } from 'react';
 import { feature } from 'topojson-client';
 import type { GeometryCollection, Topology } from 'topojson-specification';
 import { haversineDistanceKm } from '../shared/franceCities.ts';
 import type { RoomPhase } from '../shared/types.ts';
+import { isLowPowerDevice } from '../utils/perfMode.ts';
 
 const MAP_W = 960;
 const MAP_H = 440;
@@ -133,7 +134,10 @@ export const CountryShapeStage = React.memo(function CountryShapeStage({
   const [loadError, setLoadError] = useState<string | null>(null);
 
   const isReveal = phase === 'REVEAL';
+  const isLowPower = useMemo(() => isLowPowerDevice(), []);
   const normalizedId = useMemo(() => normalizeGeoId(countryId), [countryId]);
+  const rawReactId = useId();
+  const svgId = useMemo(() => rawReactId.replace(/[^a-zA-Z0-9_-]/g, ''), [rawReactId]);
 
   useEffect(() => {
     let alive = true;
@@ -173,8 +177,8 @@ export const CountryShapeStage = React.memo(function CountryShapeStage({
       lngSpan > 55 ||
       Math.max(Math.abs(minLat), Math.abs(maxLat)) > 68;
 
-    const padX = isReveal ? 120 : 88;
-    const padY = isReveal ? 66 : 44;
+    const padX = isReveal ? 120 : 110;
+    const padY = isReveal ? 66 : 58;
 
     const projection = (useNaturalEarth ? geoNaturalEarth1() : geoMercator())
       .rotate([rotLng, 0])
@@ -186,17 +190,16 @@ export const CountryShapeStage = React.memo(function CountryShapeStage({
         mainFeat,
       );
 
-    // On reveal, zoom out slightly so neighboring borders provide immediate geographic context
-    if (isReveal) {
-      const currentScale = projection.scale();
-      const [tx, ty] = projection.translate();
-      const zoomOut = 0.62;
-      const cx = MAP_W / 2;
-      const cy = MAP_H / 2;
-      projection
-        .scale(currentScale * zoomOut)
-        .translate([cx + (tx - cx) * zoomOut, cy + (ty - cy) * zoomOut]);
-    }
+    // Zoom out so neighboring borders give geographic context and sense of scale:
+    // wide enough during QUESTION (veiled at outer edges by fog of war), wider during REVEAL.
+    const currentScale = projection.scale();
+    const [tx, ty] = projection.translate();
+    const zoomOut = isReveal ? 0.62 : 0.66;
+    const cx = MAP_W / 2;
+    const cy = MAP_H / 2;
+    projection
+      .scale(currentScale * zoomOut)
+      .translate([cx + (tx - cx) * zoomOut, cy + (ty - cy) * zoomOut]);
 
     const pathGen = geoPath(projection);
     const targetPath = pathGen(mainFeat) ?? '';
@@ -210,28 +213,26 @@ export const CountryShapeStage = React.memo(function CountryShapeStage({
     const graticule = geoGraticule().step([stepDeg, stepDeg]);
     const graticulePath = pathGen(graticule()) ?? '';
 
-    // Neighbor context paths (only rendered during REVEAL to avoid any clue during QUESTION)
+    // Neighbor context paths (veiled by graduated fog of war during QUESTION, sharp during REVEAL)
     const contextPaths: Array<{ id: string; d: string }> = [];
-    if (isReveal) {
-      for (const feat of atlas.features) {
-        const fid = normalizeGeoId(feat.id);
-        if (!fid || fid === normalizedId) continue;
-        const b = pathGen.bounds(feat);
-        if (
-          !Number.isFinite(b[0][0]) ||
-          !Number.isFinite(b[0][1]) ||
-          !Number.isFinite(b[1][0]) ||
-          !Number.isFinite(b[1][1])
-        ) {
-          continue;
-        }
-        // Quick viewport cull so SVG stays super lightweight
-        if (b[1][0] < -40 || b[0][0] > MAP_W + 40 || b[1][1] < -40 || b[0][1] > MAP_H + 40) {
-          continue;
-        }
-        const d = pathGen(feat);
-        if (d) contextPaths.push({ id: fid, d });
+    for (const feat of atlas.features) {
+      const fid = normalizeGeoId(feat.id);
+      if (!fid || fid === normalizedId) continue;
+      const b = pathGen.bounds(feat);
+      if (
+        !Number.isFinite(b[0][0]) ||
+        !Number.isFinite(b[0][1]) ||
+        !Number.isFinite(b[1][0]) ||
+        !Number.isFinite(b[1][1])
+      ) {
+        continue;
       }
+      // Quick viewport cull so SVG stays super lightweight
+      if (b[1][0] < -40 || b[0][0] > MAP_W + 40 || b[1][1] < -40 || b[0][1] > MAP_H + 40) {
+        continue;
+      }
+      const d = pathGen(feat);
+      if (d) contextPaths.push({ id: fid, d });
     }
 
     // Scale bar around centroid latitude
@@ -244,12 +245,18 @@ export const CountryShapeStage = React.memo(function CountryShapeStage({
     const kmDist = haversineDistanceKm(safeLat, safeLng - 0.5, safeLat, safeLng + 0.5);
     const scaleBar = pxDist > 0 ? pickScaleBarKm(kmDist / pxDist) : null;
 
+    const targetBounds = pathGen.bounds(mainFeat);
+    const rawCenterX = (targetBounds[0][0] + targetBounds[1][0]) / 2;
+    const rawCenterY = (targetBounds[0][1] + targetBounds[1][1]) / 2;
+
     return {
       targetPath,
       fullTargetPath,
       graticulePath,
       contextPaths,
       scaleBar,
+      fogCenterX: Number.isFinite(rawCenterX) ? rawCenterX : MAP_W / 2,
+      fogCenterY: Number.isFinite(rawCenterY) ? rawCenterY : MAP_H / 2,
     };
   }, [atlas, normalizedId, isReveal]);
 
@@ -279,7 +286,13 @@ export const CountryShapeStage = React.memo(function CountryShapeStage({
         compact ? 'mt-2' : 'mt-3 sm:mt-4'
       }`}
     >
-      <div className={`w-full select-none ${compact ? 'aspect-[2.3/1] max-h-[290px]' : 'aspect-[16/8.2] max-h-[380px]'}`}>
+      <div
+        className={`w-full select-none ${
+          compact
+            ? 'aspect-[16/10] max-h-[260px] sm:aspect-[2.3/1] sm:max-h-[290px]'
+            : 'aspect-[4/3] max-h-[360px] sm:aspect-[16/8.2] sm:max-h-[380px]'
+        }`}
+      >
         {!rendered ? (
           <div className="flex h-full w-full items-center justify-center text-sm font-medium text-[#5B4935]">
             Chargement de la silhouette…
@@ -291,6 +304,124 @@ export const CountryShapeStage = React.memo(function CountryShapeStage({
             aria-label={isReveal ? 'Pays replacé dans son contexte géographique' : 'Silhouette de pays à deviner'}
             className="h-full w-full"
           >
+            {!isReveal && (
+              <defs>
+                {isLowPower ? (
+                  <filter
+                    id={`${svgId}-blur-mobile`}
+                    filterUnits="userSpaceOnUse"
+                    x={0}
+                    y={0}
+                    width={MAP_W}
+                    height={MAP_H}
+                  >
+                    <feGaussianBlur stdDeviation="1.6" />
+                  </filter>
+                ) : (
+                  <>
+                    {/* Blur levels for the neighboring countries themselves */}
+                    <filter
+                      id={`${svgId}-blur-near`}
+                      filterUnits="userSpaceOnUse"
+                      x={0}
+                      y={0}
+                      width={MAP_W}
+                      height={MAP_H}
+                    >
+                      <feGaussianBlur stdDeviation="0.45" />
+                    </filter>
+                    <filter
+                      id={`${svgId}-blur-far`}
+                      filterUnits="userSpaceOnUse"
+                      x={0}
+                      y={0}
+                      width={MAP_W}
+                      height={MAP_H}
+                    >
+                      <feGaussianBlur stdDeviation="2.8" />
+                    </filter>
+
+                    {/* Soft feathering filters for the border-hugging fog-of-war masks */}
+                    <filter
+                      id={`${svgId}-mask-blur-near`}
+                      filterUnits="userSpaceOnUse"
+                      x={0}
+                      y={0}
+                      width={MAP_W}
+                      height={MAP_H}
+                    >
+                      <feGaussianBlur stdDeviation="22" />
+                    </filter>
+                    <filter
+                      id={`${svgId}-mask-blur-far`}
+                      filterUnits="userSpaceOnUse"
+                      x={0}
+                      y={0}
+                      width={MAP_W}
+                      height={MAP_H}
+                    >
+                      <feGaussianBlur stdDeviation="40" />
+                    </filter>
+
+                    {/* Border-hugging masks pushed outward so neighboring countries stay clearly readable */}
+                    <mask
+                      id={`${svgId}-fog-far`}
+                      maskUnits="userSpaceOnUse"
+                      x={0}
+                      y={0}
+                      width={MAP_W}
+                      height={MAP_H}
+                    >
+                      <rect x={0} y={0} width={MAP_W} height={MAP_H} fill="black" />
+                      <g filter={`url(#${svgId}-mask-blur-far)`}>
+                        <path
+                          d={rendered.targetPath}
+                          fill="white"
+                          stroke="white"
+                          strokeWidth={280}
+                          strokeLinejoin="round"
+                        />
+                      </g>
+                    </mask>
+                    <mask
+                      id={`${svgId}-fog-near`}
+                      maskUnits="userSpaceOnUse"
+                      x={0}
+                      y={0}
+                      width={MAP_W}
+                      height={MAP_H}
+                    >
+                      <rect x={0} y={0} width={MAP_W} height={MAP_H} fill="black" />
+                      <g filter={`url(#${svgId}-mask-blur-near)`}>
+                        <path
+                          d={rendered.targetPath}
+                          fill="white"
+                          stroke="white"
+                          strokeWidth={135}
+                          strokeLinejoin="round"
+                        />
+                      </g>
+                    </mask>
+                  </>
+                )}
+
+                {/* Parchment mist gradient kept clear near the target and fading outward */}
+                <radialGradient
+                  id={`${svgId}-mist`}
+                  gradientUnits="userSpaceOnUse"
+                  cx={rendered.fogCenterX}
+                  cy={rendered.fogCenterY}
+                  r={Math.max(MAP_W, MAP_H) * 0.62}
+                >
+                  <stop offset="0%" stopColor="#DFD7C2" stopOpacity={0} />
+                  <stop offset="46%" stopColor="#DFD7C2" stopOpacity={0} />
+                  <stop offset="70%" stopColor="#DFD7C2" stopOpacity={0.22} />
+                  <stop offset="88%" stopColor="#DFD7C2" stopOpacity={0.54} />
+                  <stop offset="100%" stopColor="#DFD7C2" stopOpacity={0.8} />
+                </radialGradient>
+              </defs>
+            )}
+
             {/* Warm archival parchment backdrop */}
             <rect x={0} y={0} width={MAP_W} height={MAP_H} fill="#DFD7C2" />
 
@@ -300,14 +431,14 @@ export const CountryShapeStage = React.memo(function CountryShapeStage({
                 d={rendered.graticulePath}
                 fill="none"
                 stroke="#9E8B70"
-                strokeOpacity={isReveal ? 0.28 : 0.24}
+                strokeOpacity={isReveal ? 0.28 : 0.22}
                 strokeWidth={0.7}
                 vectorEffect="non-scaling-stroke"
               />
             )}
 
-            {/* Neighboring countries (only visible during REVEAL) */}
-            {isReveal && rendered.contextPaths.length > 0 && (
+            {/* Neighboring countries: crisp during REVEAL, graduated fog-of-war blur during QUESTION */}
+            {rendered.contextPaths.length > 0 && isReveal && (
               <g pointerEvents="none">
                 {rendered.contextPaths.map((c) => (
                   <path
@@ -319,6 +450,62 @@ export const CountryShapeStage = React.memo(function CountryShapeStage({
                     vectorEffect="non-scaling-stroke"
                   />
                 ))}
+              </g>
+            )}
+
+            {rendered.contextPaths.length > 0 && !isReveal && (
+              <g pointerEvents="none" aria-hidden="true">
+                {isLowPower ? (
+                  <g filter={`url(#${svgId}-blur-mobile)`} opacity={0.88}>
+                    {rendered.contextPaths.map((c) => (
+                      <path
+                        key={`mob-${c.id}`}
+                        d={c.d}
+                        fill="#ECE3CE"
+                        stroke="#7B6950"
+                        strokeWidth={0.95}
+                        vectorEffect="non-scaling-stroke"
+                      />
+                    ))}
+                  </g>
+                ) : (
+                  <>
+                    {/* Outer zone: softly blurred neighbors fading into the parchment fog */}
+                    <g mask={`url(#${svgId}-fog-far)`} opacity={0.78}>
+                      <g filter={`url(#${svgId}-blur-far)`}>
+                        {rendered.contextPaths.map((c) => (
+                          <path
+                            key={`far-${c.id}`}
+                            d={c.d}
+                            fill="#E3D9C3"
+                            stroke="#7D6B51"
+                            strokeWidth={1.0}
+                            vectorEffect="non-scaling-stroke"
+                          />
+                        ))}
+                      </g>
+                    </g>
+
+                    {/* Immediate border zone: nearly sharp neighbors showing clear borders & scale */}
+                    <g mask={`url(#${svgId}-fog-near)`} opacity={0.94}>
+                      <g filter={`url(#${svgId}-blur-near)`}>
+                        {rendered.contextPaths.map((c) => (
+                          <path
+                            key={`near-${c.id}`}
+                            d={c.d}
+                            fill="#F1E9D6"
+                            stroke="#7A684F"
+                            strokeWidth={0.95}
+                            vectorEffect="non-scaling-stroke"
+                          />
+                        ))}
+                      </g>
+                    </g>
+                  </>
+                )}
+
+                {/* Parchment fog-of-war mist veil above neighbors, underneath the crisp target country */}
+                <rect x={0} y={0} width={MAP_W} height={MAP_H} fill={`url(#${svgId}-mist)`} />
               </g>
             )}
 

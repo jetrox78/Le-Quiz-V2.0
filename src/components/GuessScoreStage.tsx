@@ -156,6 +156,7 @@ export const GuessScoreStage = React.memo(function GuessScoreStage({
 
   const homeInputRef = useRef<HTMLInputElement | null>(null);
   const awayInputRef = useRef<HTMLInputElement | null>(null);
+  const desktopAwayInputRef = useRef<HTMLInputElement | null>(null);
 
   const [homeDraft, setHomeDraft] = useState('');
   const [awayDraft, setAwayDraft] = useState('');
@@ -239,7 +240,7 @@ export const GuessScoreStage = React.memo(function GuessScoreStage({
 
   const scoreBoxSize = compact
     ? 'h-12 w-12 text-2xl sm:h-14 sm:w-14 sm:text-3xl'
-    : 'h-14 w-14 text-3xl sm:h-[68px] sm:w-[68px] sm:text-4xl';
+    : 'h-12 w-12 text-2xl sm:h-[68px] sm:w-[68px] sm:text-4xl';
 
   const renderScoreForm = () => {
     if (isRevealed && reveal) {
@@ -301,9 +302,17 @@ export const GuessScoreStage = React.memo(function GuessScoreStage({
 
     return (
       <div className="flex flex-col items-center gap-1.5">
-        <div className="flex items-center gap-2 sm:gap-2.5">
-          {/* Home score input + steppers */}
-          <div className="flex flex-col items-center gap-1">
+        {/* Mobile: horizontal inline [−] [0] [+] – [−] [0] [+] with generous thumb hitboxes */}
+        <div className="flex items-center justify-center gap-1.5 sm:hidden">
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => stepSide('home', -1)}
+              aria-label={`Retirer un but à ${data.homeName}`}
+              className="flex h-10 w-9 cursor-pointer items-center justify-center rounded-lg border border-white/15 bg-white/[0.06] text-slate-200 transition active:scale-95 active:bg-white/15"
+            >
+              <Minus className="h-4 w-4" />
+            </button>
             <input
               ref={homeInputRef}
               type="text"
@@ -327,30 +336,27 @@ export const GuessScoreStage = React.memo(function GuessScoreStage({
               }}
               className={`rounded-lg border border-white/20 bg-[#080B14] text-center font-mono font-extrabold tabular-nums text-white placeholder:text-slate-600 focus:outline-none ${scoreBoxSize} ${focusRing}`}
             />
-            <div className="flex items-center gap-1">
-              <button
-                type="button"
-                onClick={() => stepSide('home', -1)}
-                aria-label={`Retirer un but à ${data.homeName}`}
-                className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-[5px] border border-white/10 bg-white/[0.04] text-slate-300 transition hover:bg-white/10 hover:text-white active:translate-y-px"
-              >
-                <Minus className="h-3 w-3" />
-              </button>
-              <button
-                type="button"
-                onClick={() => stepSide('home', 1)}
-                aria-label={`Ajouter un but à ${data.homeName}`}
-                className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-[5px] border border-white/10 bg-white/[0.04] text-slate-300 transition hover:bg-white/10 hover:text-white active:translate-y-px"
-              >
-                <Plus className="h-3 w-3" />
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={() => stepSide('home', 1)}
+              aria-label={`Ajouter un but à ${data.homeName}`}
+              className="flex h-10 w-9 cursor-pointer items-center justify-center rounded-lg border border-white/15 bg-white/[0.06] text-slate-200 transition active:scale-95 active:bg-white/15"
+            >
+              <Plus className="h-4 w-4" />
+            </button>
           </div>
 
-          <span className="mb-6 font-mono text-xl font-bold text-slate-500 sm:text-2xl">–</span>
+          <span className="px-0.5 font-mono text-lg font-bold text-slate-500">–</span>
 
-          {/* Away score input + steppers */}
-          <div className="flex flex-col items-center gap-1">
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => stepSide('away', -1)}
+              aria-label={`Retirer un but à ${data.awayName}`}
+              className="flex h-10 w-9 cursor-pointer items-center justify-center rounded-lg border border-white/15 bg-white/[0.06] text-slate-200 transition active:scale-95 active:bg-white/15"
+            >
+              <Minus className="h-4 w-4" />
+            </button>
             <input
               ref={awayInputRef}
               type="text"
@@ -372,22 +378,102 @@ export const GuessScoreStage = React.memo(function GuessScoreStage({
               }}
               className={`rounded-lg border border-white/20 bg-[#080B14] text-center font-mono font-extrabold tabular-nums text-white placeholder:text-slate-600 focus:outline-none ${scoreBoxSize} ${focusRing}`}
             />
+            <button
+              type="button"
+              onClick={() => stepSide('away', 1)}
+              aria-label={`Ajouter un but à ${data.awayName}`}
+              className="flex h-10 w-9 cursor-pointer items-center justify-center rounded-lg border border-white/15 bg-white/[0.06] text-slate-200 transition active:scale-95 active:bg-white/15"
+            >
+              <Plus className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+
+        {/* Tablet/Desktop: compact stacked input over steppers */}
+        <div className="hidden items-center gap-2.5 sm:flex">
+          {/* Home score input + steppers */}
+          <div className="flex flex-col items-center gap-1">
+            <input
+              type="text"
+              inputMode="numeric"
+              pattern="[0-9]*"
+              maxLength={2}
+              autoComplete="off"
+              autoFocus={false}
+              aria-label={`Score de ${data.homeName}`}
+              placeholder="0"
+              value={homeDraft}
+              onChange={handleHomeChange}
+              onKeyDown={(e) => {
+                if (e.key === '-' || e.key === ':' || e.key === ' ') {
+                  e.preventDefault();
+                  desktopAwayInputRef.current?.focus();
+                } else if (e.key === 'Enter') {
+                  e.preventDefault();
+                  handleSubmit();
+                }
+              }}
+              className={`rounded-lg border border-white/20 bg-[#080B14] text-center font-mono font-extrabold tabular-nums text-white placeholder:text-slate-600 focus:outline-none ${scoreBoxSize} ${focusRing}`}
+            />
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => stepSide('home', -1)}
+                aria-label={`Retirer un but à ${data.homeName}`}
+                className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-[5px] border border-white/10 bg-white/[0.04] text-slate-300 transition hover:bg-white/10 hover:text-white active:translate-y-px"
+              >
+                <Minus className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => stepSide('home', 1)}
+                aria-label={`Ajouter un but à ${data.homeName}`}
+                className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-[5px] border border-white/10 bg-white/[0.04] text-slate-300 transition hover:bg-white/10 hover:text-white active:translate-y-px"
+              >
+                <Plus className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+
+          <span className="mb-7 font-mono text-2xl font-bold text-slate-500">–</span>
+
+          {/* Away score input + steppers */}
+          <div className="flex flex-col items-center gap-1">
+            <input
+              ref={desktopAwayInputRef}
+              type="text"
+              inputMode="numeric"
+              pattern="[0-9]*"
+              maxLength={2}
+              autoComplete="off"
+              aria-label={`Score de ${data.awayName}`}
+              placeholder="0"
+              value={awayDraft}
+              onChange={handleAwayChange}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  handleSubmit();
+                }
+              }}
+              className={`rounded-lg border border-white/20 bg-[#080B14] text-center font-mono font-extrabold tabular-nums text-white placeholder:text-slate-600 focus:outline-none ${scoreBoxSize} ${focusRing}`}
+            />
             <div className="flex items-center gap-1">
               <button
                 type="button"
                 onClick={() => stepSide('away', -1)}
                 aria-label={`Retirer un but à ${data.awayName}`}
-                className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-[5px] border border-white/10 bg-white/[0.04] text-slate-300 transition hover:bg-white/10 hover:text-white active:translate-y-px"
+                className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-[5px] border border-white/10 bg-white/[0.04] text-slate-300 transition hover:bg-white/10 hover:text-white active:translate-y-px"
               >
-                <Minus className="h-3 w-3" />
+                <Minus className="h-3.5 w-3.5" />
               </button>
               <button
                 type="button"
                 onClick={() => stepSide('away', 1)}
                 aria-label={`Ajouter un but à ${data.awayName}`}
-                className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-[5px] border border-white/10 bg-white/[0.04] text-slate-300 transition hover:bg-white/10 hover:text-white active:translate-y-px"
+                className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-[5px] border border-white/10 bg-white/[0.04] text-slate-300 transition hover:bg-white/10 hover:text-white active:translate-y-px"
               >
-                <Plus className="h-3 w-3" />
+                <Plus className="h-3.5 w-3.5" />
               </button>
             </div>
           </div>
@@ -489,9 +575,9 @@ export const GuessScoreStage = React.memo(function GuessScoreStage({
                 initial={prefersReducedMotion ? false : { opacity: 0, y: 4 }}
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ duration: 0.28, delay: 0.12, ease: [0.16, 1, 0.3, 1] }}
-                className="mt-4 grid grid-cols-[1fr_auto_1fr] items-start gap-3 border-t border-white/[0.06] pt-3.5 sm:gap-5"
+                className="mt-4 grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-start gap-2 border-t border-white/[0.06] pt-3.5 sm:gap-5"
               >
-                <div className="min-w-0 space-y-1 text-right text-[11.5px] leading-snug text-slate-300 sm:text-xs">
+                <div className="min-w-0 space-y-1 text-right text-[11px] leading-snug text-slate-300 sm:text-xs">
                   {homeScorers.map((line, i) => (
                     <p key={i} className="font-medium tabular-nums break-words">
                       {line}
@@ -499,11 +585,11 @@ export const GuessScoreStage = React.memo(function GuessScoreStage({
                   ))}
                 </div>
 
-                <div className="flex min-w-[28px] justify-center pt-0.5 text-slate-400">
+                <div className="flex min-w-[20px] justify-center pt-0.5 text-slate-400 sm:min-w-[28px]">
                   <MinimalFootballIcon className="h-3.5 w-3.5" />
                 </div>
 
-                <div className="min-w-0 space-y-1 text-left text-[11.5px] leading-snug text-slate-300 sm:text-xs">
+                <div className="min-w-0 space-y-1 text-left text-[11px] leading-snug text-slate-300 sm:text-xs">
                   {awayScorers.map((line, i) => (
                     <p key={i} className="font-medium tabular-nums break-words">
                       {line}
@@ -515,12 +601,43 @@ export const GuessScoreStage = React.memo(function GuessScoreStage({
           </div>
         ) : (
           <div
-            className={`grid grid-cols-[1fr_auto_1fr] items-center gap-2 sm:gap-5 ${
-              compact ? 'px-3 py-4 sm:px-6 sm:py-5' : 'px-3 py-5 sm:px-6 sm:py-7'
+            className={`grid grid-cols-1 gap-4 sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] sm:items-center sm:gap-5 ${
+              compact ? 'px-3 py-4 sm:px-6 sm:py-5' : 'px-3.5 py-4 sm:px-6 sm:py-7'
             }`}
           >
-            {/* Home Team */}
-            <div className="flex min-w-0 flex-col items-center gap-2 text-center">
+            {/* Mobile Row 1: Both teams cleanly side-by-side with full name room */}
+            <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2 sm:hidden">
+              <div className="flex min-w-0 flex-col items-center gap-1.5 text-center">
+                <TeamCrest
+                  name={data.homeName}
+                  code={data.homeCode}
+                  kind={data.homeKind}
+                  logoUrl={data.homeLogoUrl}
+                  color={data.homeColor}
+                  sizeClass={crestSize}
+                />
+                <span className="max-w-full font-display text-[13px] font-bold leading-tight text-white break-words">
+                  {data.homeName}
+                </span>
+              </div>
+              <span className="font-mono text-xs font-bold uppercase text-slate-500">vs</span>
+              <div className="flex min-w-0 flex-col items-center gap-1.5 text-center">
+                <TeamCrest
+                  name={data.awayName}
+                  code={data.awayCode}
+                  kind={data.awayKind}
+                  logoUrl={data.awayLogoUrl}
+                  color={data.awayColor}
+                  sizeClass={awayCrestSize}
+                />
+                <span className="max-w-full font-display text-[13px] font-bold leading-tight text-white break-words">
+                  {data.awayName}
+                </span>
+              </div>
+            </div>
+
+            {/* Desktop Home Team */}
+            <div className="hidden min-w-0 flex-col items-center gap-2 text-center sm:flex">
               <TeamCrest
                 name={data.homeName}
                 code={data.homeCode}
@@ -530,8 +647,8 @@ export const GuessScoreStage = React.memo(function GuessScoreStage({
                 sizeClass={crestSize}
               />
               <span
-                className={`max-w-full font-display font-bold leading-tight text-white ${
-                  compact ? 'text-xs sm:text-sm' : 'text-sm sm:text-lg'
+                className={`max-w-full font-display font-bold leading-tight text-white break-words ${
+                  compact ? 'text-sm' : 'text-lg'
                 }`}
               >
                 {data.homeName}
@@ -541,8 +658,8 @@ export const GuessScoreStage = React.memo(function GuessScoreStage({
             {/* Center Score Inputs / Locked */}
             <div className="shrink-0">{renderScoreForm()}</div>
 
-            {/* Away Team */}
-            <div className="flex min-w-0 flex-col items-center gap-2 text-center">
+            {/* Desktop Away Team */}
+            <div className="hidden min-w-0 flex-col items-center gap-2 text-center sm:flex">
               <TeamCrest
                 name={data.awayName}
                 code={data.awayCode}
@@ -552,8 +669,8 @@ export const GuessScoreStage = React.memo(function GuessScoreStage({
                 sizeClass={awayCrestSize}
               />
               <span
-                className={`max-w-full font-display font-bold leading-tight text-white ${
-                  compact ? 'text-xs sm:text-sm' : 'text-sm sm:text-lg'
+                className={`max-w-full font-display font-bold leading-tight text-white break-words ${
+                  compact ? 'text-sm' : 'text-lg'
                 }`}
               >
                 {data.awayName}
@@ -596,7 +713,7 @@ export const GuessScoreStage = React.memo(function GuessScoreStage({
               type="submit"
               className={`${
                 streamerMode ? 'launch-btn-twitch' : 'launch-btn-amber'
-              } inline-flex min-h-[42px] w-full shrink-0 cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-lg px-5 py-2 text-sm font-extrabold sm:w-auto`}
+              } inline-flex min-h-[48px] w-full shrink-0 cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-lg px-5 py-2 text-sm font-extrabold sm:min-h-[42px] sm:w-auto`}
             >
               <Send className="h-3.5 w-3.5" />
               <span>

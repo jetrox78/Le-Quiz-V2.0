@@ -1,5 +1,5 @@
 import { COUNTRY_SEEDS } from './mapQuestions.ts';
-import type { QuizQuestion, SanitizedQuestion } from './types.ts';
+import type { QuestionDifficulty, QuizQuestion, SanitizedQuestion } from './types.ts';
 import { COUNTRY_SHAPE_CATEGORY } from './types.ts';
 
 export function isCountryShapeQuestion(
@@ -8,6 +8,75 @@ export function isCountryShapeQuestion(
   if (!q) return false;
   if (q.category === COUNTRY_SHAPE_CATEGORY) return true;
   return Boolean(q.shapeCountryId && q.shapeCountryId.trim().length > 0);
+}
+
+const SHAPE_DIFFICULTY_WEIGHT: Record<QuestionDifficulty, number> = {
+  facile: 5.0,
+  moyen: 2.2,
+  difficile: 0.65,
+};
+
+// Silhouettes très reconnaissables (bottes, îles, péninsules ou géants iconiques)
+const ICONIC_SHAPE_IDS = new Set<string>([
+  '250', // France
+  '380', // Italie
+  '840', // États-Unis
+  '392', // Japon
+  '036', // Australie
+  '826', // Royaume-Uni
+  '076', // Brésil
+  '152', // Chili
+  '450', // Madagascar
+  '300', // Grèce
+  '724', // Espagne
+  '124', // Canada
+  '156', // Chine
+  '356', // Inde
+  '643', // Russie
+  '484', // Mexique
+  '276', // Allemagne
+  '032', // Argentine
+  '192', // Cuba
+  '352', // Islande
+  '554', // Nouvelle-Zélande
+  '620', // Portugal
+  '578', // Norvège
+  '752', // Suède
+  '246', // Finlande
+  '818', // Égypte
+  '792', // Turquie
+  '756', // Suisse
+  '056', // Belgique
+  '410', // Corée du Sud
+  '360', // Indonésie
+  '764', // Thaïlande
+  '704', // Viêt Nam
+  '710', // Afrique du Sud
+  '372', // Irlande
+  '504', // Maroc
+  '804', // Ukraine
+  '616', // Pologne
+  '682', // Arabie saoudite
+]);
+
+const ICONIC_SHAPE_MULTIPLIER = 1.35;
+
+/**
+ * Retourne le poids de tirage pour une question "Devine le pays (forme)".
+ * Favorise nettement les pays faciles (et encore un peu plus les silhouettes
+ * iconiques), réduit les moyens, et rend les difficiles beaucoup plus rares.
+ */
+export function getCountryShapeWeight(
+  q: Pick<QuizQuestion, 'difficulty' | 'shapeCountryId'>,
+): number {
+  const diff: QuestionDifficulty =
+    q.difficulty === 'facile' || q.difficulty === 'difficile' ? q.difficulty : 'moyen';
+  const base = SHAPE_DIFFICULTY_WEIGHT[diff];
+  const id = q.shapeCountryId?.trim();
+  if (diff === 'facile' && id && ICONIC_SHAPE_IDS.has(id)) {
+    return base * ICONIC_SHAPE_MULTIPLIER;
+  }
+  return base;
 }
 
 const COUNTRY_ALIASES: Record<string, string[]> = {

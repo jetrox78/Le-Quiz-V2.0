@@ -371,7 +371,7 @@ export const MathOrderStage = memo(function MathOrderStage({
                   <button
                     type="button"
                     onClick={skipReveal}
-                    className="math-chalk-text rounded-md border border-dashed border-white/30 bg-white/[0.06] px-2 py-0.5 text-xs font-bold text-white/90 hover:bg-white/[0.14] cursor-pointer"
+                    className="math-chalk-text inline-flex min-h-[38px] items-center rounded-md border border-dashed border-white/30 bg-white/[0.06] px-3 py-1.5 text-xs font-bold text-white/90 hover:bg-white/[0.14] cursor-pointer sm:min-h-0 sm:px-2 sm:py-0.5"
                   >
                     Tout afficher
                   </button>
@@ -398,7 +398,7 @@ export const MathOrderStage = memo(function MathOrderStage({
                 <button
                   type="button"
                   onClick={skipReveal}
-                  className="math-chalk-text rounded-md border border-dashed border-white/30 bg-white/[0.06] px-2 py-0.5 text-xs font-bold text-white/90 hover:bg-white/[0.14] cursor-pointer"
+                  className="math-chalk-text inline-flex min-h-[38px] items-center rounded-md border border-dashed border-white/30 bg-white/[0.06] px-3 py-1.5 text-xs font-bold text-white/90 hover:bg-white/[0.14] cursor-pointer sm:min-h-0 sm:px-2 sm:py-0.5"
                 >
                   Tout afficher
                 </button>

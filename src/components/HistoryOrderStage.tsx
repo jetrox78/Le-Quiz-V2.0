@@ -598,7 +598,7 @@ export const HistoryOrderStage = memo(function HistoryOrderStage({
                   <button
                     type="button"
                     onClick={skipReveal}
-                    className="font-ink rounded-md border border-[#1E3A8A]/20 bg-white/75 px-2 py-0.5 text-xs font-semibold text-[#1E3A8A] transition-colors hover:bg-[#EFF6FF] cursor-pointer"
+                    className="font-ink inline-flex min-h-[38px] items-center rounded-md border border-[#1E3A8A]/20 bg-white/75 px-3 py-1.5 text-xs font-semibold text-[#1E3A8A] transition-colors hover:bg-[#EFF6FF] cursor-pointer sm:min-h-0 sm:px-2 sm:py-0.5"
                   >
                     Tout afficher
                   </button>
@@ -626,7 +626,7 @@ export const HistoryOrderStage = memo(function HistoryOrderStage({
                 <button
                   type="button"
                   onClick={skipReveal}
-                  className="font-ink rounded-md border border-[#1E3A8A]/20 bg-white/75 px-2 py-0.5 text-xs font-semibold text-[#1E3A8A] transition-colors hover:bg-[#EFF6FF] cursor-pointer"
+                  className="font-ink inline-flex min-h-[38px] items-center rounded-md border border-[#1E3A8A]/20 bg-white/75 px-3 py-1.5 text-xs font-semibold text-[#1E3A8A] transition-colors hover:bg-[#EFF6FF] cursor-pointer sm:min-h-0 sm:px-2 sm:py-0.5"
                 >
                   Tout afficher
                 </button>

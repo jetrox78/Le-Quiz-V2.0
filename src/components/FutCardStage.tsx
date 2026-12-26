@@ -232,9 +232,11 @@ export const FutCardStage = React.memo(function FutCardStage({
       if (prefersReducedMotion || !containerRef.current) return;
       const containerRect = containerRef.current.getBoundingClientRect();
       const sourceRect = sourceEl?.getBoundingClientRect();
-      const startX = sourceRect
+      const rawStartX = sourceRect
         ? sourceRect.left - containerRect.left + sourceRect.width / 2
         : containerRect.width / 2;
+      const clampedStartX = Math.max(46, Math.min(Math.max(46, containerRect.width - 46), rawStartX));
+      const startX = containerRect.width > 96 ? clampedStartX : rawStartX;
       const startY = sourceRect
         ? sourceRect.top - containerRect.top + sourceRect.height / 2
         : containerRect.height / 2;
@@ -348,8 +350,8 @@ export const FutCardStage = React.memo(function FutCardStage({
     ],
   );
 
-  const cardWidth = compact ? 'w-[238px] sm:w-[254px]' : 'w-[288px] sm:w-[318px]';
-  const cardHeight = compact ? 'h-[358px] sm:h-[378px]' : 'h-[430px] sm:h-[464px]';
+  const cardWidth = compact ? 'w-[228px] sm:w-[254px]' : 'w-[266px] sm:w-[318px]';
+  const cardHeight = compact ? 'h-[342px] sm:h-[378px]' : 'h-[396px] sm:h-[464px]';
 
   const isEliteReveal = isRevealed && reveal && reveal.ovr >= 87;
   const outerGradient = isEliteReveal
@@ -436,7 +438,7 @@ export const FutCardStage = React.memo(function FutCardStage({
               : `${label} masqué`
           }
           aria-label={`Révéler la stat ${label} (${statCost === 0 ? 'gratuit' : `-${statCost} pt`})`}
-          className={`group relative flex h-[24px] w-[38px] items-center justify-center rounded-[5px] border border-dashed border-[#4A310A]/60 bg-[#3B2708]/16 font-mono text-[12px] font-extrabold tabular-nums text-[#2B1C06] transition duration-150 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#1E1304] ${
+          className={`group relative flex h-[24px] w-[38px] items-center justify-center rounded-[5px] border border-dashed border-[#4A310A]/60 bg-[#3B2708]/16 font-mono text-[12px] font-extrabold tabular-nums text-[#2B1C06] transition duration-150 after:absolute after:-inset-x-2 after:-inset-y-1.5 after:content-[''] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#1E1304] ${
             canRevealMore
               ? 'cursor-pointer hover:-translate-y-px hover:border-[#2A1A05] hover:bg-[#3B2708]/30 active:translate-y-px active:scale-95'
               : 'cursor-default opacity-65'
@@ -629,20 +631,20 @@ export const FutCardStage = React.memo(function FutCardStage({
             <div
               className={`relative z-10 flex h-full flex-col text-[#271906] ${
                 compact
-                  ? 'px-4 pt-4 pb-6 sm:px-4 sm:pt-5 sm:pb-7'
-                  : 'px-4 pt-5 pb-7 sm:px-5 sm:pt-6 sm:pb-8'
+                  ? 'px-3.5 pt-3.5 pb-5 sm:px-4 sm:pt-5 sm:pb-7'
+                  : 'px-3.5 pt-4 pb-6 sm:px-5 sm:pt-6 sm:pb-8'
               }`}
             >
               {/* Top hero row: OVR + clickable Position + Silhouette/Portrait */}
               <div
                 className={`relative flex w-full items-stretch ${
-                  compact ? 'h-[126px] sm:h-[136px]' : 'h-[154px] sm:h-[172px]'
+                  compact ? 'h-[118px] sm:h-[136px]' : 'h-[138px] sm:h-[172px]'
                 }`}
               >
-                <div className="z-10 flex w-[66px] shrink-0 flex-col items-center pt-1 sm:w-[74px]">
+                <div className="z-10 flex w-[60px] shrink-0 flex-col items-center pt-1 sm:w-[74px]">
                   <span
                     className={`font-display font-black leading-none tracking-tight tabular-nums ${
-                      compact ? 'text-[36px] sm:text-[40px]' : 'text-[44px] sm:text-[50px]'
+                      compact ? 'text-[34px] sm:text-[40px]' : 'text-[38px] sm:text-[50px]'
                     }`}
                   >
                     {data.ovr}
@@ -675,7 +677,7 @@ export const FutCardStage = React.memo(function FutCardStage({
                           : 'Poste masqué'
                       }
                       aria-label={`Révéler le poste (${statCost === 0 ? 'gratuit' : `-${statCost} pt`})`}
-                      className={`group mt-1.5 flex h-[26px] w-[50px] items-center justify-center rounded-[5px] border border-dashed border-[#4A310A]/60 bg-[#3B2708]/16 font-display text-[11px] font-black text-[#2B1C06] transition duration-150 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#1E1304] ${
+                      className={`group relative mt-1.5 flex h-[28px] w-[50px] items-center justify-center rounded-[5px] border border-dashed border-[#4A310A]/60 bg-[#3B2708]/16 font-display text-[11px] font-black text-[#2B1C06] transition duration-150 after:absolute after:-inset-x-2 after:-inset-y-2 after:content-[''] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#1E1304] ${
                         canRevealMore
                           ? 'cursor-pointer hover:-translate-y-px hover:border-[#2A1A05] hover:bg-[#3B2708]/30 active:translate-y-px active:scale-95'
                           : 'cursor-default opacity-65'
@@ -761,8 +763,8 @@ export const FutCardStage = React.memo(function FutCardStage({
                     }
                     animate={{ opacity: 1, rotateX: 0, scale: 1 }}
                     transition={{ duration: 0.28, ease: [0.16, 1, 0.3, 1] }}
-                    className={`w-full text-center font-bold leading-tight tracking-wide text-[#2D1C06] ${
-                      compact ? 'text-[10.5px] sm:text-[11px]' : 'text-[11.5px] sm:text-[12.5px]'
+                    className={`max-w-[92%] text-center font-bold leading-[1.15] tracking-wide text-[#2D1C06] ${
+                      compact ? 'text-[10px] sm:text-[11px]' : 'text-[10.5px] sm:text-[12.5px]'
                     }`}
                     title={leagueValue}
                   >
@@ -779,7 +781,7 @@ export const FutCardStage = React.memo(function FutCardStage({
                         : 'Championnat masqué'
                     }
                     aria-label={`Révéler le championnat (${statCost === 0 ? 'gratuit' : `-${statCost} pt`})`}
-                    className={`group flex h-[26px] items-center justify-center gap-1.5 rounded-[5px] border border-dashed border-[#4A310A]/60 bg-[#3B2708]/16 px-2.5 text-[10.5px] font-extrabold tracking-wide text-[#2B1C06] transition duration-150 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#1E1304] sm:text-[11.5px] ${
+                    className={`group relative flex h-[28px] items-center justify-center gap-1.5 rounded-[5px] border border-dashed border-[#4A310A]/60 bg-[#3B2708]/16 px-2.5 text-[10.5px] font-extrabold tracking-wide text-[#2B1C06] transition duration-150 after:absolute after:-inset-x-2 after:-inset-y-1.5 after:content-[''] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#1E1304] sm:text-[11.5px] ${
                       canRevealMore
                         ? 'cursor-pointer hover:-translate-y-px hover:border-[#2A1A05] hover:bg-[#3B2708]/30 active:translate-y-px active:scale-95'
                         : 'cursor-default opacity-65'
@@ -870,7 +872,7 @@ export const FutCardStage = React.memo(function FutCardStage({
                           : 'Club masqué'
                       }
                       aria-label={`Révéler le club (${clubCost === 0 ? 'gratuit' : `-${clubCost} pts`})`}
-                      className={`group flex flex-col items-center gap-0.5 rounded-[6px] px-1.5 py-0.5 transition duration-150 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#1E1304] ${
+                      className={`group flex min-w-[54px] flex-col items-center gap-0.5 rounded-[6px] px-2 py-1 transition duration-150 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#1E1304] ${
                         canRevealMore
                           ? 'cursor-pointer hover:-translate-y-px hover:bg-[#3B2708]/16 active:translate-y-px active:scale-95'
                           : 'cursor-default opacity-65'

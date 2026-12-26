@@ -888,7 +888,7 @@ export const OrderMusicStage = memo(function OrderMusicStage({
                   <button
                     type="button"
                     onClick={skipReveal}
-                    className="rounded-md border border-white/15 bg-white/[0.06] px-2.5 py-0.5 text-xs font-semibold text-slate-200 transition-colors hover:bg-white/[0.12] cursor-pointer"
+                    className="inline-flex min-h-[38px] items-center rounded-md border border-white/15 bg-white/[0.06] px-3 py-1.5 text-xs font-semibold text-slate-200 transition-colors hover:bg-white/[0.12] cursor-pointer sm:min-h-0 sm:px-2.5 sm:py-0.5"
                   >
                     Tout afficher
                   </button>
@@ -917,7 +917,7 @@ export const OrderMusicStage = memo(function OrderMusicStage({
                 <button
                   type="button"
                   onClick={skipReveal}
-                  className="rounded-md border border-white/15 bg-white/[0.06] px-2.5 py-0.5 text-xs font-semibold text-slate-200 transition-colors hover:bg-white/[0.12] cursor-pointer"
+                  className="inline-flex min-h-[38px] items-center rounded-md border border-white/15 bg-white/[0.06] px-3 py-1.5 text-xs font-semibold text-slate-200 transition-colors hover:bg-white/[0.12] cursor-pointer sm:min-h-0 sm:px-2.5 sm:py-0.5"
                 >
                   Tout afficher
                 </button>
