@@ -661,6 +661,9 @@ export async function loadQuestionsFromPostgres(): Promise<{
     ssl: useSsl ? { rejectUnauthorized: false } : undefined,
     connectionTimeoutMillis: 10000,
   });
+  pool.on('error', (err) => {
+    console.warn('[postgres-questions] idle pool error:', err.message);
+  });
 
   try {
     const categoryLabelsById = new Map<string, string>();

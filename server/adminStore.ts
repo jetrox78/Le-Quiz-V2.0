@@ -124,6 +124,9 @@ function getPool(): Pool | null {
     ssl: useSsl ? { rejectUnauthorized: false } : undefined,
     connectionTimeoutMillis: 10000,
   });
+  sharedPool.on('error', (err) => {
+    console.warn('[admin-pg] idle pool error:', err.message);
+  });
   return sharedPool;
 }
 
