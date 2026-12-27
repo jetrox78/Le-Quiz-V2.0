@@ -112,6 +112,8 @@ function isAntiCheatBypassTarget(target: EventTarget | null): boolean {
 const QuestionTimerHud = React.memo(function QuestionTimerHud({
   questionStartedAt,
   questionEndsAt,
+  paused,
+  pausedRemainingMs,
   serverTime,
   defaultTimeSec,
   isStreamerMode,
@@ -121,6 +123,8 @@ const QuestionTimerHud = React.memo(function QuestionTimerHud({
 }: {
   questionStartedAt: number | null;
   questionEndsAt: number | null;
+  paused?: boolean;
+  pausedRemainingMs?: number | null;
   serverTime: number;
   defaultTimeSec: number;
   isStreamerMode: boolean;
@@ -141,6 +145,7 @@ const QuestionTimerHud = React.memo(function QuestionTimerHud({
   }, [questionStartedAt, questionEndsAt]);
 
   useEffect(() => {
+    if (paused) return;
     const tickMs = isMobilePerf ? 200 : 120;
     setNowMs(Date.now() + clockOffsetRef.current);
     const interval = setInterval(() => {
@@ -149,24 +154,28 @@ const QuestionTimerHud = React.memo(function QuestionTimerHud({
       }
     }, tickMs);
     return () => clearInterval(interval);
-  }, [isMobilePerf, questionEndsAt]);
+  }, [isMobilePerf, questionEndsAt, paused]);
 
-  const remainingMs = questionEndsAt ? Math.max(0, questionEndsAt - nowMs) : 0;
+  const remainingMs = paused
+    ? Math.max(0, pausedRemainingMs ?? 0)
+    : questionEndsAt
+      ? Math.max(0, questionEndsAt - nowMs)
+      : 0;
   const remainingSec = Math.ceil(remainingMs / 1000);
   const totalQuestionMs =
     questionEndsAt && questionStartedAt
       ? Math.max(1000, questionEndsAt - questionStartedAt)
       : defaultTimeSec * 1000;
   const timerRatio = totalQuestionMs > 0 ? Math.max(0, Math.min(1, remainingMs / totalQuestionMs)) : 0;
-  const isUrgent = remainingSec <= 5;
+  const isUrgent = !paused && remainingSec <= 5;
 
   useEffect(() => {
-    if (hasAnswered) return;
+    if (hasAnswered || paused) return;
     if (remainingSec > 0 && remainingSec <= 3 && lastSecondTickRef.current !== remainingSec) {
       lastSecondTickRef.current = remainingSec;
       soundFx.playTick(true);
     }
-  }, [remainingSec, hasAnswered]);
+  }, [remainingSec, hasAnswered, paused]);
 
   const ringCircumference = 2 * Math.PI * 18;
   const ringOffset = ringCircumference * (1 - timerRatio);
@@ -199,7 +208,7 @@ const QuestionTimerHud = React.memo(function QuestionTimerHud({
           cy="22"
           r="18"
           fill="none"
-          stroke={isUrgent ? '#F43F5E' : isStreamerMode ? '#A970FF' : '#FBBF24'}
+          stroke={paused ? '#F59E0B' : isUrgent ? '#F43F5E' : isStreamerMode ? '#A970FF' : '#FBBF24'}
           strokeWidth="3.5"
           strokeLinecap="round"
           strokeDasharray={ringCircumference}
@@ -209,10 +218,10 @@ const QuestionTimerHud = React.memo(function QuestionTimerHud({
       </svg>
       <span
         className={`min-w-[2.2rem] text-right font-mono text-base font-extrabold tabular-nums sm:text-lg ${
-          isUrgent ? 'text-rose-400' : 'text-white'
+          paused ? 'text-amber-400' : isUrgent ? 'text-rose-400' : 'text-white'
         }`}
       >
-        {remainingSec}s
+        {paused ? 'PAUSE' : `${remainingSec}s`}
       </span>
     </motion.div>
   );
@@ -221,6 +230,8 @@ const QuestionTimerHud = React.memo(function QuestionTimerHud({
 const QuestionTimerRail = React.memo(function QuestionTimerRail({
   questionStartedAt,
   questionEndsAt,
+  paused,
+  pausedRemainingMs,
   serverTime,
   defaultTimeSec,
   isStreamerMode,
@@ -228,6 +239,8 @@ const QuestionTimerRail = React.memo(function QuestionTimerRail({
 }: {
   questionStartedAt: number | null;
   questionEndsAt: number | null;
+  paused?: boolean;
+  pausedRemainingMs?: number | null;
   serverTime: number;
   defaultTimeSec: number;
   isStreamerMode: boolean;
@@ -241,6 +254,7 @@ const QuestionTimerRail = React.memo(function QuestionTimerRail({
   }, [serverTime]);
 
   useEffect(() => {
+    if (paused) return;
     const tickMs = isMobilePerf ? 200 : 120;
     setNowMs(Date.now() + clockOffsetRef.current);
     const interval = setInterval(() => {
@@ -249,16 +263,20 @@ const QuestionTimerRail = React.memo(function QuestionTimerRail({
       }
     }, tickMs);
     return () => clearInterval(interval);
-  }, [isMobilePerf, questionEndsAt]);
+  }, [isMobilePerf, questionEndsAt, paused]);
 
-  const remainingMs = questionEndsAt ? Math.max(0, questionEndsAt - nowMs) : 0;
+  const remainingMs = paused
+    ? Math.max(0, pausedRemainingMs ?? 0)
+    : questionEndsAt
+      ? Math.max(0, questionEndsAt - nowMs)
+      : 0;
   const remainingSec = Math.ceil(remainingMs / 1000);
   const totalQuestionMs =
     questionEndsAt && questionStartedAt
       ? Math.max(1000, questionEndsAt - questionStartedAt)
       : defaultTimeSec * 1000;
   const timerRatio = totalQuestionMs > 0 ? Math.max(0, Math.min(1, remainingMs / totalQuestionMs)) : 0;
-  const isUrgent = remainingSec <= 5;
+  const isUrgent = !paused && remainingSec <= 5;
 
   return (
     <div className="relative h-[3px] w-full overflow-hidden bg-white/[0.06]">
@@ -833,6 +851,8 @@ export function GameView({
               <QuestionTimerHud
                 questionStartedAt={room.questionStartedAt}
                 questionEndsAt={room.questionEndsAt}
+                paused={room.paused}
+                pausedRemainingMs={room.pausedRemainingMs}
                 serverTime={room.serverTime}
                 defaultTimeSec={
                   question?.answerMode === 'order'
@@ -858,6 +878,8 @@ export function GameView({
           <QuestionTimerRail
             questionStartedAt={room.questionStartedAt}
             questionEndsAt={room.questionEndsAt}
+            paused={room.paused}
+            pausedRemainingMs={room.pausedRemainingMs}
             serverTime={room.serverTime}
             defaultTimeSec={
               question?.answerMode === 'order'
@@ -912,7 +934,28 @@ export function GameView({
                   onListRevealResults={onListRevealResults}
                   onReportQuestion={
                     onReportQuestion
-                      ? () =>
+                      ? () => {
+                          let fallbackAnswer: string | undefined;
+                          if (myRevealResult?.answerText && myRevealResult.answerText.trim()) {
+                            fallbackAnswer = myRevealResult.answerText.trim();
+                          } else if (question.answerMode === 'qcm' && selectedOption !== null && question.options?.[selectedOption]) {
+                            fallbackAnswer = question.options[selectedOption];
+                          } else if (question.answerMode === 'free' && submittedFreeText?.trim()) {
+                            fallbackAnswer = submittedFreeText.trim();
+                          } else if (question.answerMode === 'order') {
+                            const ordIds =
+                              submittedOrderIds ??
+                              (draftOrderIdsRef.current?.questionId === question.id
+                                ? draftOrderIdsRef.current.ids
+                                : null);
+                            if (ordIds && ordIds.length > 0 && question.orderItems) {
+                              const byId = new Map(question.orderItems.map((it) => [it.id, it.title]));
+                              const mapped = ordIds.map((id) => byId.get(id)).filter(Boolean);
+                              if (mapped.length > 0) fallbackAnswer = mapped.join(' › ');
+                            }
+                          } else if (question.answerMode === 'map' && submittedMapPin) {
+                            fallbackAnswer = `${submittedMapPin.lat.toFixed(1)}, ${submittedMapPin.lng.toFixed(1)}`;
+                          }
                           onReportQuestion({
                             id: question.id,
                             shortId: question.shortId,
@@ -921,7 +964,10 @@ export function GameView({
                             difficulty: question.difficulty ?? 'moyen',
                             answerMode: question.answerMode,
                             expectedAnswer: reveal.correctAnswerDisplay,
-                          })
+                            userAnswer: fallbackAnswer,
+                            userAnswerCorrect: myRevealResult ? Boolean(myRevealResult.isCorrect) : null,
+                          });
+                        }
                       : undefined
                   }
                   isQuestionReported={Boolean(reportedQuestionIds?.has(question.id))}

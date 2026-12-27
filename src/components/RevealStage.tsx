@@ -2,7 +2,6 @@ import {
   ArrowRight,
   Check,
   CheckCircle2,
-  Crown,
   Eye,
   Flag,
   Flame,
@@ -13,7 +12,6 @@ import {
   Users,
   X,
   XCircle,
-  Zap,
 } from 'lucide-react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import React, { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
@@ -103,6 +101,14 @@ interface RevealStageProps {
 function formatChrono(ms?: number): string {
   if (typeof ms !== 'number' || !Number.isFinite(ms)) return '—';
   return `${(ms / 1000).toFixed(2)}s`;
+}
+
+function formatTimeDelta(ms?: number, baseMs?: number): string | null {
+  if (typeof ms !== 'number' || !Number.isFinite(ms)) return null;
+  if (typeof baseMs !== 'number' || !Number.isFinite(baseMs)) return null;
+  const diff = Math.max(0, ms - baseMs);
+  if (diff < 10) return 'Égalité';
+  return `+${(diff / 1000).toFixed(2)}s`;
 }
 
 function getFallbackAvatarSrc(seed: string): string {
@@ -482,24 +488,16 @@ export const RevealStage = React.memo(function RevealStage({
   }, [sortedRevealResults, responseFilter]);
 
   const { podiumResponses, ledgerResponses, pinnedMyResponse } = useMemo(() => {
-    const canShowPodium =
-      !allRevealOpen &&
-      displayedResponses.length >= 2 &&
-      displayedResponses.slice(0, 2).some((r) => r.isCorrect);
-
-    const podiumCount = canShowPodium
-      ? Math.min(
-          3,
-          displayedResponses.filter((r) => typeof r.responseTimeMs === 'number' || r.isCorrect)
-            .length,
-        )
-      : 0;
-
-    const top = podiumCount >= 2 ? displayedResponses.slice(0, podiumCount) : [];
-    const rest = podiumCount >= 2 ? displayedResponses.slice(podiumCount) : displayedResponses;
+    const canShowPodium = !allRevealOpen && displayedResponses.length >= 1;
+    const correctInView = canShowPodium ? displayedResponses.filter((r) => r.isCorrect) : [];
+    const top = correctInView.slice(0, 3);
+    const topIds = new Set(top.map((r) => r.playerId));
+    const rest = top.length > 0
+      ? displayedResponses.filter((r) => !topIds.has(r.playerId))
+      : displayedResponses;
 
     const myEntry = displayedResponses.find((r) => r.playerId === currentPlayerId) ?? null;
-    const isMyEntryInTop = myEntry ? top.some((r) => r.playerId === myEntry.playerId) : false;
+    const isMyEntryInTop = myEntry ? topIds.has(myEntry.playerId) : false;
 
     return {
       podiumResponses: top,
@@ -513,7 +511,6 @@ export const RevealStage = React.memo(function RevealStage({
     return reveal.optionCounts.reduce((acc, n) => acc + n, 0);
   }, [reveal.optionCounts]);
 
-  const fastest = reveal.fastestResponder ?? null;
   const effectiveRevealTimeSec =
     question?.answerMode === 'order'
       ? (room.settings?.orderTimeSec ?? 30)
@@ -530,20 +527,6 @@ export const RevealStage = React.memo(function RevealStage({
     420,
     !prefersReducedMotion && Boolean(myRevealResult?.pointsEarned),
     `${reveal.questionId}-me`,
-    isMobilePerf,
-  );
-  const animatedFastestMs = useAnimatedNumber(
-    fastest?.responseTimeMs ?? 0,
-    460,
-    !prefersReducedMotion && Boolean(fastest),
-    `${reveal.questionId}-fast-${fastest?.playerId ?? ''}`,
-    isMobilePerf,
-  );
-  const animatedFastestPoints = useAnimatedNumber(
-    fastest?.pointsEarned ?? 0,
-    400,
-    !prefersReducedMotion && Boolean(fastest),
-    `${reveal.questionId}-fastpts-${fastest?.playerId ?? ''}`,
     isMobilePerf,
   );
 
@@ -619,23 +602,24 @@ export const RevealStage = React.memo(function RevealStage({
     totalResultsCount > 0 ? Math.round((correctResultsCount / totalResultsCount) * 100) : 0;
   const wrongRatePct = totalResultsCount > 0 ? 100 - correctRatePct : 0;
 
-  // Stopwatch SVG dial progress for fastest responder
-  const fastRatio = fastest
-    ? Math.max(0.18, Math.min(0.95, 1 - fastest.responseTimeMs / maxQuestionMs))
-    : 0.5;
-  const dialRadius = 15;
-  const dialCircumference = 2 * Math.PI * dialRadius;
-  const dialOffset = dialCircumference * (1 - fastRatio);
+  const animatedCorrectPct = useAnimatedNumber(
+    correctRatePct,
+    480,
+    !prefersReducedMotion && totalResultsCount > 0,
+    `${reveal.questionId}-correct-pct-${correctRatePct}`,
+    isMobilePerf,
+  );
+  const animatedWrongPct = useAnimatedNumber(
+    wrongRatePct,
+    480,
+    !prefersReducedMotion && totalResultsCount > 0,
+    `${reveal.questionId}-wrong-pct-${wrongRatePct}`,
+    isMobilePerf,
+  );
 
   const shouldPauseQuestionMedia =
     hasExplanationMedia &&
     (reveal.explanationMediaType === 'audio' || reveal.explanationMediaType === 'video');
-  const showFastestPanel =
-    !isOrderQuestion &&
-    question.answerMode !== 'map' &&
-    !isGuessScoreQuestion(question) &&
-    !reveal.guessScoreReveal &&
-    Boolean(fastest || totalResultsCount > 0);
 
   return (
     <motion.div
@@ -826,14 +810,9 @@ export const RevealStage = React.memo(function RevealStage({
         </div>
       </div>
 
-      {/* BAND 2: Two-Column Stage — Clue Media & Official Answer (Left) + Fastest Spotlight (Right) */}
-      <div className="grid grid-cols-1 border-b border-white/[0.08] md:grid-cols-12">
-        {/* Left: Question Prompt + Question Media (Always Kept Visible) + Official Answer + Explanation */}
-        <div
-          className={`min-w-0 space-y-3.5 p-4 sm:p-5 ${
-            showFastestPanel ? 'md:col-span-7' : 'md:col-span-12'
-          }`}
-        >
+      {/* BAND 2: Full-Width Question, Clue Media & Official Answer */}
+      <div className="border-b border-white/[0.08]">
+        <div className="min-w-0 space-y-4 p-4 sm:p-6">
           {isMathChalkboard && isOrderQuestion && question.orderItems ? (
             <MathChalkboardFrame>
               <p className="math-chalk-text text-lg font-bold leading-snug text-white sm:text-2xl [text-wrap:balance]">
@@ -908,7 +887,7 @@ export const RevealStage = React.memo(function RevealStage({
             </HistoryNotebookFrame>
           ) : (
             <>
-          <p className="font-display text-sm font-bold leading-snug text-white sm:text-base [text-wrap:balance]">
+          <p className="font-display text-base font-bold leading-snug text-white sm:text-lg [text-wrap:balance]">
             {question.prompt}
           </p>
 
@@ -1254,201 +1233,6 @@ export const RevealStage = React.memo(function RevealStage({
             </>
           )}
         </div>
-
-        {/* Right: Fastest Responder "Photo-Finish" Spotlight + Compact Round Stats (omitted on Order & Map questions) */}
-        {showFastestPanel && (
-          <div className="flex flex-col justify-between border-t border-white/[0.08] bg-[#0A0E18]/75 md:col-span-5 md:border-l md:border-t-0">
-            {fastest ? (
-              (() => {
-                const fastestInitials = getInitials(fastest.nickname);
-                const fastestHasRealAvatar = Boolean(fastest.avatarUrl);
-
-                return (
-                  <div className="relative flex flex-col gap-3 overflow-hidden p-4 sm:p-5">
-                    {/* Top brushed accent hairline */}
-                    <div
-                      aria-hidden="true"
-                      className="pointer-events-none absolute inset-x-0 top-0 h-[2px]"
-                      style={{
-                        background: isStreamerMode
-                          ? 'linear-gradient(90deg, rgba(145,70,255,0.2) 0%, rgba(169,112,255,0.85) 50%, rgba(145,70,255,0.2) 100%)'
-                          : 'linear-gradient(90deg, rgba(245,158,11,0.15) 0%, rgba(236,206,130,0.8) 50%, rgba(245,158,11,0.15) 100%)',
-                      }}
-                    />
-
-                    {/* One-shot compositor-only photo-finish sheen sweep */}
-                    {!prefersReducedMotion && (
-                      <motion.div
-                        aria-hidden="true"
-                        initial={{ x: '-130%', opacity: 0 }}
-                        animate={{ x: '160%', opacity: [0, 0.25, 0] }}
-                        transition={{ duration: 0.78, delay: 0.08, ease: EASE_OUT_EXPO }}
-                        className="pointer-events-none absolute inset-y-0 w-1/2 -skew-x-12 bg-gradient-to-r from-transparent via-white/15 to-transparent"
-                      />
-                    )}
-
-                    <div className="relative z-10 flex items-center justify-between gap-2">
-                      <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-300">
-                        <Zap className="h-3.5 w-3.5 shrink-0 fill-amber-300" />
-                        <span>Le plus rapide</span>
-                      </span>
-
-                      <span className="font-mono text-xs font-extrabold tabular-nums text-emerald-400">
-                        +{animatedFastestPoints} pts
-                      </span>
-                    </div>
-
-                    <div className="relative z-10 flex items-start gap-3">
-                      <motion.div
-                        initial={
-                          prefersReducedMotion ? false : { scale: 0.82, rotate: -4, opacity: 0 }
-                        }
-                        animate={{ scale: 1, rotate: 0, opacity: 1 }}
-                        transition={{ type: 'spring', stiffness: 420, damping: 24, delay: 0.06 }}
-                        className="relative shrink-0"
-                      >
-                        {fastestHasRealAvatar ? (
-                          <img
-                            src={fastest.avatarUrl}
-                            alt={fastest.nickname}
-                            decoding="async"
-                            referrerPolicy="no-referrer"
-                            onError={(e) => {
-                              if (e.currentTarget.dataset.fallback) return;
-                              e.currentTarget.dataset.fallback = '1';
-                              e.currentTarget.src = getFallbackAvatarSrc(
-                                fastest.twitchLogin || fastest.nickname,
-                              );
-                            }}
-                            className="h-12 w-12 rounded-xl border border-[#ECCE82]/40 bg-[#0D111A] object-cover"
-                          />
-                        ) : (
-                          <div
-                            aria-hidden="true"
-                            className="metallic-monogram flex h-12 w-12 items-center justify-center rounded-xl font-display text-base font-extrabold tracking-wider text-slate-100"
-                          >
-                            {fastestInitials}
-                          </div>
-                        )}
-                        <motion.span
-                          aria-hidden="true"
-                          initial={prefersReducedMotion ? false : { scale: 0, y: 3 }}
-                          animate={{ scale: 1, y: 0 }}
-                          transition={{
-                            type: 'spring',
-                            stiffness: 480,
-                            damping: 22,
-                            delay: 0.16,
-                          }}
-                          className="metallic-gold-crest absolute -bottom-1 -right-1 flex h-5 w-5 items-center justify-center rounded-md"
-                        >
-                          <Crown className="h-3 w-3 fill-current" />
-                        </motion.span>
-                      </motion.div>
-
-                      <div className="min-w-0 flex-1 pt-0.5">
-                        <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-                          <span className="break-words font-display text-base font-extrabold leading-snug text-white sm:text-lg">
-                            {fastest.nickname}
-                          </span>
-                          {fastest.streak >= 2 && (
-                            <span className="inline-flex shrink-0 items-center gap-0.5 font-mono text-[11px] font-bold tabular-nums text-amber-300">
-                              <Flame className="h-3 w-3" />×{fastest.streak}
-                            </span>
-                          )}
-                        </div>
-                        {fastest.twitchLogin && (
-                          <p className="mt-0.5 break-all font-mono text-[11px] text-slate-400">
-                            @{fastest.twitchLogin}
-                          </p>
-                        )}
-                      </div>
-                    </div>
-
-                    <div className="relative z-10 flex flex-wrap items-center justify-between gap-2.5 pt-0.5">
-                      <p
-                        className="min-w-0 flex-1 text-xs leading-relaxed text-slate-400"
-                        title={fastest.answerText}
-                      >
-                        Réponse :{' '}
-                        <strong className="break-words font-semibold text-emerald-300">
-                          {fastest.answerText}
-                        </strong>
-                      </p>
-
-                      {/* Animated Stopwatch Dial + Chrono */}
-                      <div className="flex shrink-0 items-center gap-2 rounded-xl border border-white/[0.08] bg-[#060911] px-2.5 py-1.5">
-                        <svg
-                          className="h-7 w-7 -rotate-90 shrink-0"
-                          viewBox="0 0 36 36"
-                          aria-hidden="true"
-                        >
-                          <circle
-                            cx="18"
-                            cy="18"
-                            r={dialRadius}
-                            fill="none"
-                            stroke="rgba(255,255,255,0.08)"
-                            strokeWidth="3"
-                          />
-                          <motion.circle
-                            cx="18"
-                            cy="18"
-                            r={dialRadius}
-                            fill="none"
-                            stroke={isStreamerMode ? '#A970FF' : '#FBBF24'}
-                            strokeWidth="3"
-                            strokeLinecap="round"
-                            strokeDasharray={dialCircumference}
-                            initial={
-                              prefersReducedMotion
-                                ? { strokeDashoffset: dialOffset }
-                                : { strokeDashoffset: dialCircumference }
-                            }
-                            animate={{ strokeDashoffset: dialOffset }}
-                            transition={{ duration: 0.6, delay: 0.1, ease: EASE_OUT_EXPO }}
-                          />
-                        </svg>
-                        <span className="font-mono text-base font-extrabold tabular-nums text-[#ECCE82] sm:text-lg">
-                          {formatChrono(animatedFastestMs)}
-                        </span>
-                      </div>
-                    </div>
-                  </div>
-                );
-              })()
-            ) : (
-              <div className="flex flex-1 flex-col items-center justify-center gap-1.5 p-5 text-center">
-                <Timer className="h-5 w-5 text-slate-500" />
-                <p className="text-xs font-medium text-slate-400">
-                  Aucun joueur n’a validé la bonne réponse à temps.
-                </p>
-              </div>
-            )}
-
-            {/* Studio Round Telemetry Strip (Good vs Bad Answer Rates) */}
-            <div className="grid grid-cols-2 divide-x divide-white/[0.08] border-t border-white/[0.08] bg-[#070A12]/80">
-              <div className="px-4 py-2.5">
-                <p className="text-[11px] text-slate-400">Bonnes réponses</p>
-                <p className="mt-0.5 flex items-baseline gap-1.5 font-mono text-sm font-bold tabular-nums text-emerald-300">
-                  <span>{correctRatePct}%</span>
-                  <span className="text-[11px] font-medium text-slate-400">
-                    ({correctResultsCount}/{totalResultsCount})
-                  </span>
-                </p>
-              </div>
-              <div className="px-4 py-2.5">
-                <p className="text-[11px] text-slate-400">Mauvaises réponses</p>
-                <p className="mt-0.5 flex items-baseline gap-1.5 font-mono text-sm font-bold tabular-nums text-rose-300">
-                  <span>{wrongRatePct}%</span>
-                  <span className="text-[11px] font-medium text-slate-400">
-                    ({wrongResultsCount}/{totalResultsCount})
-                  </span>
-                </p>
-              </div>
-            </div>
-          </div>
-        )}
       </div>
 
       {/* BAND 2B: Full-Width Explanation & Compact Cover / Media Strip */}
@@ -1502,9 +1286,9 @@ export const RevealStage = React.memo(function RevealStage({
         </div>
       )}
 
-      {/* BAND 3: Express Top 3 Podium + Aligned Round Ledger */}
-      <div className="p-4 sm:p-5">
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.08] pb-3.5">
+      {/* BAND 3: Round Accuracy Bar + Fastest / Top 3 Podium + Aligned Ledger */}
+      <div className="p-4 sm:p-6">
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
             <h3 className="flex items-center gap-2 font-display text-base font-bold text-white sm:text-lg">
               <Users
@@ -1516,14 +1300,6 @@ export const RevealStage = React.memo(function RevealStage({
             </h3>
             <span className="font-mono text-xs tabular-nums text-slate-400">
               {totalResultsCount} {totalResultsCount > 1 ? 'réponses' : 'réponse'}
-              {totalResultsCount > 0 && (
-                <>
-                  <span aria-hidden="true" className="mx-1.5 text-slate-600">
-                    ·
-                  </span>
-                  <span className="text-emerald-400/90">{correctRatePct}% juste</span>
-                </>
-              )}
             </span>
           </div>
 
@@ -1595,6 +1371,80 @@ export const RevealStage = React.memo(function RevealStage({
           </div>
         </div>
 
+        {/* Clean Dual-Segment Accuracy Ratio Bar */}
+        {totalResultsCount > 0 && (
+          <div className="mb-5 border-b border-white/[0.08] pb-5">
+            <div className="mb-2.5 flex items-end justify-between gap-4">
+              <div className="min-w-0">
+                <div className="flex items-baseline gap-1.5">
+                  <span className="font-mono text-xl font-extrabold leading-none tabular-nums text-emerald-300 sm:text-2xl">
+                    {animatedCorrectPct}%
+                  </span>
+                  <span className="font-mono text-[11px] font-medium tabular-nums text-slate-500">
+                    {correctResultsCount}/{totalResultsCount}
+                  </span>
+                </div>
+                <p className="mt-1 flex items-center gap-1.5 text-[11px] font-medium text-slate-400 sm:text-xs">
+                  <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                  <span className="truncate">Bonnes réponses</span>
+                </p>
+              </div>
+
+              <div className="min-w-0 text-right">
+                <div className="flex items-baseline justify-end gap-1.5">
+                  <span className="font-mono text-[11px] font-medium tabular-nums text-slate-500">
+                    {wrongResultsCount}/{totalResultsCount}
+                  </span>
+                  <span className="font-mono text-xl font-extrabold leading-none tabular-nums text-rose-300 sm:text-2xl">
+                    {animatedWrongPct}%
+                  </span>
+                </div>
+                <p className="mt-1 flex items-center justify-end gap-1.5 text-[11px] font-medium text-slate-400 sm:text-xs">
+                  <span className="truncate">Mauvaises réponses</span>
+                  <XCircle className="h-3.5 w-3.5 shrink-0 text-rose-400" />
+                </p>
+              </div>
+            </div>
+
+            <div
+              role="img"
+              aria-label={`${correctRatePct}% de bonnes réponses, ${wrongRatePct}% de mauvaises réponses`}
+              className="flex h-2.5 w-full items-stretch gap-[3px] overflow-hidden rounded-full bg-white/[0.06]"
+            >
+              {correctRatePct > 0 && (
+                <motion.div
+                  initial={prefersReducedMotion ? { scaleX: 1 } : { scaleX: 0 }}
+                  animate={{ scaleX: 1 }}
+                  transition={{ duration: 0.5, delay: 0.06, ease: EASE_OUT_EXPO }}
+                  style={{
+                    flexGrow: correctRatePct,
+                    flexBasis: 0,
+                    transformOrigin: 'left',
+                  }}
+                  className={`h-full min-w-[6px] bg-gradient-to-r from-emerald-500 to-emerald-400 ${
+                    wrongRatePct === 0 ? 'rounded-full' : 'rounded-l-full rounded-r-[2px]'
+                  }`}
+                />
+              )}
+              {wrongRatePct > 0 && (
+                <motion.div
+                  initial={prefersReducedMotion ? { scaleX: 1 } : { scaleX: 0 }}
+                  animate={{ scaleX: 1 }}
+                  transition={{ duration: 0.5, delay: 0.1, ease: EASE_OUT_EXPO }}
+                  style={{
+                    flexGrow: wrongRatePct,
+                    flexBasis: 0,
+                    transformOrigin: 'right',
+                  }}
+                  className={`h-full min-w-[6px] bg-gradient-to-l from-rose-500 to-rose-400 ${
+                    correctRatePct === 0 ? 'rounded-full' : 'rounded-r-full rounded-l-[2px]'
+                  }`}
+                />
+              )}
+            </div>
+          </div>
+        )}
+
         {allRevealOpen && isHost && question.answerMode === 'free' && (
           <div className="mb-4 flex w-full flex-wrap items-center gap-2 border-b border-white/[0.08] pb-3">
             <div className="relative min-w-[180px] flex-1">
@@ -1655,87 +1505,216 @@ export const RevealStage = React.memo(function RevealStage({
               transition={{ duration: 0.16, ease: EASE_OUT_EXPO }}
               className="space-y-4"
             >
-              {/* Express Top 3 Podium Cards */}
-              {podiumResponses.length >= 2 && (
-                <div
-                  className={`grid grid-cols-1 gap-2.5 ${
-                    podiumResponses.length === 2 ? 'sm:grid-cols-2' : 'sm:grid-cols-3'
-                  }`}
-                >
-                  {podiumResponses.map((res, idx) => {
-                    const isMe = res.playerId === currentPlayerId;
-                    const rank = speedRankMap.get(res.playerId) ?? idx + 1;
-                    const hasTime = typeof res.responseTimeMs === 'number';
-                    const speedRatio = hasTime
-                      ? Math.max(0.08, Math.min(1, 1 - res.responseTimeMs! / maxQuestionMs))
-                      : 0;
-                    const avatarSrc =
-                      res.avatarUrl ||
-                      (res.twitchLogin ? getFallbackAvatarSrc(res.twitchLogin) : null);
+              {/* Editorial Podium Strip (1 winner or Top 3) — borderless, hairline-divided */}
+              {podiumResponses.length === 1 && (() => {
+                const res = podiumResponses[0];
+                const isMe = res.playerId === currentPlayerId;
+                const rank = speedRankMap.get(res.playerId) ?? 1;
+                const avatarSrc =
+                  res.avatarUrl ||
+                  (res.twitchLogin ? getFallbackAvatarSrc(res.twitchLogin) : null);
 
-                    const isFirst = idx === 0 && res.isCorrect;
-                    const isSecond = idx === 1 && res.isCorrect;
-                    const isThird = idx === 2 && res.isCorrect;
-
-                    const topEdgeClass = isFirst
-                      ? 'bg-[#ECCE82]'
-                      : isSecond
-                        ? 'bg-slate-300'
-                        : isThird
-                          ? 'bg-amber-600'
-                          : res.isCorrect
-                            ? isStreamerMode
-                              ? 'bg-[#A970FF]'
-                              : 'bg-emerald-400/70'
-                            : 'bg-rose-400/60';
-
-                    const rankColorClass = isFirst
-                      ? 'text-[#ECCE82]'
-                      : isSecond
-                        ? 'text-slate-200'
-                        : isThird
-                          ? 'text-amber-500'
-                          : res.isCorrect
-                            ? 'text-emerald-400'
-                            : 'text-rose-400';
-
-                    const barFillClass = isFirst
-                      ? 'bg-[#ECCE82]'
-                      : isSecond
-                        ? 'bg-slate-300'
-                        : isThird
-                          ? 'bg-amber-500'
-                          : res.isCorrect
-                            ? isStreamerMode
-                              ? 'bg-[#A970FF]'
-                              : 'bg-emerald-400'
-                            : 'bg-rose-400/60';
-
-                    return (
-                      <motion.div
-                        key={res.playerId}
-                        initial={prefersReducedMotion ? false : { opacity: 0, y: 8 }}
-                        animate={{ opacity: 1, y: 0 }}
-                        transition={{
-                          duration: 0.22,
-                          delay: prefersReducedMotion ? 0 : idx * 0.045,
-                          ease: EASE_OUT_EXPO,
-                        }}
-                        className={`relative flex flex-col justify-between gap-3 overflow-hidden rounded-xl border p-3.5 transition-colors ${
-                          isMe
-                            ? isStreamerMode
-                              ? 'border-[#A970FF]/40 bg-[#181228]'
-                              : 'border-amber-400/35 bg-[#19150E]'
-                            : 'border-white/[0.08] bg-[#0C101B]'
+                return (
+                  <motion.div
+                    key={res.playerId}
+                    initial={prefersReducedMotion ? false : { opacity: 0, y: 6 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ duration: 0.2, ease: EASE_OUT_EXPO }}
+                    className={`flex flex-wrap items-center justify-between gap-4 border-b border-white/[0.08] pb-5 sm:flex-nowrap ${
+                      isMe
+                        ? isStreamerMode
+                          ? 'rounded-lg bg-[#772CE8]/[0.07] px-3 pt-3 -mx-3'
+                          : 'rounded-lg bg-amber-400/[0.05] px-3 pt-3 -mx-3'
+                        : ''
+                    }`}
+                  >
+                    <div className="flex min-w-0 flex-1 items-center gap-3.5">
+                      <span
+                        className={`w-5 shrink-0 font-display text-2xl font-extrabold leading-none tabular-nums ${
+                          isStreamerMode ? 'text-[#C49BFF]' : 'text-[#E5C77A]'
                         }`}
                       >
-                        <div
-                          aria-hidden="true"
-                          className={`pointer-events-none absolute inset-x-0 top-0 h-[2px] ${topEdgeClass}`}
-                        />
+                        {rank}
+                      </span>
 
-                        <div className="flex items-start justify-between gap-2">
-                          <div className="flex min-w-0 items-center gap-2.5">
+                      {avatarSrc ? (
+                        <img
+                          src={avatarSrc}
+                          alt=""
+                          decoding="async"
+                          referrerPolicy="no-referrer"
+                          onError={(e) => {
+                            if (e.currentTarget.dataset.fallback) {
+                              e.currentTarget.style.display = 'none';
+                              return;
+                            }
+                            e.currentTarget.dataset.fallback = '1';
+                            e.currentTarget.src = getFallbackAvatarSrc(
+                              res.twitchLogin || res.nickname,
+                            );
+                          }}
+                          className={`h-10 w-10 shrink-0 rounded-full object-cover ring-1 ${
+                            isStreamerMode ? 'ring-[#A970FF]/45' : 'ring-[#E5C77A]/40'
+                          }`}
+                        />
+                      ) : (
+                        <span
+                          aria-hidden="true"
+                          className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full font-display text-xs font-bold ring-1 ${
+                            isStreamerMode
+                              ? 'bg-[#772CE8]/15 text-[#E2CEFF] ring-[#A970FF]/35'
+                              : 'bg-[#E5C77A]/10 text-[#F2DC9B] ring-[#E5C77A]/35'
+                          }`}
+                        >
+                          {getInitials(res.nickname)}
+                        </span>
+                      )}
+
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                          <span className="truncate font-display text-[15px] font-bold text-white">
+                            {res.nickname}
+                          </span>
+                          {isMe && (
+                            <span
+                              className={`shrink-0 text-xs font-medium ${
+                                isStreamerMode ? 'text-[#C49BFF]' : 'text-[#E5C77A]'
+                              }`}
+                            >
+                              · Vous
+                            </span>
+                          )}
+                          {res.streak >= 2 && (
+                            <span className="inline-flex shrink-0 items-center gap-0.5 font-mono text-[11px] font-semibold tabular-nums text-amber-300/90">
+                              <Flame className="h-3 w-3" />×{res.streak}
+                            </span>
+                          )}
+                        </div>
+                        <p className="mt-0.5 truncate text-xs text-slate-400">
+                          <span
+                            className={`font-medium ${
+                              isStreamerMode ? 'text-[#C49BFF]/90' : 'text-[#E5C77A]/90'
+                            }`}
+                          >
+                            Le plus rapide
+                          </span>
+                          <span aria-hidden="true" className="mx-1.5 text-slate-600">
+                            ·
+                          </span>
+                          <span className="text-slate-300">{res.answerText}</span>
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex shrink-0 items-baseline gap-4">
+                      <span
+                        className={`font-mono text-lg font-bold tracking-tight tabular-nums ${
+                          isStreamerMode ? 'text-[#D6B8FF]' : 'text-[#E5C77A]'
+                        }`}
+                      >
+                        {formatChrono(res.responseTimeMs)}
+                      </span>
+                      <span className="font-mono text-xs font-semibold tabular-nums text-emerald-400/90">
+                        +{res.pointsEarned} pts
+                      </span>
+                      {isHost && question.answerMode === 'free' && (
+                        <button
+                          type="button"
+                          onClick={() => onOverrideAnswer(res.playerId, !res.isCorrect)}
+                          className="min-h-[30px] rounded-md border border-white/12 px-2.5 py-0.5 text-[11px] font-medium text-slate-400 transition-colors hover:border-rose-400/45 hover:text-rose-300 whitespace-nowrap shrink-0 cursor-pointer"
+                        >
+                          Annuler
+                        </button>
+                      )}
+                    </div>
+                  </motion.div>
+                );
+              })()}
+
+              {podiumResponses.length >= 2 && (() => {
+                const fastestMs = podiumResponses[0]?.responseTimeMs;
+                return (
+                  <div
+                    className={`grid grid-cols-1 divide-y divide-white/[0.07] border-b border-white/[0.08] pb-4 sm:divide-x sm:divide-y-0 sm:pb-5 ${
+                      podiumResponses.length === 2 ? 'sm:grid-cols-2' : 'sm:grid-cols-3'
+                    }`}
+                  >
+                    {podiumResponses.map((res, idx) => {
+                      const isMe = res.playerId === currentPlayerId;
+                      const rank = speedRankMap.get(res.playerId) ?? idx + 1;
+                      const avatarSrc =
+                        res.avatarUrl ||
+                        (res.twitchLogin ? getFallbackAvatarSrc(res.twitchLogin) : null);
+                      const isFirst = idx === 0;
+                      const isSecond = idx === 1;
+                      const splitLabel = isFirst
+                        ? 'Le plus rapide'
+                        : formatTimeDelta(res.responseTimeMs, fastestMs);
+
+                      const rankColorClass = isFirst
+                        ? isStreamerMode
+                          ? 'text-[#C49BFF]'
+                          : 'text-[#E5C77A]'
+                        : isSecond
+                          ? 'text-slate-300'
+                          : 'text-amber-600';
+
+                      const avatarRingClass = isFirst
+                        ? isStreamerMode
+                          ? 'ring-[#A970FF]/45 bg-[#772CE8]/15 text-[#E2CEFF]'
+                          : 'ring-[#E5C77A]/40 bg-[#E5C77A]/10 text-[#F2DC9B]'
+                        : isSecond
+                          ? 'ring-white/20 bg-white/[0.05] text-slate-200'
+                          : 'ring-amber-700/40 bg-amber-700/10 text-amber-300/90';
+
+                      return (
+                        <motion.div
+                          key={res.playerId}
+                          initial={prefersReducedMotion ? false : { opacity: 0, y: 6 }}
+                          animate={{ opacity: 1, y: 0 }}
+                          transition={{
+                            duration: 0.2,
+                            delay: prefersReducedMotion ? 0 : idx * 0.04,
+                            ease: EASE_OUT_EXPO,
+                          }}
+                          className={`flex flex-col justify-between gap-3.5 py-3.5 first:pt-1 last:pb-1 sm:px-5 sm:py-1 sm:first:pl-0 sm:last:pr-0 ${
+                            isMe
+                              ? isStreamerMode
+                                ? 'rounded-lg bg-[#772CE8]/[0.06] sm:rounded-none sm:bg-transparent'
+                                : 'rounded-lg bg-amber-400/[0.04] sm:rounded-none sm:bg-transparent'
+                              : ''
+                          }`}
+                        >
+                          {/* Row 1: Editorial rank number + split status + points */}
+                          <div className="flex items-baseline justify-between gap-3">
+                            <div className="flex min-w-0 items-baseline gap-2.5">
+                              <span
+                                className={`font-display text-2xl font-extrabold leading-none tabular-nums ${rankColorClass}`}
+                              >
+                                {rank}
+                              </span>
+                              {splitLabel && (
+                                <span
+                                  className={`truncate text-xs font-medium ${
+                                    isFirst
+                                      ? isStreamerMode
+                                        ? 'text-[#C49BFF]/90'
+                                        : 'text-[#E5C77A]/90'
+                                      : 'font-mono text-[11px] tabular-nums text-slate-500'
+                                  }`}
+                                >
+                                  {splitLabel}
+                                </span>
+                              )}
+                            </div>
+
+                            <span className="shrink-0 font-mono text-xs font-semibold tabular-nums text-emerald-400/90">
+                              +{res.pointsEarned} pts
+                            </span>
+                          </div>
+
+                          {/* Row 2: Avatar + nickname + answer */}
+                          <div className="flex min-w-0 items-center gap-3">
                             {avatarSrc ? (
                               <img
                                 src={avatarSrc}
@@ -1752,102 +1731,85 @@ export const RevealStage = React.memo(function RevealStage({
                                     res.twitchLogin || res.nickname,
                                   );
                                 }}
-                                className={`h-9 w-9 shrink-0 rounded-lg border object-cover ${
-                                  isFirst ? 'border-[#ECCE82]/50' : 'border-white/10'
+                                className={`h-9 w-9 shrink-0 rounded-full object-cover ring-1 ${
+                                  isFirst
+                                    ? isStreamerMode
+                                      ? 'ring-[#A970FF]/45'
+                                      : 'ring-[#E5C77A]/40'
+                                    : isSecond
+                                      ? 'ring-white/20'
+                                      : 'ring-amber-700/40'
                                 }`}
                               />
                             ) : (
                               <span
                                 aria-hidden="true"
-                                className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border font-display text-xs font-extrabold ${
-                                  isFirst
-                                    ? 'border-[#ECCE82]/40 bg-[#ECCE82]/10 text-[#F6DE9D]'
-                                    : isSecond
-                                      ? 'border-slate-300/30 bg-slate-300/10 text-slate-200'
-                                      : isThird
-                                        ? 'border-amber-600/40 bg-amber-600/10 text-amber-400'
-                                        : 'border-white/10 bg-white/[0.04] text-slate-300'
-                                }`}
+                                className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full font-display text-[11px] font-bold ring-1 ${avatarRingClass}`}
                               >
                                 {getInitials(res.nickname)}
                               </span>
                             )}
 
-                            <div className="min-w-0">
+                            <div className="min-w-0 flex-1">
                               <div className="flex items-center gap-1.5">
-                                <span className="truncate font-display text-sm font-bold text-white">
+                                <span
+                                  className={`truncate font-display text-[15px] font-bold leading-tight ${
+                                    isMe ? 'text-white' : 'text-slate-100'
+                                  }`}
+                                >
                                   {res.nickname}
                                 </span>
                                 {isMe && (
                                   <span
-                                    className={`shrink-0 text-[11px] font-semibold ${
-                                      isStreamerMode ? 'text-[#C49BFF]' : 'text-amber-300'
+                                    className={`shrink-0 text-[11px] font-medium ${
+                                      isStreamerMode ? 'text-[#C49BFF]' : 'text-[#E5C77A]'
                                     }`}
                                   >
                                     · Vous
                                   </span>
                                 )}
                               </div>
-                              <p className="mt-0.5 flex items-center gap-1 truncate text-xs text-slate-400">
-                                {res.isCorrect ? (
-                                  <Check className="h-3 w-3 shrink-0 text-emerald-400" />
-                                ) : (
-                                  <X className="h-3 w-3 shrink-0 text-rose-400" />
-                                )}
-                                <span className="truncate">{res.answerText}</span>
+                              <p className="mt-0.5 truncate text-xs text-slate-400">
+                                {res.answerText}
                               </p>
                             </div>
                           </div>
 
-                          <div className="flex shrink-0 flex-col items-end">
+                          {/* Row 3: Chrono + optional host override */}
+                          <div className="flex items-center justify-between gap-2 pt-0.5">
                             <span
-                              className={`font-display text-lg font-extrabold leading-none tabular-nums ${rankColorClass}`}
-                            >
-                              #{rank}
-                            </span>
-                            <span
-                              className={`mt-1 font-mono text-[11px] font-bold tabular-nums ${
-                                res.isCorrect ? 'text-emerald-400' : 'text-slate-500'
+                              className={`font-mono text-base font-bold tracking-tight tabular-nums ${
+                                isFirst
+                                  ? isStreamerMode
+                                    ? 'text-[#D6B8FF]'
+                                    : 'text-[#E5C77A]'
+                                  : 'text-slate-200'
                               }`}
                             >
-                              +{res.pointsEarned}
+                              {formatChrono(res.responseTimeMs)}
                             </span>
-                          </div>
-                        </div>
 
-                        <div className="flex items-center gap-2.5 pt-0.5">
-                          <div
-                            aria-hidden="true"
-                            className="h-1 flex-1 overflow-hidden rounded-full bg-white/[0.07]"
-                          >
-                            <div
-                              style={{
-                                transform: `scaleX(${speedRatio})`,
-                                transformOrigin: 'left',
-                              }}
-                              className={`h-full w-full ${barFillClass}`}
-                            />
+                            {isHost && question.answerMode === 'free' && (
+                              <button
+                                type="button"
+                                onClick={() => onOverrideAnswer(res.playerId, !res.isCorrect)}
+                                className="min-h-[28px] rounded-md border border-white/12 px-2 py-0.5 text-[11px] font-medium text-slate-400 transition-colors hover:border-rose-400/45 hover:text-rose-300 whitespace-nowrap shrink-0 cursor-pointer"
+                              >
+                                Annuler
+                              </button>
+                            )}
                           </div>
-                          <span className="shrink-0 font-mono text-xs font-bold tabular-nums text-slate-200">
-                            {formatChrono(res.responseTimeMs)}
-                          </span>
-                          {isHost && question.answerMode === 'free' && (
-                            <button
-                              type="button"
-                              onClick={() => onOverrideAnswer(res.playerId, !res.isCorrect)}
-                              className={`min-h-[30px] rounded-md border px-2 py-0.5 text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                                res.isCorrect
-                                  ? 'border-white/12 bg-white/[0.04] text-slate-300 hover:border-rose-400/45 hover:text-rose-300'
-                                  : 'border-emerald-400/35 bg-emerald-400/10 text-emerald-300 hover:bg-emerald-400/20'
-                              }`}
-                            >
-                              {res.isCorrect ? 'Annuler' : 'Accepter'}
-                            </button>
-                          )}
-                        </div>
-                      </motion.div>
-                    );
-                  })}
+                        </motion.div>
+                      );
+                    })}
+                  </div>
+                );
+              })()}
+
+              {!allRevealOpen && podiumResponses.length === 0 && totalResultsCount > 0 && (
+                <div className="flex items-center gap-2.5 rounded-xl border border-white/[0.07] bg-white/[0.02] px-4 py-3 text-xs text-slate-400">
+                  <Timer className="h-4 w-4 shrink-0 text-slate-500" />
+                  <span>Aucun joueur n’a validé la bonne réponse à temps.</span>
                 </div>
               )}
 

@@ -26,10 +26,10 @@ const NEGATIVE_TTL_MS = 12 * 60 * 60 * 1000;
 const MAX_CACHE_ENTRIES = 6000;
 
 const COMPILATION_OR_LIVE_RE =
-  /\b(best of|greatest hits|essential|collection|anthology|compilation|platinum|singulier|int[eé]grale|live|tourn[eé]e|en public|concert|unplugged|anniversary|\d+\s*ans|deluxe edition|super deluxe|remaster(?:ed)?|now that'?s what i call|top \d+|hits \d{2,4}|karaoke|tribute)\b/i;
+  /\b(best of|greatest hits|essential|collection|anthology|compilation|platinum|singulier|int[eé]grale|live|tourn[eé]e|en public|concert|unplugged|anniversary|\d+\s*ans|deluxe edition|super deluxe|remaster(?:ed|is[eé]e?)?|now that'?s what i call|top \d+|hits \d{2,4}|karaoke|tribute)\b/i;
 
 const NOISE_VERSION_RE =
-  /\b(karaoke|karaok[eé]|tribute|cover version|lullaby|8-bit|ringtone|sped up|slowed|nightcore|instrumental|acoustic|live|remix|re-?recorded|demo)\b/i;
+  /\b(karaoke|karaok[eé]|tribute|cover version|lullaby|8-bit|ringtone|sped up|slowed|nightcore|instrumental|acoustic|live|remix(?:es|ed)?|re-?recorded|demo)\b/i;
 
 const YOUTUBE_NOISE_RE =
   /\b(karaoke|karaok[eé]|cover|reaction|r[eé]action|tutorial|tutoriel|piano|guitar|guitare|remix|sped up|slowed|nightcore|8d audio|parody|parodie|making of|interview|full album|1 hour|10 hours|live at|live in|en concert|concert|archive ina|lyrics|paroles|traduction|teaser|trailer|shorts)\b/i;
@@ -48,6 +48,8 @@ const globalMeta = globalThis as typeof globalThis & {
   __musicMetaPgReady?: boolean;
   __musicMetaPgInitPromise?: Promise<void> | null;
   __musicMetaVersion?: number;
+  __itunesBackoffUntil?: number;
+  __musicBrainzBackoffUntil?: number;
 };
 
 const metadataCache = (globalMeta.__musicMetaCache ??= new Map<string, TrackMusicMetadata>());
@@ -190,6 +192,13 @@ export async function initMusicMetadataStore(): Promise<void> {
       }>(`SELECT * FROM public.lequiz_music_metadata LIMIT 6000`);
       for (const row of res.rows) {
         const existing = metadataCache.get(row.track_key);
+        const rowSource = row.release_source as TrackMusicMetadata['releaseSource'] | null;
+        const keepExistingYear =
+          Boolean(
+            existing?.releaseYear &&
+              (existing.releaseSource === 'itunes' || existing.releaseSource === 'musicbrainz') &&
+              rowSource === 'deezer',
+          );
         const merged: TrackMusicMetadata = {
           key: row.track_key,
           artist: row.artist,
@@ -200,11 +209,17 @@ export async function initMusicMetadataStore(): Promise<void> {
             row.youtube_fetched_at !== null
               ? Number(row.youtube_fetched_at)
               : existing?.youtubeFetchedAt,
-          releaseYear: row.release_year ?? existing?.releaseYear,
-          releaseSource:
-            (row.release_source as TrackMusicMetadata['releaseSource']) ?? existing?.releaseSource,
-          yearFetchedAt:
-            row.year_fetched_at !== null ? Number(row.year_fetched_at) : existing?.yearFetchedAt,
+          releaseYear: keepExistingYear
+            ? existing?.releaseYear
+            : (row.release_year ?? existing?.releaseYear),
+          releaseSource: keepExistingYear
+            ? existing?.releaseSource
+            : (rowSource ?? existing?.releaseSource),
+          yearFetchedAt: keepExistingYear
+            ? existing?.yearFetchedAt
+            : row.year_fetched_at !== null
+              ? Number(row.year_fetched_at)
+              : existing?.yearFetchedAt,
         };
         metadataCache.set(row.track_key, merged);
       }
@@ -234,9 +249,21 @@ function persistEntryToPg(entry: TrackMusicMetadata): void {
       ON CONFLICT (track_key) DO UPDATE SET
         youtube_views = COALESCE(EXCLUDED.youtube_views, public.lequiz_music_metadata.youtube_views),
         youtube_fetched_at = COALESCE(EXCLUDED.youtube_fetched_at, public.lequiz_music_metadata.youtube_fetched_at),
-        release_year = COALESCE(EXCLUDED.release_year, public.lequiz_music_metadata.release_year),
-        release_source = COALESCE(EXCLUDED.release_source, public.lequiz_music_metadata.release_source),
-        year_fetched_at = COALESCE(EXCLUDED.year_fetched_at, public.lequiz_music_metadata.year_fetched_at)
+        release_year = CASE
+          WHEN EXCLUDED.release_source IN ('itunes', 'musicbrainz') THEN EXCLUDED.release_year
+          WHEN public.lequiz_music_metadata.release_source IN ('itunes', 'musicbrainz') THEN public.lequiz_music_metadata.release_year
+          ELSE COALESCE(EXCLUDED.release_year, public.lequiz_music_metadata.release_year)
+        END,
+        release_source = CASE
+          WHEN EXCLUDED.release_source IN ('itunes', 'musicbrainz') THEN EXCLUDED.release_source
+          WHEN public.lequiz_music_metadata.release_source IN ('itunes', 'musicbrainz') THEN public.lequiz_music_metadata.release_source
+          ELSE COALESCE(EXCLUDED.release_source, public.lequiz_music_metadata.release_source)
+        END,
+        year_fetched_at = CASE
+          WHEN EXCLUDED.release_source IN ('itunes', 'musicbrainz') THEN EXCLUDED.year_fetched_at
+          WHEN public.lequiz_music_metadata.release_source IN ('itunes', 'musicbrainz') THEN public.lequiz_music_metadata.year_fetched_at
+          ELSE COALESCE(EXCLUDED.year_fetched_at, public.lequiz_music_metadata.year_fetched_at)
+        END
       `,
       [
         entry.key,
@@ -297,9 +324,8 @@ function createRateLimitedPool(maxConcurrent: number, minIntervalMs: number) {
 }
 
 const scheduleYoutube = createRateLimitedPool(1, 240); // serial 1 at a time, 0% YouTube throttling
-const scheduleItunes = createRateLimitedPool(2, 120); // max 2 in-flight
-const scheduleDeezerTrack = createRateLimitedPool(2, 110); // max 2 in-flight
-const scheduleMusicBrainz = createRateLimitedPool(1, 1150); // strict <1 req/s
+const scheduleItunes = createRateLimitedPool(1, 3200); // ~18 req/min to stay under iTunes Search rate limit
+const scheduleMusicBrainz = createRateLimitedPool(1, 1300); // strict <1 req/s
 
 function isFreshYoutube(entry: TrackMusicMetadata | undefined, now = Date.now()): boolean {
   if (!entry || !entry.youtubeFetchedAt) return false;
@@ -307,9 +333,18 @@ function isFreshYoutube(entry: TrackMusicMetadata | undefined, now = Date.now())
   return now - entry.youtubeFetchedAt < ttl;
 }
 
+function isReliableReleaseSource(source: TrackMusicMetadata['releaseSource']): boolean {
+  return source === 'itunes' || source === 'musicbrainz';
+}
+
 function isFreshYear(entry: TrackMusicMetadata | undefined, now = Date.now()): boolean {
   if (!entry || !entry.yearFetchedAt) return false;
-  const ttl = entry.releaseYear && entry.releaseYear > 1900 ? SUCCESS_TTL_MS : NEGATIVE_TTL_MS;
+  // Treat legacy Deezer release dates (often reissues/compilations) as stale so they get re-verified.
+  if (entry.releaseSource === 'deezer') return false;
+  const ttl =
+    entry.releaseYear && entry.releaseYear > 1900 && isReliableReleaseSource(entry.releaseSource)
+      ? SUCCESS_TTL_MS
+      : NEGATIVE_TTL_MS;
   return now - entry.yearFetchedAt < ttl;
 }
 
@@ -556,7 +591,15 @@ function isTitleSimilar(candidateTitle: string, targetTitle: string): boolean {
   return false;
 }
 
-async function fetchItunesOriginalYear(artist: string, title: string): Promise<number | null> {
+interface YearLookupResult {
+  year: number | null;
+  transientError: boolean;
+}
+
+async function fetchItunesOriginalYear(artist: string, title: string): Promise<YearLookupResult> {
+  if ((globalMeta.__itunesBackoffUntil ?? 0) > Date.now()) {
+    return { year: null, transientError: true };
+  }
   const term = `${artist} ${title}`.trim();
   const url = `https://itunes.apple.com/search?term=${encodeURIComponent(term)}&country=FR&entity=song&limit=15`;
   try {
@@ -566,11 +609,15 @@ async function fetchItunesOriginalYear(artist: string, title: string): Promise<n
         signal: AbortSignal.timeout(7000),
       }),
     );
-    if (!res.ok) return null;
+    if (res.status === 429 || res.status === 403 || res.status >= 500) {
+      globalMeta.__itunesBackoffUntil = Date.now() + 90_000;
+      console.warn(`[music-meta] iTunes HTTP ${res.status} — backing off 90s`);
+      return { year: null, transientError: true };
+    }
+    if (!res.ok) return { year: null, transientError: true };
     const json = (await res.json()) as { results?: ItunesSearchResult[] };
     const list = Array.isArray(json.results) ? json.results : [];
     const targetHasNoise = NOISE_VERSION_RE.test(title);
-    const targetHasFeat = /\b(feat|ft|with)\b/i.test(title);
 
     const studioYears: number[] = [];
     const compilationFallbackYears: number[] = [];
@@ -587,12 +634,11 @@ async function fetchItunesOriginalYear(artist: string, title: string): Promise<n
       if (!targetHasNoise && (NOISE_VERSION_RE.test(tName) || NOISE_VERSION_RE.test(aName))) {
         continue;
       }
-      if (!targetHasFeat && /\b(feat|ft)\b/i.test(tName)) {
-        continue;
-      }
 
       const isCompilationOrLive =
-        COMPILATION_OR_LIVE_RE.test(colName) || COMPILATION_OR_LIVE_RE.test(tName);
+        COMPILATION_OR_LIVE_RE.test(colName) ||
+        COMPILATION_OR_LIVE_RE.test(tName) ||
+        (!targetHasNoise && NOISE_VERSION_RE.test(colName));
       const isJanFirstPlaceholder = rawDate.slice(5, 10) === '01-01';
 
       if (!isCompilationOrLive) {
@@ -603,50 +649,26 @@ async function fetchItunesOriginalYear(artist: string, title: string): Promise<n
     }
 
     if (studioYears.length > 0) {
-      return Math.min(...studioYears);
+      return { year: Math.min(...studioYears), transientError: false };
     }
     if (compilationFallbackYears.length > 0) {
-      return Math.min(...compilationFallbackYears);
+      return { year: Math.min(...compilationFallbackYears), transientError: false };
     }
-    return null;
+    return { year: null, transientError: false };
   } catch {
-    return null;
+    return { year: null, transientError: true };
   }
 }
 
-async function fetchDeezerTrackReleaseYear(trackId: number): Promise<number | null> {
-  if (!Number.isFinite(trackId) || trackId <= 0) return null;
-  try {
-    const res = await scheduleDeezerTrack(() =>
-      fetch(`https://api.deezer.com/track/${trackId}`, {
-        headers: { Accept: 'application/json' },
-        signal: AbortSignal.timeout(7000),
-      }),
-    );
-    if (!res.ok) return null;
-    const json = (await res.json()) as {
-      release_date?: unknown;
-      album?: { release_date?: unknown };
-    };
-    const dateStr =
-      typeof json.release_date === 'string' && json.release_date
-        ? json.release_date
-        : typeof json.album?.release_date === 'string'
-          ? json.album.release_date
-          : '';
-    const year = Number(dateStr.slice(0, 4));
-    return isReasonableYear(year) ? year : null;
-  } catch {
-    return null;
+async function fetchMusicBrainzFirstYear(artist: string, title: string): Promise<YearLookupResult> {
+  if ((globalMeta.__musicBrainzBackoffUntil ?? 0) > Date.now()) {
+    return { year: null, transientError: true };
   }
-}
-
-async function fetchMusicBrainzFirstYear(artist: string, title: string): Promise<number | null> {
   const safeArtist = artist.replace(/["\\]/g, ' ').trim();
   const safeTitle = title.replace(/["\\]/g, ' ').trim();
-  if (!safeArtist || !safeTitle) return null;
+  if (!safeArtist || !safeTitle) return { year: null, transientError: false };
   const query = `recording:"${safeTitle}" AND artist:"${safeArtist}"`;
-  const url = `https://musicbrainz.org/ws/2/recording/?query=${encodeURIComponent(query)}&fmt=json&limit=5`;
+  const url = `https://musicbrainz.org/ws/2/recording/?query=${encodeURIComponent(query)}&fmt=json&limit=20`;
   try {
     const res = await scheduleMusicBrainz(() =>
       fetch(url, {
@@ -657,24 +679,33 @@ async function fetchMusicBrainzFirstYear(artist: string, title: string): Promise
         signal: AbortSignal.timeout(7000),
       }),
     );
-    if (!res.ok) return null;
+    if (res.status === 503 || res.status === 429 || res.status >= 500) {
+      globalMeta.__musicBrainzBackoffUntil = Date.now() + 60_000;
+      return { year: null, transientError: true };
+    }
+    if (!res.ok) return { year: null, transientError: true };
     const json = (await res.json()) as {
       recordings?: Array<{
         title?: string;
         score?: number;
         'first-release-date'?: string;
+        'artist-credit'?: Array<{ name?: string }>;
       }>;
     };
+    const targetHasNoise = NOISE_VERSION_RE.test(title);
     const years: number[] = [];
     for (const rec of json.recordings ?? []) {
       if ((rec.score ?? 0) < 80) continue;
       if (rec.title && !isTitleSimilar(rec.title, title)) continue;
+      if (rec.title && !targetHasNoise && NOISE_VERSION_RE.test(rec.title)) continue;
+      const creditNames = (rec['artist-credit'] ?? []).map((c) => c.name ?? '').join(' ');
+      if (creditNames && !isArtistSimilar(creditNames, artist)) continue;
       const year = Number(String(rec['first-release-date'] ?? '').slice(0, 4));
       if (isReasonableYear(year)) years.push(year);
     }
-    return years.length > 0 ? Math.min(...years) : null;
+    return { year: years.length > 0 ? Math.min(...years) : null, transientError: false };
   } catch {
-    return null;
+    return { year: null, transientError: true };
   }
 }
 
@@ -725,30 +756,38 @@ export async function ensureTrackReleaseYear(
   if (!promise) {
     promise = (async () => {
       try {
-        let year = await fetchItunesOriginalYear(track.cleanArtist, track.cleanTitle);
+        const itunesRes = await fetchItunesOriginalYear(track.cleanArtist, track.cleanTitle);
+        let year: number | null = itunesRes.year;
         let source: TrackMusicMetadata['releaseSource'] = year ? 'itunes' : undefined;
-
-        if (!year) {
-          const dzYear = await fetchDeezerTrackReleaseYear(track.id);
-          if (dzYear) {
-            year = dzYear;
-            source = 'deezer';
-          }
-        }
+        let hadTransientError = itunesRes.transientError;
 
         if (!year && allowMusicBrainzFallback) {
-          const mbYear = await fetchMusicBrainzFirstYear(track.cleanArtist, track.cleanTitle);
-          if (mbYear) {
-            year = mbYear;
+          const mbRes = await fetchMusicBrainzFirstYear(track.cleanArtist, track.cleanTitle);
+          if (mbRes.year) {
+            year = mbRes.year;
             source = 'musicbrainz';
+            hadTransientError = false;
+          } else {
+            hadTransientError = hadTransientError || mbRes.transientError;
           }
         }
 
-        upsertMetadata(key, track.cleanArtist, track.cleanTitle, {
-          releaseYear: year ?? undefined,
-          releaseSource: source,
-          yearFetchedAt: Date.now(),
-        });
+        if (year && source) {
+          upsertMetadata(key, track.cleanArtist, track.cleanTitle, {
+            releaseYear: year,
+            releaseSource: source,
+            yearFetchedAt: Date.now(),
+          });
+        } else if (!hadTransientError) {
+          const prev = metadataCache.get(key);
+          if (!prev || !isReliableReleaseSource(prev.releaseSource)) {
+            upsertMetadata(key, track.cleanArtist, track.cleanTitle, {
+              releaseYear: undefined,
+              releaseSource: undefined,
+              yearFetchedAt: Date.now(),
+            });
+          }
+        }
       } finally {
         inFlightYear.delete(key);
       }

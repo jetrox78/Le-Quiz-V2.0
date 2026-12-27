@@ -227,6 +227,8 @@ export const QuestionMedia = React.memo(function QuestionMedia({
     const onEnded = () => {
       if (!disposed) setPlaying(false);
     };
+    let languageRetries = 0;
+
     const onError = () => {
       if (disposed) return;
       if (
@@ -251,6 +253,36 @@ export const QuestionMedia = React.memo(function QuestionMedia({
             });
           }
         }
+        return;
+      }
+      if (activeSrc.startsWith('/api/media/language/') && languageRetries < 2) {
+        languageRetries += 1;
+        const delayMs = 600 * languageRetries;
+        setAudioLoading(true);
+        window.setTimeout(() => {
+          if (disposed) return;
+          const sep = mediaUrl.includes('?') ? '&' : '?';
+          el.src = `${mediaUrl}${sep}retry=${languageRetries}`;
+          el.load();
+          if (!pausedRef.current) {
+            el.play()
+              .then(() => {
+                if (disposed) return;
+                el.dataset.unlocked = '1';
+                setPlaying(true);
+                setAudioBlocked(false);
+                setAudioLoading(false);
+                setAudioError(false);
+              })
+              .catch(() => {
+                if (!disposed) {
+                  setPlaying(false);
+                  setAudioBlocked(true);
+                  setAudioLoading(false);
+                }
+              });
+          }
+        }, delayMs);
         return;
       }
       setPlaying(false);

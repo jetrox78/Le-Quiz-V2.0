@@ -32,12 +32,14 @@ import {
 import type {
   AnswerMode,
   GameHistoryRecord,
+  IpBanRecord,
   MediaType,
   OrderItemKind,
   OrderMusicItem,
   QuestionDifficulty,
   QuizQuestion,
   QuizReportRecord,
+  ReportClientMeta,
   ReportStatus,
   ReportType,
   StreamerWinnerEntry,
@@ -99,6 +101,7 @@ const globalAdminStore = globalThis as typeof globalThis & {
   __adminFallbackPasswordHash?: string | null;
   __adminFallbackHistory?: GameHistoryRecord[];
   __adminFallbackReports?: QuizReportRecord[];
+  __adminFallbackIpBans?: IpBanRecord[];
   __adminFallbackDeezerRavusIds?: Set<string>;
 };
 
@@ -106,6 +109,7 @@ const adminSessions = (globalAdminStore.__adminSessions ??= new Map());
 const loginAttempts = (globalAdminStore.__adminLoginAttempts ??= new Map());
 const fallbackHistory = (globalAdminStore.__adminFallbackHistory ??= []);
 const fallbackReports = (globalAdminStore.__adminFallbackReports ??= []);
+const fallbackIpBans = (globalAdminStore.__adminFallbackIpBans ??= []);
 const deezerRavusIdSet = (globalAdminStore.__adminFallbackDeezerRavusIds ??= new Set<string>());
 const DEEZER_RAVUS_CONFIG_KEY = 'deezer_ravus_ids';
 
@@ -198,15 +202,24 @@ export async function initAdminSchema(): Promise<void> {
         question_difficulty TEXT,
         question_answer_mode TEXT,
         question_expected_answer TEXT,
+        user_answer TEXT,
+        user_answer_correct BOOLEAN,
         room_code TEXT,
         page_path TEXT,
         reporter_nickname TEXT,
         viewport TEXT,
+        client_meta JSONB,
         admin_note TEXT,
         created_at BIGINT NOT NULL,
         updated_at BIGINT NOT NULL,
         resolved_at BIGINT
       )
+    `);
+    await pool.query(`
+      ALTER TABLE public.quiz_reports
+      ADD COLUMN IF NOT EXISTS user_answer TEXT,
+      ADD COLUMN IF NOT EXISTS user_answer_correct BOOLEAN,
+      ADD COLUMN IF NOT EXISTS client_meta JSONB
     `);
     await pool.query(`
       CREATE INDEX IF NOT EXISTS idx_quiz_reports_status_created
@@ -215,6 +228,21 @@ export async function initAdminSchema(): Promise<void> {
     await pool.query(`
       CREATE INDEX IF NOT EXISTS idx_quiz_reports_question_id
       ON public.quiz_reports (question_id)
+    `);
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS public.quiz_ip_bans (
+        id TEXT PRIMARY KEY,
+        ip TEXT NOT NULL UNIQUE,
+        nickname TEXT,
+        reason TEXT,
+        room_code TEXT,
+        created_at BIGINT NOT NULL,
+        expires_at BIGINT
+      )
+    `);
+    await pool.query(`
+      CREATE INDEX IF NOT EXISTS idx_quiz_ip_bans_ip
+      ON public.quiz_ip_bans (ip)
     `);
     schemaInitialized = true;
   } catch (err) {
@@ -2982,10 +3010,13 @@ interface ReportDbRow {
   question_difficulty: string | null;
   question_answer_mode: string | null;
   question_expected_answer: string | null;
+  user_answer: string | null;
+  user_answer_correct: boolean | null;
   room_code: string | null;
   page_path: string | null;
   reporter_nickname: string | null;
   viewport: string | null;
+  client_meta: unknown;
   admin_note: string | null;
   created_at: string | number;
   updated_at: string | number;
@@ -3022,10 +3053,17 @@ function mapReportRow(r: ReportDbRow): QuizReportRecord {
     questionDifficulty: validDiff(r.question_difficulty),
     questionAnswerMode: validMode(r.question_answer_mode),
     questionExpectedAnswer: r.question_expected_answer ?? undefined,
+    userAnswer: r.user_answer ?? undefined,
+    userAnswerCorrect:
+      typeof r.user_answer_correct === 'boolean' ? r.user_answer_correct : undefined,
     roomCode: r.room_code ?? undefined,
     pagePath: r.page_path ?? undefined,
     reporterNickname: r.reporter_nickname ?? undefined,
     viewport: r.viewport ?? undefined,
+    clientMeta:
+      r.client_meta && typeof r.client_meta === 'object' && !Array.isArray(r.client_meta)
+        ? (r.client_meta as ReportClientMeta)
+        : undefined,
     adminNote: r.admin_note ?? undefined,
     createdAt: Number(r.created_at),
     updatedAt: Number(r.updated_at),
@@ -3046,10 +3084,13 @@ export interface CreateReportInput {
   questionDifficulty?: QuestionDifficulty;
   questionAnswerMode?: AnswerMode;
   questionExpectedAnswer?: string;
+  userAnswer?: string;
+  userAnswerCorrect?: boolean | null;
   roomCode?: string;
   pagePath?: string;
   reporterNickname?: string;
   viewport?: string;
+  clientMeta?: ReportClientMeta;
 }
 
 export async function createReportRecord(input: CreateReportInput): Promise<QuizReportRecord> {
@@ -3072,10 +3113,14 @@ export async function createReportRecord(input: CreateReportInput): Promise<Quiz
     questionDifficulty: input.questionDifficulty,
     questionAnswerMode: input.questionAnswerMode,
     questionExpectedAnswer: input.questionExpectedAnswer,
+    userAnswer: input.userAnswer,
+    userAnswerCorrect:
+      typeof input.userAnswerCorrect === 'boolean' ? input.userAnswerCorrect : null,
     roomCode: input.roomCode,
     pagePath: input.pagePath,
     reporterNickname: input.reporterNickname,
     viewport: input.viewport,
+    clientMeta: input.clientMeta,
     createdAt: now,
     updatedAt: now,
   };
@@ -3097,15 +3142,17 @@ export async function createReportRecord(input: CreateReportInput): Promise<Quiz
          suggested_category, suggested_difficulty,
          question_id, question_short_id, question_prompt, question_category,
          question_difficulty, question_answer_mode, question_expected_answer,
-         room_code, page_path, reporter_nickname, viewport,
+         user_answer, user_answer_correct,
+         room_code, page_path, reporter_nickname, viewport, client_meta,
          created_at, updated_at
        ) VALUES (
          $1, $2, $3, $4, $5::jsonb, $6,
          $7, $8,
          $9, $10, $11, $12,
          $13, $14, $15,
-         $16, $17, $18, $19,
-         $20, $21
+         $16, $17,
+         $18, $19, $20, $21, $22::jsonb,
+         $23, $24
        )`,
       [
         record.id,
@@ -3123,10 +3170,13 @@ export async function createReportRecord(input: CreateReportInput): Promise<Quiz
         record.questionDifficulty ?? null,
         record.questionAnswerMode ?? null,
         record.questionExpectedAnswer ?? null,
+        record.userAnswer ?? null,
+        typeof record.userAnswerCorrect === 'boolean' ? record.userAnswerCorrect : null,
         record.roomCode ?? null,
         record.pagePath ?? null,
         record.reporterNickname ?? null,
         record.viewport ?? null,
+        record.clientMeta ? JSON.stringify(record.clientMeta) : null,
         record.createdAt,
         record.updatedAt,
       ],
@@ -3359,4 +3409,135 @@ export async function deleteReportRecord(id: string): Promise<boolean> {
     return false;
   }
 }
+
+/* ============================================================================
+ * IP Bans (Site-wide moderation)
+ * ============================================================================ */
+
+interface IpBanDbRow {
+  id: string;
+  ip: string;
+  nickname: string | null;
+  reason: string | null;
+  room_code: string | null;
+  created_at: string | number;
+  expires_at: string | number | null;
+}
+
+function mapIpBanRow(row: IpBanDbRow): IpBanRecord {
+  return {
+    id: row.id,
+    ip: row.ip,
+    ...(row.nickname ? { nickname: row.nickname } : {}),
+    ...(row.reason ? { reason: row.reason } : {}),
+    ...(row.room_code ? { roomCode: row.room_code } : {}),
+    createdAt: Number(row.created_at) || Date.now(),
+    expiresAt: row.expires_at !== null && row.expires_at !== undefined ? Number(row.expires_at) : null,
+  };
+}
+
+export async function listIpBans(): Promise<IpBanRecord[]> {
+  const now = Date.now();
+  const pool = getPool();
+  if (!pool) {
+    for (let i = fallbackIpBans.length - 1; i >= 0; i--) {
+      const b = fallbackIpBans[i];
+      if (b.expiresAt && b.expiresAt <= now) {
+        fallbackIpBans.splice(i, 1);
+      }
+    }
+    return [...fallbackIpBans].sort((a, b) => b.createdAt - a.createdAt);
+  }
+  await initAdminSchema();
+  try {
+    await pool.query(
+      `DELETE FROM public.quiz_ip_bans WHERE expires_at IS NOT NULL AND expires_at <= $1`,
+      [now],
+    );
+    const res = await pool.query<IpBanDbRow>(
+      `SELECT * FROM public.quiz_ip_bans ORDER BY created_at DESC LIMIT 500`,
+    );
+    return res.rows.map(mapIpBanRow);
+  } catch (err) {
+    console.error('[admin] Failed to list IP bans:', err);
+    return [];
+  }
+}
+
+export async function upsertIpBan(input: {
+  ip: string;
+  nickname?: string;
+  reason?: string;
+  roomCode?: string;
+  expiresAt?: number | null;
+}): Promise<IpBanRecord> {
+  const now = Date.now();
+  const id = `ban_${crypto.randomBytes(6).toString('hex')}`;
+  const cleanIp = input.ip.trim();
+  const cleanNick = input.nickname?.trim().slice(0, 40) || undefined;
+  const cleanReason = input.reason?.trim().slice(0, 200) || undefined;
+  const cleanRoomCode = input.roomCode?.trim().toUpperCase().slice(0, 12) || undefined;
+  const expiresAt =
+    typeof input.expiresAt === 'number' && Number.isFinite(input.expiresAt) && input.expiresAt > now
+      ? Math.round(input.expiresAt)
+      : null;
+
+  const pool = getPool();
+  if (!pool) {
+    const existingIdx = fallbackIpBans.findIndex((b) => b.ip === cleanIp);
+    const record: IpBanRecord = {
+      id: existingIdx >= 0 ? fallbackIpBans[existingIdx].id : id,
+      ip: cleanIp,
+      ...(cleanNick ? { nickname: cleanNick } : {}),
+      ...(cleanReason ? { reason: cleanReason } : {}),
+      ...(cleanRoomCode ? { roomCode: cleanRoomCode } : {}),
+      createdAt: now,
+      expiresAt,
+    };
+    if (existingIdx >= 0) {
+      fallbackIpBans[existingIdx] = record;
+    } else {
+      fallbackIpBans.unshift(record);
+    }
+    return record;
+  }
+
+  await initAdminSchema();
+  const res = await pool.query<IpBanDbRow>(
+    `INSERT INTO public.quiz_ip_bans (id, ip, nickname, reason, room_code, created_at, expires_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7)
+     ON CONFLICT (ip) DO UPDATE SET
+       nickname = EXCLUDED.nickname,
+       reason = EXCLUDED.reason,
+       room_code = EXCLUDED.room_code,
+       created_at = EXCLUDED.created_at,
+       expires_at = EXCLUDED.expires_at
+     RETURNING *`,
+    [id, cleanIp, cleanNick ?? null, cleanReason ?? null, cleanRoomCode ?? null, now, expiresAt],
+  );
+  return mapIpBanRow(res.rows[0]);
+}
+
+export async function deleteIpBan(id: string): Promise<IpBanRecord | null> {
+  const pool = getPool();
+  if (!pool) {
+    const idx = fallbackIpBans.findIndex((b) => b.id === id);
+    if (idx < 0) return null;
+    const [removed] = fallbackIpBans.splice(idx, 1);
+    return removed;
+  }
+  await initAdminSchema();
+  try {
+    const res = await pool.query<IpBanDbRow>(
+      `DELETE FROM public.quiz_ip_bans WHERE id = $1 RETURNING *`,
+      [id],
+    );
+    if (res.rows.length === 0) return null;
+    return mapIpBanRow(res.rows[0]);
+  } catch (err) {
+    console.error('[admin] Failed to delete IP ban:', err);
+    return null;
+  }
+}
+
 

@@ -1680,6 +1680,7 @@ export function LobbyView({
                   onSendMessage={onSendChat}
                   streamerMode={isStreamerMode}
                   streamerChannel={room.streamerChannel}
+                  chatLocked={Boolean(room.chatLocked)}
                 />
               </div>
             </div>

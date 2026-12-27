@@ -31,8 +31,11 @@ import type {
   BugReportCategory,
   QuestionDifficulty,
   QuestionReportReason,
+  ReportClientMeta,
   ReportType,
+  RoomPhase,
 } from '../shared/types.ts';
+import { collectClientDiagnostics, formatClientMetaSummary } from '../utils/clientDiagnostics.ts';
 
 export interface ReportQuestionContext {
   id: string;
@@ -42,6 +45,8 @@ export interface ReportQuestionContext {
   difficulty: QuestionDifficulty;
   answerMode: AnswerMode;
   expectedAnswer?: string;
+  userAnswer?: string;
+  userAnswerCorrect?: boolean | null;
 }
 
 interface ReportModalProps {
@@ -49,6 +54,7 @@ interface ReportModalProps {
   type: ReportType;
   streamerMode?: boolean;
   roomCode?: string | null;
+  gamePhase?: RoomPhase;
   reporterNickname?: string | null;
   question?: ReportQuestionContext | null;
   onClose: () => void;
@@ -86,6 +92,7 @@ export function ReportModal({
   type,
   streamerMode = false,
   roomCode,
+  gamePhase,
   reporterNickname,
   question,
   onClose,
@@ -161,10 +168,13 @@ export function ReportModal({
     return `${window.location.pathname}${window.location.search}`.slice(0, 120) || '/';
   }, [open]);
 
-  const viewportLabel = useMemo(() => {
-    if (typeof window === 'undefined') return '';
-    return `${window.innerWidth}×${window.innerHeight}`;
-  }, [open]);
+  const clientMeta = useMemo<ReportClientMeta>(() => {
+    if (!open) return {};
+    return collectClientDiagnostics(gamePhase);
+  }, [open, gamePhase]);
+
+  const viewportLabel = clientMeta.viewport || '';
+  const diagnosticSummary = useMemo(() => formatClientMetaSummary(clientMeta), [clientMeta]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -202,12 +212,22 @@ export function ReportModal({
         payload.questionDifficulty = question.difficulty;
         payload.questionAnswerMode = question.answerMode;
         payload.questionExpectedAnswer = question.expectedAnswer;
+        if (question.userAnswer) {
+          payload.userAnswer = question.userAnswer;
+        }
+        if (typeof question.userAnswerCorrect === 'boolean') {
+          payload.userAnswerCorrect = question.userAnswerCorrect;
+        } else {
+          payload.userAnswerCorrect = null;
+        }
         if (hasWrongCategory && suggestedCategory) {
           payload.suggestedCategory = suggestedCategory;
         }
         if (hasWrongDifficulty && suggestedDifficulty) {
           payload.suggestedDifficulty = suggestedDifficulty;
         }
+      } else {
+        payload.clientMeta = clientMeta;
       }
 
       const res = await fetch('/api/reports', {
@@ -431,6 +451,24 @@ export function ReportModal({
                             </span>
                           </p>
                         )}
+                        <p className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-slate-400">
+                          <span>Votre réponse :</span>
+                          {question.userAnswer ? (
+                            <span className="font-medium text-slate-100">
+                              « {question.userAnswer} »
+                            </span>
+                          ) : (
+                            <span className="italic text-slate-500">Non répondu</span>
+                          )}
+                          <span aria-hidden="true" className="text-slate-600">·</span>
+                          {question.userAnswerCorrect === true ? (
+                            <span className="font-semibold text-emerald-300">Bonne réponse</span>
+                          ) : question.userAnswerCorrect === false ? (
+                            <span className="font-semibold text-rose-300">Mauvaise réponse</span>
+                          ) : (
+                            <span className="text-slate-500">Non évalué</span>
+                          )}
+                        </p>
                       </div>
                     )}
 
@@ -662,19 +700,26 @@ export function ReportModal({
 
                     {/* Subtle context footer text (plain dot-separated metadata) */}
                     {!isQuestion && (
-                      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-[11px] text-slate-500 tabular-nums">
-                        <span>Page {pageLabel}</span>
-                        {roomCode && (
-                          <>
-                            <span aria-hidden="true">·</span>
-                            <span>Salon {roomCode}</span>
-                          </>
-                        )}
-                        {viewportLabel && (
-                          <>
-                            <span aria-hidden="true">·</span>
-                            <span>{viewportLabel}</span>
-                          </>
+                      <div className="space-y-0.5 font-mono text-[11px] text-slate-500 tabular-nums">
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                          <span>Page {pageLabel}</span>
+                          {roomCode && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span>Salon {roomCode}</span>
+                            </>
+                          )}
+                          {gamePhase && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span>{gamePhase}</span>
+                            </>
+                          )}
+                        </div>
+                        {diagnosticSummary && (
+                          <div className="truncate text-[10px] text-slate-500/90">
+                            Joint auto : {diagnosticSummary}
+                          </div>
                         )}
                       </div>
                     )}

@@ -788,9 +788,9 @@ async function warmOrderMusicMetadataBackground(): Promise<void> {
       await enrichTracksMetadata(sample, {
         needYoutubeViews: true,
         needReleaseYear: true,
-        maxNewLookups: 12,
-        timeoutMs: 25000,
-        allowMusicBrainzFallback: false,
+        maxNewLookups: 8,
+        timeoutMs: 35000,
+        allowMusicBrainzFallback: true,
       });
     }
     // Pass 2: élargit à 32 titres par genre pour varier davantage les manches
@@ -801,9 +801,9 @@ async function warmOrderMusicMetadataBackground(): Promise<void> {
       await enrichTracksMetadata(sample, {
         needYoutubeViews: true,
         needReleaseYear: true,
-        maxNewLookups: 32,
-        timeoutMs: 45000,
-        allowMusicBrainzFallback: false,
+        maxNewLookups: 12,
+        timeoutMs: 50000,
+        allowMusicBrainzFallback: true,
       });
     }
   } catch (err) {
@@ -940,7 +940,15 @@ function buildYearScoredPool(tracks: GenreTrackEntry[]): ScoredOrderTrack[] {
   for (const t of tracks) {
     const meta = getCachedTrackMetadata(t.cleanArtist, t.cleanTitle);
     const year = meta?.releaseYear;
-    if (typeof year === 'number' && Number.isInteger(year) && year >= 1945 && year <= maxYear) {
+    const isVerifiedSource =
+      meta?.releaseSource === 'itunes' || meta?.releaseSource === 'musicbrainz';
+    if (
+      isVerifiedSource &&
+      typeof year === 'number' &&
+      Number.isInteger(year) &&
+      year >= 1945 &&
+      year <= maxYear
+    ) {
       list.push({
         track: t,
         metricValue: year,

@@ -1,7 +1,9 @@
 import {
   AlertCircle,
+  AlertTriangle,
   CheckCircle2,
   Info,
+  RotateCcw,
   X,
   Zap,
 } from 'lucide-react';
@@ -38,6 +40,20 @@ export const SPRING_POP = {
   stiffness: 560,
   damping: 20,
   mass: 0.6,
+};
+
+export const SPRING_PLAYFUL = {
+  type: 'spring' as const,
+  stiffness: 420,
+  damping: 18,
+  mass: 0.65,
+};
+
+export const SPRING_SETTLE = {
+  type: 'spring' as const,
+  stiffness: 340,
+  damping: 28,
+  mass: 0.85,
 };
 
 export function isDeezerAutoQuestion(questionId: string): boolean {
@@ -422,19 +438,133 @@ export const AnimatedCounter = React.memo(function AnimatedCounter({
 
 export function AdminStudioWordmark({ compact = false }: { compact?: boolean }) {
   return (
-    <div className="inline-flex items-baseline gap-2 select-none">
-      <span
-        className={`font-display font-extrabold tracking-tight text-white whitespace-nowrap ${
-          compact ? 'text-lg' : 'text-xl'
+    <motion.div
+      className="group inline-flex items-center gap-2.5 select-none"
+      whileHover="hover"
+    >
+      <motion.span
+        variants={{
+          hover: { rotate: -8, scale: 1.08 },
+        }}
+        transition={SPRING_PLAYFUL}
+        className={`relative flex shrink-0 items-center justify-center rounded-lg border border-amber-400/35 bg-amber-400 text-[#090D16] ${
+          compact ? 'h-7 w-7' : 'h-8 w-8'
         }`}
+        aria-hidden="true"
       >
-        Le <span className="text-amber-400">Quiz</span>
-      </span>
-      <span className="text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-400 whitespace-nowrap">
-        Atelier
-      </span>
-    </div>
+        <svg viewBox="0 0 24 24" className={compact ? 'h-4 w-4' : 'h-[18px] w-[18px]'} fill="currentColor">
+          <path d="M12 2L14.9 8.6L22 9.3L16.6 14L18.2 21L12 17.3L5.8 21L7.4 14L2 9.3L9.1 8.6L12 2Z" />
+        </svg>
+      </motion.span>
+      <div className="inline-flex items-baseline gap-2">
+        <span
+          className={`font-display font-extrabold tracking-tight text-white whitespace-nowrap ${
+            compact ? 'text-[17px]' : 'text-xl'
+          }`}
+        >
+          Le <span className="text-amber-400">Quiz</span>
+        </span>
+        <span className="text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-400 whitespace-nowrap">
+          Atelier
+        </span>
+      </div>
+    </motion.div>
   );
+}
+
+export function AnimatedBadgeCount({
+  value,
+  className = '',
+}: {
+  value: number;
+  className?: string;
+}) {
+  return (
+    <motion.span
+      key={value}
+      initial={{ scale: 0.72, opacity: 0.6 }}
+      animate={{ scale: 1, opacity: 1 }}
+      transition={SPRING_PLAYFUL}
+      className={`inline-block font-mono text-xs font-semibold tabular-nums ${className}`}
+    >
+      {formatNumber(value)}
+    </motion.span>
+  );
+}
+
+interface AdminTabErrorBoundaryProps {
+  resetKey: string;
+  onGoOverview: () => void;
+  children: React.ReactNode;
+}
+
+interface AdminTabErrorBoundaryState {
+  hasError: boolean;
+  errorMessage: string | null;
+}
+
+export class AdminTabErrorBoundary extends React.Component<
+  AdminTabErrorBoundaryProps,
+  AdminTabErrorBoundaryState
+> {
+  constructor(props: AdminTabErrorBoundaryProps) {
+    super(props);
+    this.state = { hasError: false, errorMessage: null };
+  }
+
+  static getDerivedStateFromError(error: unknown): AdminTabErrorBoundaryState {
+    const msg = error instanceof Error ? error.message : 'Erreur d’affichage inattendue.';
+    return { hasError: true, errorMessage: msg };
+  }
+
+  override componentDidUpdate(prevProps: AdminTabErrorBoundaryProps) {
+    if (prevProps.resetKey !== this.props.resetKey && this.state.hasError) {
+      this.setState({ hasError: false, errorMessage: null });
+    }
+  }
+
+  override componentDidCatch(error: unknown) {
+    console.error('[admin] Tab render error:', error);
+  }
+
+  override render() {
+    if (this.state.hasError) {
+      return (
+        <div className="flex flex-col items-center justify-center rounded-2xl border border-rose-500/25 bg-[#0F1422] px-6 py-16 text-center">
+          <div className="mb-3 flex h-11 w-11 items-center justify-center rounded-xl border border-rose-500/30 bg-rose-500/10 text-rose-300">
+            <AlertTriangle className="h-5 w-5" />
+          </div>
+          <h2 className="font-display text-base font-semibold text-white">
+            Impossible d’afficher cette section
+          </h2>
+          <p className="mt-1.5 max-w-md text-xs leading-relaxed text-slate-400">
+            {this.state.errorMessage || 'Un problème passager est survenu lors du changement d’onglet.'}
+          </p>
+          <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
+            <button
+              type="button"
+              onClick={() => this.setState({ hasError: false, errorMessage: null })}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-amber-400 px-3.5 py-2 text-xs font-semibold text-[#090D16] transition-colors hover:bg-amber-300 cursor-pointer"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              Réessayer
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                this.setState({ hasError: false, errorMessage: null });
+                this.props.onGoOverview();
+              }}
+              className="rounded-lg border border-white/[0.10] bg-[#0B0F1A] px-3.5 py-2 text-xs font-medium text-slate-200 transition-colors hover:border-white/[0.18] hover:text-white cursor-pointer"
+            >
+              Vue d’ensemble
+            </button>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
 }
 
 export function AudioEqualizer({ className = '' }: { className?: string }) {

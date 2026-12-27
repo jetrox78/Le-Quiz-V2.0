@@ -100,16 +100,22 @@ export function AdminAuthScreen({
         >
           <div className="mb-6 flex items-start justify-between gap-4">
             <div>
-              <div className="mb-3 inline-flex h-10 w-10 items-center justify-center rounded-xl border border-amber-400/20 bg-amber-400/10 text-amber-400">
+              <motion.div
+                initial={{ rotate: -10, scale: 0.85 }}
+                animate={{ rotate: 0, scale: 1 }}
+                transition={{ type: 'spring', stiffness: 420, damping: 18 }}
+                whileHover={{ rotate: 8, scale: 1.06 }}
+                className="mb-3 inline-flex h-11 w-11 items-center justify-center rounded-xl border border-amber-400/25 bg-amber-400/10 text-amber-400"
+              >
                 {needsSetup ? <ShieldCheck className="h-5 w-5" /> : <Lock className="h-5 w-5" />}
-              </div>
+              </motion.div>
               <h1 className="font-display text-2xl font-bold tracking-tight text-white">
                 {needsSetup ? 'Configurer l’atelier' : 'Espace administrateur'}
               </h1>
               <p className="mt-1.5 text-sm leading-relaxed text-slate-400">
                 {needsSetup
                   ? 'Définissez le premier mot de passe pour verrouiller la console de gestion.'
-                  : 'Connectez-vous pour piloter les parties en direct et la banque de questions.'}
+                  : 'Connectez-vous pour piloter les parties en direct, les signalements et la banque de questions.'}
               </p>
             </div>
           </div>
@@ -135,7 +141,7 @@ export function AdminAuthScreen({
                     if (localError) setLocalError(null);
                   }}
                   placeholder={needsSetup ? 'Minimum 8 caractères' : '••••••••••••'}
-                  className="w-full rounded-lg border border-white/[0.10] bg-[#0B0F1A] py-2.5 pl-9 pr-10 text-sm text-white placeholder:text-slate-600 focus:border-amber-400/60 focus:outline-none"
+                  className="w-full rounded-lg border border-white/[0.10] bg-[#0B0F1A] py-2.5 pl-9 pr-10 text-sm text-white placeholder:text-slate-600 transition-colors focus:border-amber-400/60 focus:outline-none"
                 />
                 <button
                   type="button"
@@ -188,7 +194,7 @@ export function AdminAuthScreen({
                     if (localError) setLocalError(null);
                   }}
                   placeholder="Répétez le mot de passe"
-                  className="w-full rounded-lg border border-white/[0.10] bg-[#0B0F1A] px-3 py-2.5 text-sm text-white placeholder:text-slate-600 focus:border-amber-400/60 focus:outline-none"
+                  className="w-full rounded-lg border border-white/[0.10] bg-[#0B0F1A] px-3 py-2.5 text-sm text-white placeholder:text-slate-600 transition-colors focus:border-amber-400/60 focus:outline-none"
                 />
               </div>
             )}
@@ -202,10 +208,11 @@ export function AdminAuthScreen({
               </div>
             )}
 
-            <button
+            <motion.button
               type="submit"
               disabled={submitting}
-              className="launch-btn-amber inline-flex w-full items-center justify-center gap-2 rounded-lg px-4 py-2.5 text-sm font-semibold text-slate-950 transition-transform active:scale-[0.99] disabled:opacity-60 cursor-pointer"
+              whileTap={{ scale: 0.985 }}
+              className="launch-btn-amber inline-flex w-full items-center justify-center gap-2 rounded-lg px-4 py-2.5 text-sm font-semibold text-[#090D16] disabled:opacity-60 cursor-pointer"
             >
               {submitting ? (
                 <>
@@ -217,11 +224,11 @@ export function AdminAuthScreen({
               ) : (
                 'Ouvrir l’atelier'
               )}
-            </button>
+            </motion.button>
           </form>
 
           <p className="mt-5 text-center text-[11px] leading-relaxed text-slate-500">
-            Session conservée uniquement en mémoire — recharger l’onglet déconnecte l’atelier.
+            Session sécurisée par cookie HttpOnly — expire automatiquement après déconnexion ou inactivité.
           </p>
         </motion.div>
       </main>

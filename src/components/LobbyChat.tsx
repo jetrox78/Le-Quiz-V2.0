@@ -1,4 +1,4 @@
-import { Send } from 'lucide-react';
+import { Lock, Megaphone, Send } from 'lucide-react';
 import { motion, useReducedMotion } from 'motion/react';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { ChatMessage } from '../shared/types.ts';
@@ -9,6 +9,7 @@ interface LobbyChatProps {
   onSendMessage: (text: string) => void;
   streamerMode?: boolean;
   streamerChannel?: string;
+  chatLocked?: boolean;
 }
 
 interface LobbyChatMessagesProps {
@@ -44,6 +45,39 @@ const LobbyChatMessages = React.memo(function LobbyChatMessages({
       )}
 
       {messages.map((msg) => {
+        if (msg.isAdmin) {
+          return (
+            <motion.div
+              key={msg.id}
+              initial={skipItemAnimation ? false : { opacity: 0, y: 8, scale: 0.96 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              transition={{ type: 'spring', stiffness: 420, damping: 28 }}
+              className="relative overflow-hidden rounded-xl border border-amber-400/50 bg-[#1B1710] px-3 py-2.5 shadow-[0_8px_24px_rgba(245,158,11,0.12)]"
+            >
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-y-0 left-0 w-1 bg-amber-400"
+              />
+              <div className="flex items-start gap-2 pl-1">
+                <span className="mt-0.5 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-amber-400 text-[#090D16]">
+                  <Megaphone className="h-3 w-3" />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <div className="mb-0.5 flex items-center gap-1.5">
+                    <span className="font-mono text-[10px] font-extrabold uppercase tracking-wider text-amber-300">
+                      Admin
+                    </span>
+                    <span className="text-[10px] text-amber-200/60">· Annonce</span>
+                  </div>
+                  <p className="break-words text-[13px] font-semibold leading-snug text-white">
+                    {msg.text}
+                  </p>
+                </div>
+              </div>
+            </motion.div>
+          );
+        }
+
         if (msg.system) {
           if (skipItemAnimation) {
             return (
@@ -122,6 +156,7 @@ export const LobbyChat = React.memo(function LobbyChat({
   onSendMessage,
   streamerMode = false,
   streamerChannel,
+  chatLocked = false,
 }: LobbyChatProps) {
   const prefersReducedMotion = Boolean(useReducedMotion());
   const [draft, setDraft] = useState('');
@@ -167,6 +202,13 @@ export const LobbyChat = React.memo(function LobbyChat({
         streamerMode={streamerMode}
       />
 
+      {chatLocked && (
+        <div className="flex items-center gap-2 border-t border-amber-400/25 bg-amber-400/10 px-4 py-2 text-xs font-medium text-amber-200">
+          <Lock className="h-3.5 w-3.5 shrink-0 text-amber-400" />
+          <span>Chat temporairement verrouillé par un administrateur.</span>
+        </div>
+      )}
+
       <form
         onSubmit={handleSubmit}
         className={`flex items-center gap-2 border-t px-3.5 py-3 sm:px-4 ${
@@ -177,12 +219,17 @@ export const LobbyChat = React.memo(function LobbyChat({
           type="text"
           enterKeyHint="send"
           maxLength={280}
+          disabled={chatLocked}
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
           placeholder={
-            streamerMode ? 'Note locale dans le salon...' : 'Écrire un message...'
+            chatLocked
+              ? 'Chat verrouillé…'
+              : streamerMode
+                ? 'Note locale dans le salon...'
+                : 'Écrire un message...'
           }
-          className={`min-w-0 flex-1 rounded-lg border px-3 py-2 text-base text-white placeholder:text-slate-500 transition-colors focus:outline-none sm:text-sm ${
+          className={`min-w-0 flex-1 rounded-lg border px-3 py-2 text-base text-white placeholder:text-slate-500 transition-colors focus:outline-none disabled:cursor-not-allowed disabled:opacity-50 sm:text-sm ${
             streamerMode
               ? 'border-[#9146FF]/28 bg-[#0F0D18] focus:border-[#A970FF]'
               : 'border-white/10 bg-[#090D16] focus:border-amber-400/70'
@@ -190,9 +237,9 @@ export const LobbyChat = React.memo(function LobbyChat({
         />
         <motion.button
           type="submit"
-          disabled={!draft.trim()}
-          whileHover={draft.trim() && !prefersReducedMotion ? { scale: 1.04 } : undefined}
-          whileTap={draft.trim() && !prefersReducedMotion ? { scale: 0.92 } : undefined}
+          disabled={chatLocked || !draft.trim()}
+          whileHover={draft.trim() && !chatLocked && !prefersReducedMotion ? { scale: 1.04 } : undefined}
+          whileTap={draft.trim() && !chatLocked && !prefersReducedMotion ? { scale: 0.92 } : undefined}
           transition={{ duration: 0.12 }}
           aria-label="Envoyer le message"
           className={`group inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg transition-colors disabled:cursor-not-allowed disabled:opacity-35 cursor-pointer sm:h-9 sm:w-9 ${

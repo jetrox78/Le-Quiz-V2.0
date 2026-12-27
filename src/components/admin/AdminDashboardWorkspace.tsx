@@ -45,18 +45,36 @@ import type {
 import { DEFAULT_QUESTIONS_FILTER } from './types.ts';
 import {
   AdminStudioWordmark,
+  AdminTabErrorBoundary,
   AdminToastStack,
+  AnimatedBadgeCount,
   EASE_OUT_EXPO,
+  SPRING_PLAYFUL,
   SPRING_SNAPPY,
 } from './utils.tsx';
 
-const NAV_ITEMS: Array<{ id: AdminTab; label: string; icon: React.ReactNode }> = [
-  { id: 'overview', label: 'Vue d’ensemble', icon: <LayoutDashboard className="h-4 w-4" /> },
-  { id: 'live', label: 'En direct', icon: <Radio className="h-4 w-4" /> },
-  { id: 'questions', label: 'Questions', icon: <ListChecks className="h-4 w-4" /> },
-  { id: 'categories', label: 'Catégories', icon: <FolderKanban className="h-4 w-4" /> },
-  { id: 'history', label: 'Historique', icon: <History className="h-4 w-4" /> },
-  { id: 'reports', label: 'Signalements', icon: <Flag className="h-4 w-4" /> },
+const VALID_ADMIN_TABS = new Set<AdminTab>([
+  'overview',
+  'live',
+  'questions',
+  'categories',
+  'history',
+  'reports',
+]);
+
+function readInitialTab(): AdminTab {
+  if (typeof window === 'undefined') return 'overview';
+  const raw = window.location.hash.replace(/^#\/?/, '').trim() as AdminTab;
+  return VALID_ADMIN_TABS.has(raw) ? raw : 'overview';
+}
+
+const NAV_ITEMS: Array<{ id: AdminTab; label: string; icon: React.ReactNode; shortDesc: string }> = [
+  { id: 'overview', label: 'Vue d’ensemble', shortDesc: 'Activité & chiffres', icon: <LayoutDashboard className="h-4 w-4" /> },
+  { id: 'live', label: 'En direct', shortDesc: 'Salons en cours', icon: <Radio className="h-4 w-4" /> },
+  { id: 'questions', label: 'Questions', shortDesc: 'Banque & Ravus', icon: <ListChecks className="h-4 w-4" /> },
+  { id: 'categories', label: 'Catégories', shortDesc: 'Thèmes & volumes', icon: <FolderKanban className="h-4 w-4" /> },
+  { id: 'history', label: 'Historique', shortDesc: 'Parties terminées', icon: <History className="h-4 w-4" /> },
+  { id: 'reports', label: 'Signalements', shortDesc: 'Questions & bugs', icon: <Flag className="h-4 w-4" /> },
 ];
 
 const TAB_TITLES: Record<AdminTab, string> = {
@@ -80,7 +98,27 @@ export function AdminDashboardWorkspace() {
   const authenticatedRef = useRef(false);
   authenticatedRef.current = authenticated;
 
-  const [activeTab, setActiveTab] = useState<AdminTab>('overview');
+  const [activeTab, setActiveTabState] = useState<AdminTab>(() => readInitialTab());
+  const setActiveTab = useCallback((next: AdminTab) => {
+    setActiveTabState(next);
+    if (typeof window !== 'undefined') {
+      const nextHash = `#${next}`;
+      if (window.location.hash !== nextHash) {
+        window.history.replaceState(null, '', nextHash);
+      }
+      window.scrollTo({ top: 0, behavior: 'auto' });
+    }
+  }, []);
+
+  useEffect(() => {
+    const onHashChange = () => {
+      const next = readInitialTab();
+      setActiveTabState(next);
+    };
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, []);
+
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [discreetMode, setDiscreetMode] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -90,6 +128,8 @@ export function AdminDashboardWorkspace() {
   const [clockOffsetMs, setClockOffsetMs] = useState(0);
 
   const [overview, setOverview] = useState<AdminOverviewData | null>(null);
+  const [overviewLoading, setOverviewLoading] = useState(false);
+  const [overviewError, setOverviewError] = useState<string | null>(null);
   const [roomsSnapshot, setRoomsSnapshot] = useState<AdminRoomsSnapshot | null>(null);
   const [events, setEvents] = useState<AdminActivityEvent[]>([]);
   const [selectedRoomCode, setSelectedRoomCode] = useState<string | null>(null);
@@ -216,7 +256,10 @@ export function AdminDashboardWorkspace() {
   );
 
   const loadOverview = useCallback(async () => {
+    setOverviewLoading(true);
+    setOverviewError(null);
     const res = await adminFetch<AdminOverviewData>('/api/admin/overview');
+    setOverviewLoading(false);
     if (res.ok) {
       setOverview(res.data);
       setClockOffsetMs(res.data.serverTime - Date.now());
@@ -231,6 +274,8 @@ export function AdminDashboardWorkspace() {
             },
       );
       setEvents((prev) => (prev.length > 0 ? prev : res.data.recentEvents ?? []));
+    } else if (res.status !== 401 && res.status !== 0) {
+      setOverviewError(res.error);
     }
   }, [adminFetch]);
 
@@ -617,7 +662,7 @@ export function AdminDashboardWorkspace() {
         </button>
       </div>
 
-      <nav className="flex-1 space-y-0.5 px-2.5" aria-label="Navigation administrateur">
+      <nav className="flex-1 space-y-1 px-2.5" aria-label="Navigation administrateur">
         {NAV_ITEMS.map((item) => {
           const active = activeTab === item.id;
           return (
@@ -628,7 +673,8 @@ export function AdminDashboardWorkspace() {
                 setActiveTab(item.id);
                 setMobileNavOpen(false);
               }}
-              className={`relative flex w-full items-center justify-between gap-2.5 rounded-lg px-3 py-2 text-[13px] font-medium transition-colors cursor-pointer ${
+              aria-current={active ? 'page' : undefined}
+              className={`group relative flex w-full items-center justify-between gap-2.5 rounded-lg px-3 py-2.5 text-[13px] font-medium transition-colors cursor-pointer ${
                 active ? 'text-white' : 'text-slate-400 hover:bg-white/[0.04] hover:text-slate-200'
               }`}
             >
@@ -636,22 +682,35 @@ export function AdminDashboardWorkspace() {
                 <motion.span
                   layoutId="admin-sidebar-active"
                   transition={SPRING_SNAPPY}
-                  className="absolute inset-0 rounded-lg border border-white/[0.10] bg-white/[0.08]"
-                />
+                  className="absolute inset-0 rounded-lg border border-amber-400/20 bg-white/[0.07]"
+                >
+                  <span className="absolute bottom-2 left-0 top-2 w-[2.5px] rounded-r bg-amber-400" />
+                </motion.span>
               )}
-              <span className="relative z-10 inline-flex items-center gap-2.5">
-                <span className={active ? 'text-amber-400' : 'text-slate-500'}>{item.icon}</span>
-                {item.label}
+              <span className="relative z-10 inline-flex items-center gap-2.5 min-w-0">
+                <motion.span
+                  animate={active ? { scale: 1.08, rotate: 0 } : { scale: 1, rotate: 0 }}
+                  whileHover={{ scale: 1.12, rotate: -6 }}
+                  transition={SPRING_PLAYFUL}
+                  className={`shrink-0 ${
+                    active ? 'text-amber-400' : 'text-slate-500 group-hover:text-slate-300'
+                  }`}
+                >
+                  {item.icon}
+                </motion.span>
+                <span className="truncate">{item.label}</span>
               </span>
               {item.id === 'live' && liveActiveCount > 0 && (
-                <span className="relative z-10 font-mono text-xs font-semibold text-emerald-400 tabular-nums">
-                  {liveActiveCount}
-                </span>
+                <AnimatedBadgeCount
+                  value={liveActiveCount}
+                  className="relative z-10 rounded-md border border-emerald-400/25 bg-emerald-500/12 px-1.5 py-0.5 text-[11px] text-emerald-300"
+                />
               )}
               {item.id === 'reports' && openReportsCount > 0 && (
-                <span className="relative z-10 font-mono text-xs font-semibold text-rose-400 tabular-nums">
-                  {openReportsCount}
-                </span>
+                <AnimatedBadgeCount
+                  value={openReportsCount}
+                  className="relative z-10 rounded-md border border-rose-400/25 bg-rose-500/12 px-1.5 py-0.5 text-[11px] text-rose-300"
+                />
               )}
             </button>
           );
@@ -661,9 +720,9 @@ export function AdminDashboardWorkspace() {
       <div className="space-y-1 border-t border-white/[0.08] p-3 text-xs">
         <div className="flex items-center gap-2 px-2.5 py-1.5 text-[11px] text-slate-400">
           <span
-            className={`h-1.5 w-1.5 rounded-full ${
+            className={`h-1.5 w-1.5 shrink-0 rounded-full ${
               socketStatus === 'connected'
-                ? 'bg-emerald-400 animate-pulse'
+                ? 'bg-emerald-400'
                 : 'bg-amber-400'
             }`}
           />
@@ -737,7 +796,20 @@ export function AdminDashboardWorkspace() {
 
         {/* Main Column */}
         <div className="flex min-w-0 flex-1 flex-col">
-          <header className="sticky top-0 z-30 flex h-14 items-center justify-between gap-3 border-b border-white/[0.08] bg-[#090C15]/95 px-4 sm:px-6">
+          <header className="sticky top-0 z-30 flex h-14 items-center justify-between gap-3 border-b border-white/[0.08] bg-[#090C15] px-4 sm:px-6">
+            {/* Subtle top hairline refresh indicator */}
+            <AnimatePresence>
+              {overviewLoading && (
+                <motion.div
+                  initial={{ scaleX: 0, opacity: 0.9 }}
+                  animate={{ scaleX: 0.72, opacity: 1 }}
+                  exit={{ scaleX: 1, opacity: 0 }}
+                  transition={{ duration: 0.35, ease: EASE_OUT_EXPO }}
+                  className="pointer-events-none absolute bottom-0 left-0 right-0 h-[2px] origin-left bg-amber-400/80"
+                />
+              )}
+            </AnimatePresence>
+
             <div className="flex min-w-0 items-center gap-2.5">
               <button
                 type="button"
@@ -747,57 +819,74 @@ export function AdminDashboardWorkspace() {
               >
                 <Menu className="h-4 w-4" />
               </button>
-              <h1 className="truncate font-display text-base font-bold tracking-tight text-white sm:text-lg">
-                {TAB_TITLES[activeTab]}
-              </h1>
-              {discreetMode && (
-                <span className="hidden text-xs font-medium text-[#A970FF] sm:inline">
-                  · Discret
+              <div className="flex min-w-0 items-baseline gap-2">
+                <span className="hidden text-xs font-medium text-slate-500 sm:inline">
+                  Atelier /
                 </span>
-              )}
+                <motion.h1
+                  key={activeTab}
+                  initial={{ opacity: 0, y: 4 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.2, ease: EASE_OUT_EXPO }}
+                  className="truncate font-display text-base font-bold tracking-tight text-white sm:text-lg"
+                >
+                  {TAB_TITLES[activeTab]}
+                </motion.h1>
+                {discreetMode && (
+                  <span className="hidden text-xs font-medium text-[#A970FF] sm:inline">
+                    · Discret
+                  </span>
+                )}
+              </div>
             </div>
 
             <div className="flex items-center gap-2 shrink-0">
               <button
                 type="button"
                 onClick={() => setPaletteOpen(true)}
-                className="rounded-lg border border-white/[0.08] bg-[#0F1422] p-1.5 text-slate-300 hover:border-white/[0.16] hover:text-white lg:hidden cursor-pointer"
+                className="inline-flex h-8 items-center gap-2 rounded-lg border border-white/[0.08] bg-[#0F1422] px-2.5 text-xs text-slate-400 transition-colors hover:border-white/[0.16] hover:text-white cursor-pointer"
                 aria-label="Recherche rapide"
               >
-                <Search className="h-4 w-4" />
+                <Search className="h-3.5 w-3.5" />
+                <span className="hidden md:inline font-mono text-[10px] text-slate-500">⌘K</span>
               </button>
 
               {activeTab !== 'questions' && (
-                <button
+                <motion.button
                   type="button"
+                  whileTap={{ scale: 0.97 }}
                   onClick={openNewQuestion}
-                  className="launch-btn-amber inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold text-slate-950 whitespace-nowrap cursor-pointer"
+                  className="launch-btn-amber inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold text-[#090D16] whitespace-nowrap cursor-pointer"
                 >
                   <Plus className="h-3.5 w-3.5" />
                   <span className="hidden sm:inline">Nouvelle question</span>
                   <span className="sm:hidden">Créer</span>
-                </button>
+                </motion.button>
               )}
             </div>
           </header>
 
           <main className="mx-auto w-full max-w-[1380px] flex-1 px-4 py-5 sm:px-6">
-            <AnimatePresence mode="wait" initial={false}>
+            <AdminTabErrorBoundary
+              resetKey={activeTab}
+              onGoOverview={() => setActiveTab('overview')}
+            >
               <motion.div
                 key={activeTab}
-                initial={{ opacity: 0, y: 8 }}
+                initial={{ opacity: 0, y: 10 }}
                 animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -4 }}
-                transition={{ duration: 0.2, ease: EASE_OUT_EXPO }}
+                transition={{ duration: 0.24, ease: EASE_OUT_EXPO }}
               >
                 {activeTab === 'overview' && (
                   <AdminOverviewTab
                     overview={overview}
+                    overviewError={overviewError}
                     roomsSnapshot={roomsSnapshot}
                     events={events}
                     clockOffsetMs={clockOffsetMs}
                     discreetMode={discreetMode}
                     refreshingDeezer={refreshingDeezer}
+                    onRetryOverview={() => void loadOverview()}
                     onNavigate={setActiveTab}
                     onOpenRoom={openRoom}
                     onFilterQuestions={filterQuestionsFromOverview}
@@ -890,7 +979,7 @@ export function AdminDashboardWorkspace() {
                   />
                 )}
               </motion.div>
-            </AnimatePresence>
+            </AdminTabErrorBoundary>
           </main>
         </div>
 

@@ -121,19 +121,28 @@ export function AdminCategoriesTab({
                 {group.items.map((item, idx) => {
                   const pct = Math.round(item.ratio * 100);
                   return (
-                    <button
+                    <motion.button
                       key={item.category}
                       type="button"
+                      initial={{ opacity: 0, y: 8 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      transition={{ duration: 0.22, delay: Math.min(idx * 0.02, 0.22), ease: EASE_OUT_EXPO }}
+                      whileHover="hover"
+                      whileTap={{ scale: 0.99 }}
                       onClick={() => onOpenCategory(item.category)}
-                      className={`group flex w-full flex-col justify-between gap-3 p-4 text-left transition-colors hover:bg-white/[0.025] md:border-b md:border-white/[0.06] cursor-pointer ${
+                      className={`group flex w-full flex-col justify-between gap-3 p-4 text-left transition-colors hover:bg-white/[0.03] md:border-b md:border-white/[0.06] cursor-pointer ${
                         idx % 2 === 0 ? 'md:border-r' : ''
                       }`}
                     >
                       <div className="flex items-start justify-between gap-3">
                         <div className="flex min-w-0 flex-1 items-center gap-3">
-                          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-white/[0.08] bg-[#0B0F1A]">
+                          <motion.div
+                            variants={{ hover: { rotate: -6, scale: 1.07 } }}
+                            transition={{ type: 'spring', stiffness: 440, damping: 20 }}
+                            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-white/[0.08] bg-[#0B0F1A]"
+                          >
                             <CategoryIllustration category={item.category} className="h-6 w-6" />
-                          </div>
+                          </motion.div>
                           <div className="min-w-0">
                             <div className="flex items-center gap-1.5">
                               <span className="truncate text-sm font-semibold text-white group-hover:text-amber-300 transition-colors">
@@ -168,7 +177,7 @@ export function AdminCategoriesTab({
                           className="h-full origin-left bg-[#A970FF]/80"
                         />
                       </div>
-                    </button>
+                    </motion.button>
                   );
                 })}
               </div>

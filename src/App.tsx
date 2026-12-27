@@ -3,8 +3,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { RefreshCw, X } from 'lucide-react';
-import { motion } from 'motion/react';
+import { Megaphone, RefreshCw, X } from 'lucide-react';
+import { AnimatePresence, motion } from 'motion/react';
 import { type ComponentType, lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { io, Socket } from 'socket.io-client';
 import { ArcadeBackdrop } from './components/ArcadeBackdrop.tsx';
@@ -15,6 +15,7 @@ import { LobbyView } from './components/LobbyView.tsx';
 import { ReportModal } from './components/ReportModal.tsx';
 import type { ReportQuestionContext } from './components/ReportModal.tsx';
 import type {
+  AdminAnnouncementPayload,
   ChatMessage,
   FutHintRevealAck,
   FutRevealKey,
@@ -224,6 +225,8 @@ function QuizClientApp() {
 
   const [updateAvailable, setUpdateAvailable] = useState(false);
   const [updateBannerDismissed, setUpdateBannerDismissed] = useState(false);
+  const [adminAnnouncement, setAdminAnnouncement] = useState<AdminAnnouncementPayload | null>(null);
+  const adminBannerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const lastFlashedQuestionIdRef = useRef<string | null>(null);
   const flashTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -361,6 +364,7 @@ function QuizClientApp() {
   useEffect(() => {
     return () => {
       if (flashTimerRef.current) clearTimeout(flashTimerRef.current);
+      if (adminBannerTimerRef.current) clearTimeout(adminBannerTimerRef.current);
     };
   }, []);
 
@@ -398,6 +402,13 @@ function QuizClientApp() {
         }
       } catch {
         // ignore storage errors
+      }
+    });
+
+    socket.on('connect_error', (err: Error) => {
+      if (err?.message?.startsWith('IP_BANNED:')) {
+        const detail = err.message.slice('IP_BANNED:'.length).trim();
+        setError(detail || 'Votre adresse IP a été bannie de Le Quiz.');
       }
     });
 
@@ -594,6 +605,13 @@ function QuizClientApp() {
               : prev.questionStartedAt,
           questionEndsAt:
             delta.questionEndsAt !== undefined ? delta.questionEndsAt : prev.questionEndsAt,
+          paused: delta.paused !== undefined ? delta.paused : prev.paused,
+          pausedRemainingMs:
+            delta.pausedRemainingMs !== undefined
+              ? delta.pausedRemainingMs
+              : prev.pausedRemainingMs,
+          locked: delta.locked !== undefined ? delta.locked : prev.locked,
+          chatLocked: delta.chatLocked !== undefined ? delta.chatLocked : prev.chatLocked,
           currentQuestion: nextCurrentQuestion,
           canSkipQuestion:
             delta.canSkipQuestion !== undefined ? delta.canSkipQuestion : prev.canSkipQuestion,
@@ -835,6 +853,19 @@ function QuizClientApp() {
         if (fresh.length === 0) return prev;
         return { ...prev, chat: [...chat, ...fresh].slice(-80) };
       });
+    });
+
+    socket.on('chat:cleared', () => {
+      setRoom((prev) => (prev ? { ...prev, chat: [] } : prev));
+    });
+
+    socket.on('admin:announcement', (payload: AdminAnnouncementPayload) => {
+      if (!payload?.text) return;
+      setAdminAnnouncement(payload);
+      if (adminBannerTimerRef.current) clearTimeout(adminBannerTimerRef.current);
+      adminBannerTimerRef.current = setTimeout(() => {
+        setAdminAnnouncement((cur) => (cur?.id === payload.id ? null : cur));
+      }, 9000);
     });
 
     socket.on('room:kicked', ({ reason }: { reason?: string }) => {
@@ -1450,11 +1481,54 @@ function QuizClientApp() {
         </div>
       </footer>
 
+      <AnimatePresence>
+        {adminAnnouncement && (
+          <motion.div
+            key={adminAnnouncement.id}
+            initial={{ opacity: 0, y: -24, scale: 0.94 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: -18, scale: 0.95 }}
+            transition={{ type: 'spring', stiffness: 420, damping: 28 }}
+            role="alert"
+            className="fixed left-1/2 top-4 z-[80] w-[min(92vw,540px)] -translate-x-1/2 overflow-hidden rounded-2xl border border-amber-400/55 bg-[#19150E]/95 px-4 py-3.5 shadow-[0_18px_50px_rgba(0,0,0,0.65)] backdrop-blur-md"
+          >
+            <span
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-y-0 left-0 w-1.5 bg-amber-400"
+            />
+            <div className="flex items-start gap-3 pl-1">
+              <span className="mt-0.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-amber-400 text-[#090D16]">
+                <Megaphone className="h-4 w-4" />
+              </span>
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-2">
+                  <span className="font-mono text-[11px] font-extrabold uppercase tracking-wider text-amber-300">
+                    {adminAnnouncement.global ? 'Annonce globale · Admin' : 'Annonce Admin'}
+                  </span>
+                </div>
+                <p className="mt-0.5 break-words text-sm font-semibold leading-snug text-white">
+                  {adminAnnouncement.text}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAdminAnnouncement(null)}
+                aria-label="Fermer l’annonce"
+                className="rounded-lg p-1 text-amber-200/70 transition-colors hover:bg-white/[0.08] hover:text-white cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
       <ReportModal
         open={reportModal.open}
         type={reportModal.type}
         streamerMode={isStreamerMode}
         roomCode={room?.code}
+        gamePhase={room?.phase}
         reporterNickname={me?.nickname}
         question={reportModal.question}
         onClose={() => setReportModal((prev) => ({ ...prev, open: false }))}

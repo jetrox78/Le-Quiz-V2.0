@@ -3,6 +3,8 @@ import type {
   AnswerMode,
   FreeTextTolerance,
   GameHistoryRecord,
+  IpBanRecord,
+  KickedPlayerRecord,
   MediaType,
   OrderItemKind,
   QuestionDifficulty,
@@ -59,6 +61,11 @@ export interface AdminRoomSummary {
   countdownEndsAt: number | null;
   questionStartedAt: number | null;
   questionEndsAt: number | null;
+  paused?: boolean;
+  pausedRemainingMs?: number | null;
+  locked?: boolean;
+  chatLocked?: boolean;
+  kickedCount?: number;
   currentCategory?: string;
   currentPrompt?: string;
   currentAnswerMode?: AnswerMode;
@@ -95,12 +102,14 @@ export interface AdminRoomsSnapshot {
   rooms: AdminRoomSummary[];
   summary: AdminRoomsSummaryCounts;
   connectedAdminConsoles: number;
+  activeIpBansCount?: number;
 }
 
 export interface AdminRoomPlayerDetail {
   id: string;
   nickname: string;
   twitchLogin?: string;
+  ip?: string;
   isHost: boolean;
   isBot: boolean;
   isTwitchViewer: boolean;
@@ -120,12 +129,15 @@ export interface AdminRoomChatItem {
   timestamp: number;
   system: boolean;
   isHost: boolean;
+  isAdmin?: boolean;
+  fromTwitch?: boolean;
 }
 
 export interface AdminRoomDetail {
   serverTime: number;
   room: AdminRoomSummary;
   players: AdminRoomPlayerDetail[];
+  kickedPlayers?: KickedPlayerRecord[];
   chat: AdminRoomChatItem[];
   settings: {
     questionCount: number;
@@ -139,6 +151,10 @@ export interface AdminRoomDetail {
     selectedDifficulties?: QuestionDifficulty[];
     selectedCategories: string[];
   };
+}
+
+export interface AdminIpBansResponse {
+  items: IpBanRecord[];
 }
 
 export interface AdminActivityEvent {

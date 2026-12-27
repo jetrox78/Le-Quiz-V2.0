@@ -40,6 +40,7 @@ import {
   buildAmbiguousAnswerWords,
   isFreeAnswerMatch,
 } from './server/freeAnswerMatcher.ts';
+import { parseUserAgent } from './src/utils/clientDiagnostics.ts';
 import {
   adminBulkToggleQuestionsRavusInPostgres,
   adminCreateQuestionInPostgres,
@@ -61,11 +62,13 @@ import {
   getDeezerRavusIdSet,
   getGameHistoryRecordById,
   getOpenReportsSummary,
+  deleteIpBan,
   initAdminSchema,
   initDeezerRavusIds,
   isValidAdminToken,
   listChannelWinnerHistory,
   listGameHistoryRecords,
+  listIpBans,
   listReportRecords,
   markGameHistoryAutoRavusReverted,
   migrateFootballClubsQuestionsInPostgres,
@@ -73,6 +76,7 @@ import {
   revokeAdminToken,
   saveGameHistoryRecord,
   updateReportRecord,
+  upsertIpBan,
   seedDefaultCountryShapeQuestionsIfNeeded,
   seedDefaultFranceMapQuestionsIfNeeded,
   seedDefaultFutCardQuestionsIfNeeded,
@@ -173,8 +177,10 @@ import {
 import type {
   BugReportCategory,
   QuestionReportReason,
+  ReportClientMeta,
   ReportStatus,
   ReportType,
+  AdminAnnouncementPayload,
   ChatMessage,
   FastestResponderInfo,
   FreeTextTolerance,
@@ -182,6 +188,8 @@ import type {
   FutRevealKey,
   GameHistoryPlayerEntry,
   GameHistoryRecord,
+  IpBanRecord,
+  KickedPlayerRecord,
   LobbyPresencePayload,
   MapPinCoords,
   OrderRevealResult,
@@ -380,6 +388,7 @@ interface PlayerSubmission {
 
 interface InternalPlayer extends PlayerInfo {
   socketId: string | null;
+  ip?: string;
   isBot?: boolean;
   isTwitchViewer?: boolean;
   pendingFreeDraft?: { questionId: string; text: string };
@@ -407,6 +416,13 @@ interface InternalRoom {
   settings: RoomSettings;
   players: Map<string, InternalPlayer>;
   chat: ChatMessage[];
+  locked?: boolean;
+  chatLocked?: boolean;
+  paused?: boolean;
+  pausedRemainingMs?: number | null;
+  kickedPlayers?: Map<string, KickedPlayerRecord>;
+  kickedIps?: Set<string>;
+  kickedNicknames?: Set<string>;
   customQuestions: QuizQuestion[];
   sessionBlindtestQuestions?: QuizQuestion[];
   sessionBlindtestVersion?: number;
@@ -1335,6 +1351,9 @@ function buildRoomState(
     countdownEndsAt: room.countdownEndsAt,
     questionStartedAt: room.questionStartedAt,
     questionEndsAt: room.questionEndsAt,
+    ...(room.paused ? { paused: true, pausedRemainingMs: room.pausedRemainingMs ?? 0 } : { paused: false, pausedRemainingMs: null }),
+    ...(room.locked ? { locked: true } : { locked: false }),
+    ...(room.chatLocked ? { chatLocked: true } : { chatLocked: false }),
     reveal: room.phase === 'REVEAL' ? room.reveal : null,
     serverTime: Date.now(),
   };
@@ -1867,9 +1886,124 @@ async function startServer() {
     return false;
   };
 
-  io.use((_socket, next) => {
+  // --- Fast O(1) IP Ban cache & helpers ---
+  const activeIpBansByIp = new Map<string, IpBanRecord>();
+
+  function normalizeClientIp(raw: string | string[] | undefined | null): string | null {
+    if (!raw) return null;
+    const first = Array.isArray(raw) ? raw[0] : raw.split(',')[0];
+    if (!first) return null;
+    let ip = first.trim();
+    if (!ip) return null;
+    if (ip.toLowerCase().startsWith('::ffff:')) {
+      ip = ip.slice(7);
+    }
+    if (/^\d{1,3}(?:\.\d{1,3}){3}:\d+$/.test(ip)) {
+      ip = ip.replace(/:\d+$/, '');
+    }
+    if (ip.length > 64 || !/^[0-9a-fA-F.:]+$/.test(ip)) {
+      return null;
+    }
+    return ip.toLowerCase();
+  }
+
+  function isLoopbackIp(ip: string | null | undefined): boolean {
+    if (!ip) return true;
+    return ip === '127.0.0.1' || ip === '::1' || ip === '0.0.0.0';
+  }
+
+  function getRequestClientIp(req: express.Request): string | null {
+    return (
+      normalizeClientIp(req.headers['cf-connecting-ip']) ||
+      normalizeClientIp(req.headers['x-forwarded-for']) ||
+      normalizeClientIp(req.ip) ||
+      normalizeClientIp(req.socket?.remoteAddress)
+    );
+  }
+
+  function getSocketClientIp(socket: { handshake: { headers: Record<string, unknown>; address?: string } }): string | null {
+    const h = socket.handshake.headers;
+    return (
+      normalizeClientIp(h['cf-connecting-ip'] as string | string[] | undefined) ||
+      normalizeClientIp(h['x-forwarded-for'] as string | string[] | undefined) ||
+      normalizeClientIp(socket.handshake.address)
+    );
+  }
+
+  function getActiveIpBan(ip: string | null | undefined): IpBanRecord | null {
+    if (!ip) return null;
+    const ban = activeIpBansByIp.get(ip);
+    if (!ban) return null;
+    if (ban.expiresAt && ban.expiresAt <= Date.now()) {
+      activeIpBansByIp.delete(ip);
+      return null;
+    }
+    return ban;
+  }
+
+  function escapeHtml(raw: string): string {
+    return raw
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function renderBannedHtml(ban: IpBanRecord): string {
+    const reason = ban.reason ? escapeHtml(ban.reason) : 'Non-respect du règlement.';
+    const expiryText = ban.expiresAt
+      ? `Fin du bannissement : ${escapeHtml(new Date(ban.expiresAt).toLocaleString('fr-FR'))}`
+      : 'Bannissement permanent';
+    return `<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Accès suspendu — Le Quiz</title>
+  <style>
+    body { margin:0; min-height:100vh; display:flex; align-items:center; justify-content:center; background:#090C15; color:#F1F5F9; font-family:system-ui,-apple-system,sans-serif; padding:24px; }
+    .card { max-width:440px; width:100%; background:#0F1422; border:1px solid rgba(244,63,94,.28); border-radius:16px; padding:28px; text-align:center; }
+    h1 { margin:0 0 8px; font-size:20px; color:#FDA4AF; }
+    p { margin:8px 0; font-size:14px; line-height:1.5; color:#94A3B8; }
+    .reason { margin-top:16px; padding:12px; border-radius:10px; background:#090C15; border:1px solid rgba(255,255,255,.08); color:#E2E8F0; font-size:13px; }
+    .meta { margin-top:14px; font-size:12px; color:#64748B; font-family:ui-monospace,monospace; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>Accès suspendu</h1>
+    <p>Votre adresse IP a été bannie de Le Quiz par un administrateur.</p>
+    <div class="reason"><strong>Motif :</strong> ${reason}</div>
+    <div class="meta">${expiryText}</div>
+  </div>
+</body>
+</html>`;
+  }
+
+  async function refreshIpBanCache() {
+    try {
+      const list = await listIpBans();
+      activeIpBansByIp.clear();
+      for (const b of list) {
+        activeIpBansByIp.set(b.ip.toLowerCase(), b);
+      }
+    } catch (err) {
+      console.warn('[moderation] Could not hydrate IP bans cache:', err);
+    }
+  }
+  void refreshIpBanCache();
+
+  io.use((socket, next) => {
     if (isMaintenanceModeEnabled()) {
       next(new Error('MAINTENANCE_MODE'));
+      return;
+    }
+    const clientIp = getSocketClientIp(socket);
+    const ban = getActiveIpBan(clientIp);
+    if (ban) {
+      const reason = ban.reason || 'Votre adresse IP a été bannie de Le Quiz.';
+      next(new Error(`IP_BANNED:${reason}`));
       return;
     }
     next();
@@ -1877,6 +2011,35 @@ async function startServer() {
 
   app.use(express.json({ limit: '5mb' }));
   app.use(cookieParser());
+  app.use((req, res, next) => {
+    // Allow health, admin routes, and static assets so admins can still manage bans
+    const lower = req.path.toLowerCase();
+    const isAdminExempt =
+      lower === '/api/health' ||
+      lower === '/api/version' ||
+      lower.startsWith('/api/admin/') ||
+      lower.startsWith('/admin') ||
+      /\.(?:js|mjs|css|map|svg|png|jpe?g|webp|ico|woff2?|ttf|otf|webmanifest)$/.test(lower);
+    if (!isAdminExempt) {
+      const ban = getActiveIpBan(getRequestClientIp(req));
+      if (ban) {
+        res.setHeader('Cache-Control', 'no-store');
+        if (lower.startsWith('/api/') || lower.startsWith('/socket.io/')) {
+          res.status(403).json({
+            error: ban.reason
+              ? `Votre adresse IP est bannie du site (${ban.reason}).`
+              : 'Votre adresse IP est bannie du site.',
+            banned: true,
+            expiresAt: ban.expiresAt ?? null,
+          });
+          return;
+        }
+        res.status(403).type('html').send(renderBannedHtml(ban));
+        return;
+      }
+    }
+    next();
+  });
   app.use((req, res, next) => {
     if (!isMaintenanceModeEnabled()) {
       next();
@@ -2373,6 +2536,11 @@ async function startServer() {
       countdownEndsAt: room.countdownEndsAt,
       questionStartedAt: room.questionStartedAt,
       questionEndsAt: room.questionEndsAt,
+      paused: Boolean(room.paused),
+      pausedRemainingMs: room.paused ? (room.pausedRemainingMs ?? 0) : null,
+      locked: Boolean(room.locked),
+      chatLocked: Boolean(room.chatLocked),
+      kickedCount: room.kickedPlayers?.size ?? 0,
       currentCategory: activeQ?.category,
       currentPrompt: activeQ?.prompt,
       currentAnswerMode: activeQ?.answerMode,
@@ -2441,11 +2609,22 @@ async function startServer() {
       }
     }
 
+    let activeIpBansCount = 0;
+    const nowTs = Date.now();
+    for (const [k, ban] of activeIpBansByIp.entries()) {
+      if (ban.expiresAt && ban.expiresAt <= nowTs) {
+        activeIpBansByIp.delete(k);
+      } else {
+        activeIpBansCount += 1;
+      }
+    }
+
     return {
-      serverTime: Date.now(),
+      serverTime: nowTs,
       rooms: list,
       summary,
       connectedAdminConsoles: adminNsp.sockets.size,
+      activeIpBansCount,
     };
   }
 
@@ -2456,6 +2635,7 @@ async function startServer() {
       id: p.id,
       nickname: p.nickname,
       twitchLogin: p.twitchLogin,
+      ...(p.ip ? { ip: p.ip } : {}),
       isHost: Boolean(p.isHost),
       isBot: Boolean(p.isBot),
       isTwitchViewer: Boolean(p.isTwitchViewer),
@@ -2467,18 +2647,24 @@ async function startServer() {
       lastAnswerCorrect: p.lastAnswerCorrect,
       rank: idx + 1,
     }));
-    const chat = room.chat.slice(-25).map((m) => ({
+    const chat = room.chat.slice(-40).map((m) => ({
       id: m.id,
       nickname: m.nickname,
       text: m.text,
       timestamp: m.timestamp,
       system: Boolean(m.system),
       isHost: Boolean(m.isHost),
+      isAdmin: Boolean(m.isAdmin),
+      fromTwitch: Boolean(m.fromTwitch),
     }));
+    const kickedPlayers = room.kickedPlayers
+      ? Array.from(room.kickedPlayers.values()).sort((a, b) => b.kickedAt - a.kickedAt)
+      : [];
     return {
       serverTime: Date.now(),
       room: base,
       players,
+      kickedPlayers,
       chat,
       settings: {
         questionCount: room.settings.questionCount,
@@ -2894,7 +3080,20 @@ async function startServer() {
   });
 
   const ADMIN_ROOM_CODE_RE = /^[A-Z0-9]{2,12}$/;
-  const ADMIN_ALLOWED_ROOM_ACTIONS = new Set(['skip', 'reveal', 'next', 'close', 'reset-test']);
+  const ADMIN_ALLOWED_ROOM_ACTIONS = new Set([
+    'skip',
+    'reveal',
+    'next',
+    'pause',
+    'resume',
+    'extend-time',
+    'reduce-time',
+    'toggle-lock',
+    'toggle-chat-lock',
+    'clear-chat',
+    'close',
+    'reset-test',
+  ]);
   const ADMIN_BROADCAST_COOLDOWN_MS = 2000;
 
   function sanitizeAdminAnnouncement(raw: unknown): string | null {
@@ -3035,7 +3234,7 @@ async function startServer() {
         (p) => !p.isBot && !p.isTwitchViewer && p.connected,
       );
       if (!hasHuman) continue;
-      appendSystemChat(room, `Annonce : ${cleanMsg}`);
+      appendAdminChat(room, cleanMsg, { global: true });
       sentRoomsCount += 1;
     }
     pushAdminEvent('admin', 'Annonce globale envoyée', `${sentRoomsCount} salon(s) actif(s)`);
@@ -3093,8 +3292,8 @@ async function startServer() {
       res.status(400).json({ error: 'Message invalide (1 à 240 caractères requis).' });
       return;
     }
-    appendSystemChat(room, `Annonce : ${cleanMsg}`);
-    pushAdminEvent('admin', 'Message envoyé', cleanMsg.slice(0, 60), room.code);
+    appendAdminChat(room, cleanMsg);
+    pushAdminEvent('admin', 'Message admin envoyé', cleanMsg.slice(0, 60), room.code);
     res.json({ ok: true });
   });
 
@@ -3126,6 +3325,8 @@ async function startServer() {
         res.status(400).json({ error: 'Aucune question active à remplacer.' });
         return;
       }
+      room.paused = false;
+      room.pausedRemainingMs = null;
       room.usedQuestionIds.add(skipped.id);
       const replacement = pickReplacementQuestion(room, skipped);
       if (!replacement) {
@@ -3134,7 +3335,7 @@ async function startServer() {
       }
       room.deck[room.currentQuestionIndex] = replacement;
       room.usedQuestionIds.add(replacement.id);
-      appendSystemChat(room, 'Un administrateur a remplacé cette question.');
+      appendAdminChat(room, 'Un administrateur a remplacé cette question.');
       startQuestion(room, room.currentQuestionIndex);
       pushAdminEvent('admin', 'Question remplacée', undefined, room.code);
     } else if (action === 'reveal') {
@@ -3142,6 +3343,8 @@ async function startServer() {
         res.status(400).json({ error: 'Aucune question en cours à révéler.' });
         return;
       }
+      room.paused = false;
+      room.pausedRemainingMs = null;
       finishQuestion(room);
       pushAdminEvent('admin', 'Réponse révélée', undefined, room.code);
     } else if (action === 'next') {
@@ -3149,8 +3352,131 @@ async function startServer() {
         res.status(400).json({ error: 'Action disponible uniquement pendant la révélation.' });
         return;
       }
+      room.paused = false;
+      room.pausedRemainingMs = null;
       startQuestion(room, room.currentQuestionIndex + 1);
       pushAdminEvent('admin', 'Question suivante déclenchée', undefined, room.code);
+    } else if (action === 'pause') {
+      if (room.phase !== 'QUESTION' || room.paused) {
+        res.status(400).json({ error: 'Impossible de mettre en pause actuellement.' });
+        return;
+      }
+      const now = Date.now();
+      const remaining = Math.max(1000, (room.questionEndsAt ?? now) - now);
+      clearRoomTimers(room);
+      room.paused = true;
+      room.pausedRemainingMs = remaining;
+      broadcastDelta(room, (prevRev, rev) => ({
+        rev,
+        prevRev,
+        serverTime: now,
+        paused: true,
+        pausedRemainingMs: remaining,
+      }));
+      appendAdminChat(room, 'Partie mise en pause par un administrateur.');
+      pushAdminEvent('admin', 'Partie en pause', `${Math.ceil(remaining / 1000)} s restantes`, room.code);
+    } else if (action === 'resume') {
+      if (room.phase !== 'QUESTION' || !room.paused) {
+        res.status(400).json({ error: 'Cette partie n’est pas en pause.' });
+        return;
+      }
+      const now = Date.now();
+      const remaining = Math.max(1500, room.pausedRemainingMs ?? 10000);
+      room.paused = false;
+      room.pausedRemainingMs = null;
+      room.questionEndsAt = now + remaining;
+      room.questionTimer = setTimeout(() => {
+        finishQuestion(room);
+      }, remaining + 150);
+      broadcastDelta(room, (prevRev, rev) => ({
+        rev,
+        prevRev,
+        serverTime: now,
+        paused: false,
+        pausedRemainingMs: null,
+        questionEndsAt: room.questionEndsAt,
+      }));
+      appendAdminChat(room, 'La partie reprend !');
+      pushAdminEvent('admin', 'Partie reprise', `${Math.ceil(remaining / 1000)} s restantes`, room.code);
+    } else if (action === 'extend-time' || action === 'reduce-time') {
+      if (room.phase !== 'QUESTION') {
+        res.status(400).json({ error: 'Ajustement du chrono disponible uniquement pendant une question.' });
+        return;
+      }
+      const deltaMs = action === 'extend-time' ? 15_000 : -10_000;
+      const now = Date.now();
+      if (room.paused) {
+        const nextRemaining = Math.max(3000, Math.min(180_000, (room.pausedRemainingMs ?? 10000) + deltaMs));
+        room.pausedRemainingMs = nextRemaining;
+        broadcastDelta(room, (prevRev, rev) => ({
+          rev,
+          prevRev,
+          serverTime: now,
+          paused: true,
+          pausedRemainingMs: nextRemaining,
+        }));
+      } else {
+        const currentRemaining = Math.max(0, (room.questionEndsAt ?? now) - now);
+        const nextRemaining = Math.max(3000, Math.min(180_000, currentRemaining + deltaMs));
+        if (room.questionTimer) {
+          clearTimeout(room.questionTimer);
+          room.questionTimer = undefined;
+        }
+        room.questionEndsAt = now + nextRemaining;
+        room.questionTimer = setTimeout(() => {
+          finishQuestion(room);
+        }, nextRemaining + 150);
+        broadcastDelta(room, (prevRev, rev) => ({
+          rev,
+          prevRev,
+          serverTime: now,
+          questionEndsAt: room.questionEndsAt,
+        }));
+      }
+      appendAdminChat(
+        room,
+        action === 'extend-time'
+          ? '+15 secondes ajoutées par un administrateur.'
+          : '-10 secondes retirées par un administrateur.',
+      );
+      pushAdminEvent('admin', action === 'extend-time' ? 'Chrono +15s' : 'Chrono -10s', undefined, room.code);
+    } else if (action === 'toggle-lock') {
+      room.locked = !room.locked;
+      const now = Date.now();
+      broadcastDelta(room, (prevRev, rev) => ({
+        rev,
+        prevRev,
+        serverTime: now,
+        locked: room.locked,
+      }));
+      appendSystemChat(
+        room,
+        room.locked
+          ? 'Les entrées du salon ont été verrouillées par un administrateur.'
+          : 'Le salon est de nouveau ouvert aux nouveaux joueurs.',
+      );
+      pushAdminEvent('admin', room.locked ? 'Salon verrouillé' : 'Salon déverrouillé', undefined, room.code);
+    } else if (action === 'toggle-chat-lock') {
+      room.chatLocked = !room.chatLocked;
+      const now = Date.now();
+      broadcastDelta(room, (prevRev, rev) => ({
+        rev,
+        prevRev,
+        serverTime: now,
+        chatLocked: room.chatLocked,
+      }));
+      appendAdminChat(
+        room,
+        room.chatLocked
+          ? 'Le chat a été temporairement verrouillé par un administrateur.'
+          : 'Le chat a été réouvert.',
+      );
+      pushAdminEvent('admin', room.chatLocked ? 'Chat verrouillé' : 'Chat réouvert', undefined, room.code);
+    } else if (action === 'clear-chat') {
+      room.chat = [];
+      emitToRoom(room.code, 'chat:cleared', {});
+      appendSystemChat(room, 'Le chat a été effacé par un administrateur.');
+      pushAdminEvent('admin', 'Chat effacé', undefined, room.code);
     } else if (action === 'close') {
       if (room.isTestRoom) {
         res.status(400).json({
@@ -3182,8 +3508,52 @@ async function startServer() {
     }
 
     scheduleAdminRoomsBroadcast(true);
-    res.json({ ok: true });
+    res.json({ ok: true, locked: Boolean(room.locked), chatLocked: Boolean(room.chatLocked), paused: Boolean(room.paused) });
   });
+
+  function kickPlayerFromRoomInternal(
+    room: InternalRoom,
+    target: InternalPlayer,
+    reasonText: string,
+    opts?: { blockRejoin?: boolean; banReasonForEvent?: string },
+  ) {
+    if (target.disconnectTimer) clearTimeout(target.disconnectTimer);
+    if (opts?.blockRejoin !== false) {
+      room.kickedPlayers ??= new Map();
+      room.kickedIps ??= new Set();
+      room.kickedNicknames ??= new Set();
+      room.kickedPlayers.set(target.id, {
+        id: target.id,
+        nickname: target.nickname,
+        ...(target.ip ? { ip: target.ip } : {}),
+        ...(reasonText ? { reason: reasonText } : {}),
+        kickedAt: Date.now(),
+      });
+      room.kickedNicknames.add(target.nickname.toLowerCase());
+      if (target.ip && !isLoopbackIp(target.ip)) {
+        room.kickedIps.add(target.ip.toLowerCase());
+      }
+    }
+    if (target.socketId) {
+      const targetSocket = io.sockets.sockets.get(target.socketId);
+      if (targetSocket) {
+        targetSocket.emit('room:kicked', { reason: reasonText });
+        targetSocket.leave(room.code);
+      }
+    }
+    room.players.delete(target.id);
+    room.submissions.delete(target.id);
+    room.leaderboardDirty = true;
+    promoteNextHostIfNeeded(room);
+    scheduleCleanupIfEmpty(room);
+    if (room.phase === 'LOBBY') {
+      scheduleLobbyPresenceBroadcast(room, { forcePlayers: true });
+    } else if (room.phase === 'QUESTION') {
+      scheduleQuestionProgressBroadcast(room);
+    } else if (room.phase === 'REVEAL' || room.phase === 'FINISHED') {
+      emitRevealOrFinishedPlayersDelta(room);
+    }
+  }
 
   app.post('/api/admin/rooms/:code/kick', requireAdminAuth, (req, res) => {
     if (!checkAdminOrigin(req, res)) return;
@@ -3197,6 +3567,8 @@ async function startServer() {
       res.status(400).json({ error: 'Identifiant joueur invalide.' });
       return;
     }
+    const customReason =
+      typeof req.body?.reason === 'string' ? req.body.reason.trim().slice(0, 160) : '';
     const room = rooms.get(code);
     if (!room) {
       res.status(404).json({ error: 'Salon introuvable.' });
@@ -3208,35 +3580,314 @@ async function startServer() {
       return;
     }
     if (target.isBot) {
-      res.status(400).json({ error: 'Impossible d’exclure un bot.' });
+      res.status(400).json({ error: 'Impossible d’expulser un bot.' });
       return;
     }
 
-    if (target.disconnectTimer) clearTimeout(target.disconnectTimer);
-    if (target.socketId) {
-      const targetSocket = io.sockets.sockets.get(target.socketId);
-      if (targetSocket) {
-        targetSocket.emit('room:kicked', {
-          reason: 'Vous avez été exclu du salon par un administrateur.',
-        });
-        targetSocket.leave(room.code);
+    const reasonText = customReason
+      ? `Vous avez été expulsé de cette partie par un administrateur (${customReason}).`
+      : 'Vous avez été expulsé de cette partie par un administrateur. Vous ne pouvez plus revenir dans ce salon.';
+    kickPlayerFromRoomInternal(room, target, reasonText, { blockRejoin: true });
+    appendAdminChat(
+      room,
+      customReason
+        ? `${target.nickname} a été expulsé de la partie (${customReason}).`
+        : `${target.nickname} a été expulsé de la partie.`,
+    );
+    scheduleAdminRoomsBroadcast(true);
+    pushAdminEvent('admin', 'Joueur expulsé', `${target.nickname}${customReason ? ` · ${customReason}` : ''}`, room.code);
+    res.json({ ok: true });
+  });
+
+  app.post('/api/admin/rooms/:code/unkick', requireAdminAuth, (req, res) => {
+    if (!checkAdminOrigin(req, res)) return;
+    const code = parseAdminRoomCode(req.params.code);
+    if (!code) {
+      res.status(400).json({ error: 'Code de salon invalide.' });
+      return;
+    }
+    const playerId = typeof req.body?.playerId === 'string' ? req.body.playerId.trim() : '';
+    const room = rooms.get(code);
+    if (!room) {
+      res.status(404).json({ error: 'Salon introuvable.' });
+      return;
+    }
+    const record = room.kickedPlayers?.get(playerId);
+    if (!record) {
+      res.status(404).json({ error: 'Entrée d’expulsion introuvable.' });
+      return;
+    }
+    room.kickedPlayers?.delete(playerId);
+    room.kickedNicknames?.delete(record.nickname.toLowerCase());
+    if (record.ip) {
+      room.kickedIps?.delete(record.ip.toLowerCase());
+    }
+    scheduleAdminRoomsBroadcast(true);
+    pushAdminEvent('admin', 'Expulsion levée', record.nickname, room.code);
+    res.json({ ok: true });
+  });
+
+  function resolveBanExpiresAt(durationKey: unknown): number | null {
+    const now = Date.now();
+    if (durationKey === '1h') return now + 60 * 60 * 1000;
+    if (durationKey === '24h') return now + 24 * 60 * 60 * 1000;
+    if (durationKey === '7d') return now + 7 * 24 * 60 * 60 * 1000;
+    return null;
+  }
+
+  function evictBannedIpEverywhere(ip: string, reasonText: string) {
+    const normalized = ip.toLowerCase();
+    for (const room of rooms.values()) {
+      const targets: InternalPlayer[] = [];
+      for (const p of room.players.values()) {
+        if (!p.isBot && !p.isTwitchViewer && p.ip?.toLowerCase() === normalized) {
+          targets.push(p);
+        }
+      }
+      for (const target of targets) {
+        kickPlayerFromRoomInternal(room, target, reasonText, { blockRejoin: true });
+      }
+      if (targets.length > 0) {
+        appendAdminChat(room, `${targets.map((t) => t.nickname).join(', ')} a été banni du site.`);
       }
     }
-    room.players.delete(playerId);
-    room.submissions.delete(playerId);
+    for (const sock of io.sockets.sockets.values()) {
+      const sockIp = getSocketClientIp(sock);
+      if (sockIp === normalized) {
+        sock.emit('room:kicked', { reason: reasonText });
+        sock.disconnect(true);
+      }
+    }
+  }
+
+  app.post('/api/admin/rooms/:code/ban', requireAdminAuth, async (req, res) => {
+    if (!checkAdminOrigin(req, res)) return;
+    const code = parseAdminRoomCode(req.params.code);
+    if (!code) {
+      res.status(400).json({ error: 'Code de salon invalide.' });
+      return;
+    }
+    const playerId = typeof req.body?.playerId === 'string' ? req.body.playerId.trim() : '';
+    const customReason =
+      typeof req.body?.reason === 'string' ? req.body.reason.trim().slice(0, 180) : '';
+    const expiresAt = resolveBanExpiresAt(req.body?.duration);
+    const room = rooms.get(code);
+    if (!room) {
+      res.status(404).json({ error: 'Salon introuvable.' });
+      return;
+    }
+    const target = room.players.get(playerId);
+    if (!target) {
+      res.status(404).json({ error: 'Joueur introuvable dans ce salon.' });
+      return;
+    }
+    if (target.isBot || target.isTwitchViewer) {
+      res.status(400).json({ error: 'Impossible de bannir par IP un bot ou un viewer Twitch.' });
+      return;
+    }
+    const targetIp = normalizeClientIp(target.ip);
+    if (!targetIp) {
+      res.status(400).json({
+        error: 'Adresse IP indisponible pour ce joueur. Utilisez « Expulser » à la place.',
+      });
+      return;
+    }
+    const adminIp = getRequestClientIp(req);
+    if (adminIp && targetIp === adminIp) {
+      res.status(400).json({ error: 'Impossible de bannir votre propre adresse IP.' });
+      return;
+    }
+
+    const record = await upsertIpBan({
+      ip: targetIp,
+      nickname: target.nickname,
+      reason: customReason || 'Comportement inapproprié',
+      roomCode: room.code,
+      expiresAt,
+    });
+    activeIpBansByIp.set(record.ip.toLowerCase(), record);
+
+    const reasonText = customReason
+      ? `Votre adresse IP a été bannie du site (${customReason}).`
+      : 'Votre adresse IP a été bannie du site par un administrateur.';
+    evictBannedIpEverywhere(record.ip, reasonText);
+
+    scheduleAdminRoomsBroadcast(true);
+    pushAdminEvent(
+      'admin',
+      'IP bannie du site',
+      `${target.nickname} (${record.ip})${customReason ? ` · ${customReason}` : ''}`,
+      room.code,
+    );
+    res.json({ ok: true, ban: record });
+  });
+
+  app.post('/api/admin/rooms/:code/adjust-score', requireAdminAuth, (req, res) => {
+    if (!checkAdminOrigin(req, res)) return;
+    const code = parseAdminRoomCode(req.params.code);
+    if (!code) {
+      res.status(400).json({ error: 'Code de salon invalide.' });
+      return;
+    }
+    const playerId = typeof req.body?.playerId === 'string' ? req.body.playerId.trim() : '';
+    const rawDelta = Number(req.body?.delta);
+    if (!Number.isFinite(rawDelta) || Math.trunc(rawDelta) === 0) {
+      res.status(400).json({ error: 'Ajustement de score invalide.' });
+      return;
+    }
+    const delta = Math.max(-500, Math.min(500, Math.trunc(rawDelta)));
+    const room = rooms.get(code);
+    if (!room) {
+      res.status(404).json({ error: 'Salon introuvable.' });
+      return;
+    }
+    const target = room.players.get(playerId);
+    if (!target) {
+      res.status(404).json({ error: 'Joueur introuvable.' });
+      return;
+    }
+    target.score = Math.max(0, target.score + delta);
+    target.lastDelta = delta;
     room.leaderboardDirty = true;
-    appendSystemChat(room, `${target.nickname} a été exclu du salon par un administrateur.`);
-    promoteNextHostIfNeeded(room);
-    scheduleCleanupIfEmpty(room);
+    emitRevealOrFinishedPlayersDelta(room);
     if (room.phase === 'LOBBY') {
       scheduleLobbyPresenceBroadcast(room, { forcePlayers: true });
     } else if (room.phase === 'QUESTION') {
       scheduleQuestionProgressBroadcast(room);
-    } else if (room.phase === 'REVEAL' || room.phase === 'FINISHED') {
-      emitRevealOrFinishedPlayersDelta(room);
+    }
+    if (target.socketId) {
+      const sock = io.sockets.sockets.get(target.socketId);
+      if (sock) {
+        sock.emit('player:me', {
+          mePatch: { score: target.score, lastDelta: delta },
+        });
+      }
     }
     scheduleAdminRoomsBroadcast(true);
-    pushAdminEvent('admin', 'Joueur exclu', target.nickname, room.code);
+    pushAdminEvent(
+      'admin',
+      'Score ajusté',
+      `${target.nickname} (${delta > 0 ? `+${delta}` : delta} pts → ${target.score})`,
+      room.code,
+    );
+    res.json({ ok: true, score: target.score });
+  });
+
+  app.post('/api/admin/rooms/:code/promote-host', requireAdminAuth, (req, res) => {
+    if (!checkAdminOrigin(req, res)) return;
+    const code = parseAdminRoomCode(req.params.code);
+    if (!code) {
+      res.status(400).json({ error: 'Code de salon invalide.' });
+      return;
+    }
+    const playerId = typeof req.body?.playerId === 'string' ? req.body.playerId.trim() : '';
+    const room = rooms.get(code);
+    if (!room) {
+      res.status(404).json({ error: 'Salon introuvable.' });
+      return;
+    }
+    const target = room.players.get(playerId);
+    if (!target || target.isBot || target.isTwitchViewer) {
+      res.status(400).json({ error: 'Choisissez un joueur humain valide.' });
+      return;
+    }
+    for (const p of room.players.values()) {
+      p.isHost = p.id === target.id;
+    }
+    emitToRoom(room.code, 'room:hostChanged', {
+      hostPlayerId: target.id,
+      hostNickname: target.nickname,
+    });
+    appendAdminChat(room, `${target.nickname} est désormais l’hôte du salon.`);
+    scheduleAdminRoomsBroadcast(true);
+    pushAdminEvent('admin', 'Hôte transféré', target.nickname, room.code);
+    res.json({ ok: true });
+  });
+
+  app.post('/api/admin/rooms/:code/settings', requireAdminAuth, (req, res) => {
+    if (!checkAdminOrigin(req, res)) return;
+    const code = parseAdminRoomCode(req.params.code);
+    if (!code) {
+      res.status(400).json({ error: 'Code de salon invalide.' });
+      return;
+    }
+    const room = rooms.get(code);
+    if (!room) {
+      res.status(404).json({ error: 'Salon introuvable.' });
+      return;
+    }
+    if (typeof req.body?.timePerQuestion === 'number' && Number.isFinite(req.body.timePerQuestion)) {
+      room.settings.timePerQuestion = Math.max(5, Math.min(120, Math.round(req.body.timePerQuestion)));
+    }
+    if (req.body?.advanceMode === 'auto' || req.body?.advanceMode === 'manual') {
+      room.settings.advanceMode = req.body.advanceMode;
+    }
+    if (typeof req.body?.speedBonus === 'boolean') {
+      room.settings.speedBonus = req.body.speedBonus;
+    }
+    broadcastSettingsUpdate(room, false);
+    scheduleAdminRoomsBroadcast(true);
+    pushAdminEvent('admin', 'Réglages modifiés en direct', undefined, room.code);
+    res.json({ ok: true, settings: room.settings });
+  });
+
+  app.get('/api/admin/bans', requireAdminAuth, async (_req, res) => {
+    const items = await listIpBans();
+    activeIpBansByIp.clear();
+    for (const b of items) {
+      activeIpBansByIp.set(b.ip.toLowerCase(), b);
+    }
+    res.json({ items });
+  });
+
+  app.post('/api/admin/bans', requireAdminAuth, async (req, res) => {
+    if (!checkAdminOrigin(req, res)) return;
+    const ip = normalizeClientIp(req.body?.ip);
+    if (!ip) {
+      res.status(400).json({ error: 'Adresse IP invalide.' });
+      return;
+    }
+    const adminIp = getRequestClientIp(req);
+    if (adminIp && ip === adminIp) {
+      res.status(400).json({ error: 'Impossible de bannir votre propre adresse IP.' });
+      return;
+    }
+    const nickname =
+      typeof req.body?.nickname === 'string' ? req.body.nickname.trim().slice(0, 40) : undefined;
+    const reason =
+      typeof req.body?.reason === 'string' ? req.body.reason.trim().slice(0, 180) : undefined;
+    const expiresAt = resolveBanExpiresAt(req.body?.duration);
+    const record = await upsertIpBan({
+      ip,
+      nickname,
+      reason: reason || 'Bannissement manuel',
+      expiresAt,
+    });
+    activeIpBansByIp.set(record.ip.toLowerCase(), record);
+    evictBannedIpEverywhere(
+      record.ip,
+      reason ? `Votre adresse IP a été bannie du site (${reason}).` : 'Votre adresse IP a été bannie du site.',
+    );
+    scheduleAdminRoomsBroadcast(true);
+    pushAdminEvent('admin', 'IP bannie manuellement', `${record.ip}${nickname ? ` · ${nickname}` : ''}`);
+    res.json({ ok: true, ban: record });
+  });
+
+  app.delete('/api/admin/bans/:id', requireAdminAuth, async (req, res) => {
+    if (!checkAdminOrigin(req, res)) return;
+    const id = String(req.params.id || '').trim();
+    if (!id || id.length > 64) {
+      res.status(400).json({ error: 'Identifiant de ban invalide.' });
+      return;
+    }
+    const removed = await deleteIpBan(id);
+    if (!removed) {
+      res.status(404).json({ error: 'Bannissement introuvable.' });
+      return;
+    }
+    activeIpBansByIp.delete(removed.ip.toLowerCase());
+    scheduleAdminRoomsBroadcast(true);
+    pushAdminEvent('admin', 'IP débannie', `${removed.ip}${removed.nickname ? ` (${removed.nickname})` : ''}`);
     res.json({ ok: true });
   });
 
@@ -3825,8 +4476,57 @@ async function startServer() {
     let questionDifficulty: QuestionDifficulty | undefined;
     let questionAnswerMode: 'qcm' | 'free' | 'order' | 'map' | undefined;
     let questionExpectedAnswer: string | undefined;
+    let userAnswer: string | undefined;
+    let userAnswerCorrect: boolean | null | undefined;
     let suggestedCategory: string | undefined;
     let suggestedDifficulty: QuestionDifficulty | undefined;
+    let clientMeta: ReportClientMeta | undefined;
+
+    if (type === 'bug') {
+      const rawMeta =
+        body['clientMeta'] && typeof body['clientMeta'] === 'object' && !Array.isArray(body['clientMeta'])
+          ? (body['clientMeta'] as Record<string, unknown>)
+          : {};
+      const headerUa = sanitizeReportText(req.headers['user-agent'], 320);
+      const userAgent = sanitizeReportText(rawMeta['userAgent'], 320) || headerUa || undefined;
+      const parsedUa = userAgent ? parseUserAgent(userAgent) : {};
+      const rawDevice = rawMeta['deviceType'];
+      const deviceType: ReportClientMeta['deviceType'] =
+        rawDevice === 'mobile' || rawDevice === 'tablet' || rawDevice === 'desktop'
+          ? rawDevice
+          : parsedUa.deviceType;
+      const rawPhase = rawMeta['gamePhase'];
+      const gamePhase: RoomPhase | undefined =
+        rawPhase === 'LOBBY' ||
+        rawPhase === 'COUNTDOWN' ||
+        rawPhase === 'QUESTION' ||
+        rawPhase === 'REVEAL' ||
+        rawPhase === 'FINISHED'
+          ? rawPhase
+          : undefined;
+      const rawDpr = rawMeta['dpr'];
+      const dpr =
+        typeof rawDpr === 'number' && Number.isFinite(rawDpr) && rawDpr > 0 && rawDpr <= 8
+          ? Math.round(rawDpr * 100) / 100
+          : undefined;
+
+      clientMeta = {
+        browserName: sanitizeReportText(rawMeta['browserName'], 40) || parsedUa.browserName,
+        browserVersion: sanitizeReportText(rawMeta['browserVersion'], 24) || parsedUa.browserVersion,
+        osName: sanitizeReportText(rawMeta['osName'], 40) || parsedUa.osName,
+        osVersion: sanitizeReportText(rawMeta['osVersion'], 24) || parsedUa.osVersion,
+        deviceType,
+        viewport: sanitizeReportText(rawMeta['viewport'], 40) || viewport,
+        screen: sanitizeReportText(rawMeta['screen'], 40) || undefined,
+        dpr,
+        touch: typeof rawMeta['touch'] === 'boolean' ? rawMeta['touch'] : undefined,
+        online: typeof rawMeta['online'] === 'boolean' ? rawMeta['online'] : undefined,
+        language: sanitizeReportText(rawMeta['language'], 24) || undefined,
+        timezone: sanitizeReportText(rawMeta['timezone'], 64) || undefined,
+        gamePhase,
+        userAgent,
+      };
+    }
 
     if (type === 'question') {
       const rawQId = sanitizeReportText(body['questionId'], 128);
@@ -3881,6 +4581,11 @@ async function startServer() {
       ) {
         suggestedDifficulty = rawSuggestedDiff;
       }
+      userAnswer = sanitizeReportText(body['userAnswer'], 300) || undefined;
+      userAnswerCorrect =
+        typeof body['userAnswerCorrect'] === 'boolean'
+          ? body['userAnswerCorrect']
+          : null;
     }
 
     const dupKey = `${ip}|${type}|${questionId ?? ''}|${reasons.join(',')}|${message.slice(0, 80)}`;
@@ -3915,10 +4620,13 @@ async function startServer() {
         questionDifficulty,
         questionAnswerMode,
         questionExpectedAnswer,
+        userAnswer,
+        userAnswerCorrect,
         roomCode,
         pagePath,
         reporterNickname,
         viewport,
+        clientMeta,
       });
 
       if (adminNsp.sockets.size > 0) {
@@ -5032,6 +5740,29 @@ async function startServer() {
     room.chat.push(msg);
     if (room.chat.length > 100) room.chat.shift();
     emitToRoom(room.code, 'chat:message', msg);
+  }
+
+  function appendAdminChat(room: InternalRoom, text: string, opts?: { global?: boolean }) {
+    const now = Date.now();
+    const msg: ChatMessage = {
+      id: generateId('adm'),
+      playerId: 'admin',
+      nickname: 'ADMIN',
+      isHost: false,
+      isAdmin: true,
+      text,
+      timestamp: now,
+    };
+    room.chat.push(msg);
+    if (room.chat.length > 100) room.chat.shift();
+    emitToRoom(room.code, 'chat:message', msg);
+    const announcement: AdminAnnouncementPayload = {
+      id: msg.id,
+      text,
+      timestamp: now,
+      ...(opts?.global ? { global: true } : {}),
+    };
+    emitToRoom(room.code, 'admin:announcement', announcement);
   }
 
   const MAX_SPEED_BONUS_POINTS = 3;
@@ -6181,7 +6912,7 @@ async function startServer() {
       })
       .filter((k): k is string => Boolean(k));
     if (languageClipKeys.length > 0) {
-      prewarmLanguageClips(languageClipKeys.slice(0, 1));
+      prewarmLanguageClips(languageClipKeys);
     }
 
     pushAdminEvent(
@@ -6234,6 +6965,8 @@ async function startServer() {
     }
 
     room.phase = 'QUESTION';
+    room.paused = false;
+    room.pausedRemainingMs = null;
     room.currentQuestionIndex = index;
     room.submissions.clear();
     room.reveal = null;
@@ -6328,6 +7061,8 @@ async function startServer() {
     if (!question) return;
 
     room.phase = 'REVEAL';
+    room.paused = false;
+    room.pausedRemainingMs = null;
     room.playedQuestionsCount = (room.playedQuestionsCount ?? 0) + 1;
     if (
       room.autoRavusEligible &&
@@ -7216,6 +7951,7 @@ async function startServer() {
           hasAnsweredCurrent: false,
           lastAnswerCorrect: null,
           socketId: socket.id,
+          ip: getSocketClientIp(socket) ?? undefined,
         });
 
         rooms.set(code, room);
@@ -7331,6 +8067,7 @@ async function startServer() {
           hasAnsweredCurrent: false,
           lastAnswerCorrect: null,
           socketId: socket.id,
+          ip: getSocketClientIp(socket) ?? undefined,
         });
 
         room.twitchClient = createTwitchIrcClient({
@@ -7532,6 +8269,20 @@ async function startServer() {
           return;
         }
 
+        const joinerIp = getSocketClientIp(socket);
+
+        // Enforce permanent room kick blocks (playerId, IP, nickname)
+        if (
+          (existingPlayerId && room.kickedPlayers?.has(existingPlayerId)) ||
+          (joinerIp && !isLoopbackIp(joinerIp) && room.kickedIps?.has(joinerIp.toLowerCase()))
+        ) {
+          cb?.({
+            ok: false,
+            error: 'Vous avez été expulsé de cette partie et ne pouvez plus y revenir.',
+          });
+          return;
+        }
+
         // Attempt reconnection by existingPlayerId
         if (existingPlayerId && room.players.has(existingPlayerId)) {
           const existing = room.players.get(existingPlayerId)!;
@@ -7541,6 +8292,7 @@ async function startServer() {
           }
           existing.connected = true;
           existing.socketId = socket.id;
+          if (joinerIp) existing.ip = joinerIp;
           currentRoomCode = room.code;
           currentPlayerId = existing.id;
           socket.join(room.code);
@@ -7562,9 +8314,24 @@ async function startServer() {
           return;
         }
 
+        if (room.locked) {
+          cb?.({
+            ok: false,
+            error: 'Ce salon est actuellement verrouillé par un administrateur.',
+          });
+          return;
+        }
+
         const cleanNick = sanitizeUserText(nickname, 20);
         if (cleanNick.length < 2) {
           cb?.({ ok: false, error: 'Le pseudo doit contenir au moins 2 caractères.' });
+          return;
+        }
+        if (room.kickedNicknames?.has(cleanNick.toLowerCase())) {
+          cb?.({
+            ok: false,
+            error: 'Ce pseudo a été expulsé de cette partie.',
+          });
           return;
         }
         if (!checkModeration(cleanNick).allowed) {
@@ -7577,10 +8344,18 @@ async function startServer() {
 
         const targetNickLower = cleanNick.toLowerCase();
         let nickTaken = false;
-        for (const p of room.players.values()) {
-          if (p.connected && p.nickname.toLowerCase() === targetNickLower) {
-            nickTaken = true;
-            break;
+        for (const [pid, p] of room.players) {
+          if (p.nickname.toLowerCase() === targetNickLower) {
+            if (p.connected) {
+              nickTaken = true;
+              break;
+            }
+            // Drop stale disconnected ghost with the same nickname so replays don't accumulate duplicates
+            if (!p.isHost && !p.isBot && !p.isTwitchViewer) {
+              if (p.disconnectTimer) clearTimeout(p.disconnectTimer);
+              room.players.delete(pid);
+              room.leaderboardDirty = true;
+            }
           }
         }
         if (nickTaken) {
@@ -7600,6 +8375,7 @@ async function startServer() {
           hasAnsweredCurrent: false,
           lastAnswerCorrect: null,
           socketId: socket.id,
+          ip: joinerIp ?? undefined,
         });
 
         currentRoomCode = room.code;
@@ -7980,6 +8756,19 @@ async function startServer() {
 
       const clean = sanitizeUserText(text, 280);
       if (!clean) return;
+
+      if (room.chatLocked) {
+        emitToSocket(socket, 'chat:message', {
+          id: generateId('lock'),
+          playerId: 'system',
+          nickname: 'Modération',
+          isHost: false,
+          text: 'Le chat est temporairement verrouillé par un administrateur.',
+          timestamp: now,
+          system: true,
+        });
+        return;
+      }
 
       if (!checkModeration(clean).allowed) {
         emitToSocket(socket, 'chat:message', {
@@ -8627,7 +9416,19 @@ async function startServer() {
       room.fullRevealResults = undefined;
       room.lastProgressCounts = undefined;
 
-      for (const p of room.players.values()) {
+      for (const [pid, p] of room.players) {
+        if (room.mode === 'streamer') {
+          // Twitch viewers are re-added automatically on !join or when answering in the new game
+          if (!p.isHost && p.isTwitchViewer) {
+            if (p.disconnectTimer) clearTimeout(p.disconnectTimer);
+            room.players.delete(pid);
+            continue;
+          }
+        } else if (!p.isHost && !p.connected && !p.isBot) {
+          if (p.disconnectTimer) clearTimeout(p.disconnectTimer);
+          room.players.delete(pid);
+          continue;
+        }
         p.score = 0;
         p.streak = 0;
         p.lastDelta = 0;
@@ -8638,6 +9439,13 @@ async function startServer() {
           p.lastSentMeSnapshot.lastDelta = 0;
           p.lastSentMeSnapshot.hasAnsweredCurrent = false;
           p.lastSentMeSnapshot.lastAnswerCorrect = null;
+        }
+      }
+      if (room.mode === 'streamer' && room.avatarBatchQueue) {
+        room.avatarBatchQueue.clear();
+        if (room.avatarBatchTimer) {
+          clearTimeout(room.avatarBatchTimer);
+          room.avatarBatchTimer = undefined;
         }
       }
       room.leaderboardDirty = true;
@@ -8723,12 +9531,31 @@ async function startServer() {
       player.socketId = null;
 
       // Give 20s grace period for page reloads / momentary drops before promoting host
+      if (player.disconnectTimer) clearTimeout(player.disconnectTimer);
       if (player.isHost) {
         player.disconnectTimer = setTimeout(() => {
           if (!player.connected) {
             promoteNextHostIfNeeded(room);
           }
         }, 20000);
+      } else if (room.phase === 'LOBBY' || room.phase === 'FINISHED') {
+        // Remove disconnected non-host players after 45s outside active rounds
+        player.disconnectTimer = setTimeout(() => {
+          if (
+            !player.connected &&
+            rooms.has(room.code) &&
+            (room.phase === 'LOBBY' || room.phase === 'FINISHED')
+          ) {
+            room.players.delete(player.id);
+            room.leaderboardDirty = true;
+            scheduleCleanupIfEmpty(room);
+            if (room.phase === 'LOBBY') {
+              scheduleLobbyPresenceBroadcast(room);
+            } else {
+              scheduleAdminRoomsBroadcast();
+            }
+          }
+        }, 45000);
       }
 
       scheduleCleanupIfEmpty(room);

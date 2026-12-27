@@ -748,10 +748,36 @@ export interface ChatMessage {
   playerId: string;
   nickname: string;
   isHost: boolean;
+  isAdmin?: boolean;
   text: string;
   timestamp: number;
   system?: boolean;
   fromTwitch?: boolean;
+}
+
+export interface AdminAnnouncementPayload {
+  id: string;
+  text: string;
+  timestamp: number;
+  global?: boolean;
+}
+
+export interface IpBanRecord {
+  id: string;
+  ip: string;
+  nickname?: string;
+  reason?: string;
+  roomCode?: string;
+  createdAt: number;
+  expiresAt?: number | null;
+}
+
+export interface KickedPlayerRecord {
+  id: string;
+  nickname: string;
+  ip?: string;
+  reason?: string;
+  kickedAt: number;
 }
 
 export interface SanitizedQuestion {
@@ -884,6 +910,10 @@ export interface RoomDeltaPayload {
   countdownEndsAt?: number | null;
   questionStartedAt?: number | null;
   questionEndsAt?: number | null;
+  paused?: boolean;
+  pausedRemainingMs?: number | null;
+  locked?: boolean;
+  chatLocked?: boolean;
   currentQuestion?: SanitizedQuestion | null;
   canSkipQuestion?: boolean;
   reveal?: RevealPayload | null;
@@ -941,6 +971,10 @@ export interface RoomStatePayload {
   countdownEndsAt: number | null;
   questionStartedAt: number | null;
   questionEndsAt: number | null;
+  paused?: boolean;
+  pausedRemainingMs?: number | null;
+  locked?: boolean;
+  chatLocked?: boolean;
   currentQuestion?: SanitizedQuestion | null;
   canSkipQuestion?: boolean;
   reveal: RevealPayload | null;
@@ -1150,6 +1184,23 @@ export const REPORT_STATUS_LABELS: Record<ReportStatus, string> = {
   dismissed: 'Ignoré',
 };
 
+export interface ReportClientMeta {
+  browserName?: string;
+  browserVersion?: string;
+  osName?: string;
+  osVersion?: string;
+  deviceType?: 'mobile' | 'tablet' | 'desktop';
+  viewport?: string;
+  screen?: string;
+  dpr?: number;
+  touch?: boolean;
+  online?: boolean;
+  language?: string;
+  timezone?: string;
+  gamePhase?: RoomPhase;
+  userAgent?: string;
+}
+
 export interface QuizReportRecord {
   id: string;
   refCode: string;
@@ -1166,14 +1217,15 @@ export interface QuizReportRecord {
   questionDifficulty?: QuestionDifficulty;
   questionAnswerMode?: AnswerMode;
   questionExpectedAnswer?: string;
+  userAnswer?: string;
+  userAnswerCorrect?: boolean | null;
   roomCode?: string;
   pagePath?: string;
   reporterNickname?: string;
   viewport?: string;
+  clientMeta?: ReportClientMeta;
   adminNote?: string;
   createdAt: number;
   updatedAt: number;
   resolvedAt?: number;
 }
-
-

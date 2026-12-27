@@ -209,12 +209,48 @@ const preparedCandidateCache = new WeakMap<
   WeakMap<string[], PreparedCandidate[]>
 >();
 
+function expandAcceptedVariants(accepted: string[]): string[] {
+  const expanded: string[] = [];
+  const seen = new Set<string>();
+  const push = (val: string) => {
+    const trimmed = val.trim();
+    if (!trimmed || seen.has(trimmed)) return;
+    seen.add(trimmed);
+    expanded.push(trimmed);
+  };
+
+  for (const raw of accepted) {
+    push(raw);
+    const nicknameMatch =
+      /^(.*?)\s*["“”«»(]([^"“”«»()]{2,30})["“”«»)]\s*(.*)$/.exec(raw);
+    if (!nicknameMatch) continue;
+    const before = nicknameMatch[1].trim();
+    const inner = nicknameMatch[2].trim();
+    const after = nicknameMatch[3].trim();
+    if (!inner || /^ou\s+/i.test(inner)) continue;
+
+    // Form without the quoted/parenthetical part (e.g. "Eddard Stark", "Birmanie")
+    const withoutInner = [before, after].filter(Boolean).join(' ').trim();
+    if (withoutInner) push(withoutInner);
+
+    // Nickname combined with trailing surname (e.g. "Ned Stark") or standalone alias ("Myanmar")
+    if (after) {
+      push(`${inner} ${after}`);
+    } else if (!before) {
+      push(inner);
+    } else {
+      push(inner);
+    }
+  }
+  return expanded;
+}
+
 function buildPreparedCandidates(
   accepted: string[],
   ambiguousWords: Set<string>,
 ): PreparedCandidate[] {
   const result: PreparedCandidate[] = [];
-  for (const expectedRaw of accepted) {
+  for (const expectedRaw of expandAcceptedVariants(accepted)) {
     const cleanExpected = cleanAnswerText(expectedRaw);
     if (!cleanExpected) continue;
     const gluedExpected = glueWords(cleanExpected);
@@ -377,6 +413,75 @@ export interface FreeAnswerMatchOptions {
   disableTypoTolerance?: boolean;
 }
 
+function matchesCrossVariantTokens(
+  user: PreparedUserInput,
+  candidates: PreparedCandidate[],
+  typoDisabled?: boolean,
+): boolean {
+  if (candidates.length < 2) return false;
+  if (user.userSignificantWords.length < 2) return false;
+  if (user.digitsOnly || user.userNums.length > 0) return false;
+  if (candidates.some((c) => c.digitsOnly || c.expectedNums.length > 0)) return false;
+
+  const perWordVariantSets: Array<Set<number>> = [];
+  let matchedImportantCount = 0;
+
+  for (const uw of user.userSignificantWords) {
+    const matchedVariants = new Set<number>();
+    let wordMatchedImportant = false;
+
+    for (let i = 0; i < candidates.length; i++) {
+      const cand = candidates[i];
+      let matchedInCand = false;
+
+      for (const ew of cand.expectedImportantWords) {
+        const limit = typoDisabled ? 0 : ew.maxTypos;
+        if (damerauLevenshteinBounded(uw, ew.word, limit) <= limit) {
+          matchedInCand = true;
+          wordMatchedImportant = true;
+          break;
+        }
+      }
+      if (!matchedInCand) {
+        for (const ew of cand.expectedOtherWords) {
+          const limit = typoDisabled ? 0 : ew.maxTypos;
+          if (damerauLevenshteinBounded(uw, ew.word, limit) <= limit) {
+            matchedInCand = true;
+            break;
+          }
+        }
+      }
+      if (matchedInCand) {
+        matchedVariants.add(i);
+      }
+    }
+
+    if (matchedVariants.size === 0) return false;
+    if (wordMatchedImportant) matchedImportantCount += 1;
+    perWordVariantSets.push(matchedVariants);
+  }
+
+  // Ensure the answer actually combines words across at least 2 distinct accepted variants
+  let spansTwoVariants = false;
+  for (let a = 0; a < perWordVariantSets.length && !spansTwoVariants; a++) {
+    for (const va of perWordVariantSets[a]) {
+      for (let b = a + 1; b < perWordVariantSets.length; b++) {
+        for (const vb of perWordVariantSets[b]) {
+          if (va !== vb) {
+            spansTwoVariants = true;
+            break;
+          }
+        }
+        if (spansTwoVariants) break;
+      }
+      if (spansTwoVariants) break;
+    }
+  }
+
+  if (!spansTwoVariants) return false;
+  return matchedImportantCount >= 1 || perWordVariantSets.length >= 2;
+}
+
 export function isFreeAnswerMatch(
   userInput: string,
   accepted: string[],
@@ -432,5 +537,11 @@ export function isFreeAnswerMatch(
       return true;
     }
   }
+
+  // Cross-variant combination (e.g. "ned stark" for ["Eddard Stark", "Ned"])
+  if (matchesCrossVariantTokens(preparedUser, candidates, opts.disableTypoTolerance)) {
+    return true;
+  }
+
   return false;
 }

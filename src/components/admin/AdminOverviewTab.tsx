@@ -4,6 +4,7 @@ import {
   Database,
   Dices,
   Disc3,
+  Flag,
   History,
   ListChecks,
   Radio,
@@ -26,6 +27,8 @@ import { DIFFICULTY_LABELS, MODE_LABELS, PHASE_LABELS } from './types.ts';
 import {
   AnimatedCounter,
   EASE_OUT_EXPO,
+  SPRING_PLAYFUL,
+  SPRING_SETTLE,
   SegmentedControl,
   formatCountdownSec,
   formatDateTime,
@@ -37,11 +40,13 @@ import {
 
 interface AdminOverviewTabProps {
   overview: AdminOverviewData | null;
+  overviewError?: string | null;
   roomsSnapshot: AdminRoomsSnapshot | null;
   events: AdminActivityEvent[];
   clockOffsetMs: number;
   discreetMode: boolean;
   refreshingDeezer: boolean;
+  onRetryOverview?: () => void;
   onNavigate: (tab: AdminTab) => void;
   onOpenRoom: (code: string) => void;
   onFilterQuestions: (patch: {
@@ -56,11 +61,13 @@ interface AdminOverviewTabProps {
 
 export function AdminOverviewTab({
   overview,
+  overviewError,
   roomsSnapshot,
   events,
   clockOffsetMs,
   discreetMode,
   refreshingDeezer,
+  onRetryOverview,
   onNavigate,
   onOpenRoom,
   onFilterQuestions,
@@ -108,6 +115,26 @@ export function AdminOverviewTab({
   const syncedNow = nowMs + clockOffsetMs;
 
   if (!overview) {
+    if (overviewError) {
+      return (
+        <div className="flex flex-col items-center justify-center rounded-2xl border border-rose-500/25 bg-[#0F1422] px-6 py-16 text-center">
+          <p className="font-display text-base font-semibold text-white">
+            Impossible de charger la vue d’ensemble
+          </p>
+          <p className="mt-1.5 max-w-md text-xs text-slate-400">{overviewError}</p>
+          {onRetryOverview && (
+            <button
+              type="button"
+              onClick={onRetryOverview}
+              className="mt-5 inline-flex items-center gap-1.5 rounded-lg bg-amber-400 px-3.5 py-2 text-xs font-semibold text-[#090D16] transition-colors hover:bg-amber-300 cursor-pointer"
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+              Réessayer
+            </button>
+          )}
+        </div>
+      );
+    }
     return (
       <div className="space-y-5">
         <div className="grid grid-cols-1 divide-y divide-white/[0.08] overflow-hidden rounded-xl border border-white/[0.08] bg-[#0F1422] sm:grid-cols-2 sm:divide-y-0 lg:grid-cols-4 lg:divide-x">
@@ -263,6 +290,49 @@ export function AdminOverviewTab({
         </button>
       </section>
 
+      {/* Actionable Open Reports Strip */}
+      {(overview.openReportsCount ?? 0) > 0 && (
+        <motion.button
+          type="button"
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.25, ease: EASE_OUT_EXPO }}
+          whileHover={{ x: 2 }}
+          onClick={() => onNavigate('reports')}
+          className="group flex w-full flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-500/25 bg-[#0F1422] px-5 py-3.5 text-left transition-colors hover:border-rose-400/45 hover:bg-rose-500/[0.04] cursor-pointer"
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-rose-400/25 bg-rose-500/10 text-rose-300 transition-transform group-hover:-rotate-6">
+              <Flag className="h-4 w-4" />
+            </span>
+            <div className="min-w-0">
+              <p className="text-sm font-semibold text-white">
+                <span className="font-mono tabular-nums text-rose-300">
+                  {formatNumber(overview.openReportsCount ?? 0)}
+                </span>{' '}
+                signalement{(overview.openReportsCount ?? 0) > 1 ? 's' : ''} en attente
+              </p>
+              <p className="text-xs text-slate-400">
+                {[
+                  (overview.openQuestionReportsCount ?? 0) > 0
+                    ? `${overview.openQuestionReportsCount} question${(overview.openQuestionReportsCount ?? 0) > 1 ? 's' : ''}`
+                    : null,
+                  (overview.openBugReportsCount ?? 0) > 0
+                    ? `${overview.openBugReportsCount} bug${(overview.openBugReportsCount ?? 0) > 1 ? 's' : ''} site`
+                    : null,
+                ]
+                  .filter(Boolean)
+                  .join(' · ') || 'Cliquez pour examiner et corriger'}
+              </p>
+            </div>
+          </div>
+          <span className="inline-flex items-center gap-1 text-xs font-semibold text-amber-400 group-hover:text-amber-300 whitespace-nowrap">
+            Traiter maintenant
+            <ArrowUpRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
+          </span>
+        </motion.button>
+      )}
+
       {/* En direct maintenant */}
       <section className="overflow-hidden rounded-xl border border-white/[0.08] bg-[#0F1422]">
         <div className="flex items-center justify-between gap-3 border-b border-white/[0.06] px-5 py-3.5">
@@ -340,7 +410,7 @@ export function AdminOverviewTab({
                         }`}
                       >
                         {isLiveQuestion && (
-                          <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                          <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
                         )}
                         {PHASE_LABELS[room.phase]}
                       </span>
@@ -440,11 +510,12 @@ export function AdminOverviewTab({
             />
           </div>
 
-          <div className="mt-6 flex h-36 items-end gap-1.5 sm:gap-2" role="img" aria-label="Graphique d’activité sur 14 jours">
+          <div className="relative mt-6 flex h-36 items-end gap-1.5 sm:gap-2" role="img" aria-label="Graphique d’activité sur 14 jours">
             {daily.map((day, idx) => {
               const raw = chartMetric === 'games' ? day.games : day.players;
               const scale = raw > 0 ? Math.max(0.08, raw / maxVal) : 0.03;
-              const active = hoveredDayIdx === idx || (hoveredDayIdx === null && idx === daily.length - 1);
+              const isHovered = hoveredDayIdx === idx;
+              const active = isHovered || (hoveredDayIdx === null && idx === daily.length - 1);
               return (
                 <button
                   key={day.dateKey}
@@ -453,14 +524,31 @@ export function AdminOverviewTab({
                   onFocus={() => setHoveredDayIdx(idx)}
                   onMouseLeave={() => setHoveredDayIdx(null)}
                   onBlur={() => setHoveredDayIdx(null)}
-                  className="group flex h-full flex-1 flex-col items-center justify-end gap-1.5 focus:outline-none cursor-pointer"
+                  className="group relative flex h-full flex-1 flex-col items-center justify-end gap-1.5 focus:outline-none cursor-pointer"
                   aria-label={`${day.label} : ${day.games} parties, ${day.players} joueurs`}
                 >
+                  <AnimatePresence>
+                    {isHovered && (
+                      <motion.div
+                        initial={{ opacity: 0, y: 4, scale: 0.94 }}
+                        animate={{ opacity: 1, y: 0, scale: 1 }}
+                        exit={{ opacity: 0, y: 2, scale: 0.95 }}
+                        transition={{ duration: 0.14 }}
+                        className="pointer-events-none absolute -top-9 left-1/2 z-20 -translate-x-1/2 whitespace-nowrap rounded-md border border-white/[0.12] bg-[#080B14] px-2 py-1 font-mono text-[10px] font-semibold text-white shadow-[0_8px_20px_rgba(0,0,0,0.5)] tabular-nums"
+                      >
+                        {formatNumber(raw)} {chartMetric === 'games' ? 'part.' : 'j.'}
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
                   <div className="relative flex h-full w-full items-end">
                     <motion.div
                       initial={{ scaleY: 0 }}
                       animate={{ scaleY: scale }}
-                      transition={{ duration: 0.45, delay: idx * 0.018, ease: EASE_OUT_EXPO }}
+                      transition={
+                        hoveredDayIdx === null
+                          ? { ...SPRING_SETTLE, delay: idx * 0.015 }
+                          : { duration: 0.25, ease: EASE_OUT_EXPO }
+                      }
                       className={`h-full w-full origin-bottom rounded-t-sm transition-colors ${
                         raw === 0
                           ? 'bg-white/[0.06]'
@@ -819,22 +907,31 @@ export function AdminOverviewTab({
         </div>
 
         <div className="flex items-center gap-2">
-          <button
+          <motion.button
             type="button"
+            whileHover="hover"
+            whileTap={{ scale: 0.96 }}
             onClick={onRollRandom}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.08] bg-[#0F1422] px-2.5 py-1.5 text-xs font-medium text-slate-200 transition-colors hover:border-white/[0.16] hover:text-white cursor-pointer"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.08] bg-[#0F1422] px-2.5 py-1.5 text-xs font-medium text-slate-200 transition-colors hover:border-amber-400/35 hover:text-white cursor-pointer"
           >
-            <Dices className="h-3.5 w-3.5 text-amber-400" />
+            <motion.span
+              variants={{ hover: { rotate: 180, scale: 1.1 } }}
+              transition={SPRING_PLAYFUL}
+              className="inline-flex"
+            >
+              <Dices className="h-3.5 w-3.5 text-amber-400" />
+            </motion.span>
             Tirage QA
-          </button>
-          <button
+          </motion.button>
+          <motion.button
             type="button"
+            whileTap={{ scale: 0.96 }}
             onClick={onOpenQuality}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.08] bg-[#0F1422] px-2.5 py-1.5 text-xs font-medium text-slate-200 transition-colors hover:border-white/[0.16] hover:text-white cursor-pointer"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.08] bg-[#0F1422] px-2.5 py-1.5 text-xs font-medium text-slate-200 transition-colors hover:border-emerald-400/35 hover:text-white cursor-pointer"
           >
             <ShieldAlert className="h-3.5 w-3.5 text-emerald-400" />
             Contrôle qualité
-          </button>
+          </motion.button>
         </div>
       </footer>
     </div>
