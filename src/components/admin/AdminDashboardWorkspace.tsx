@@ -662,7 +662,7 @@ export function AdminDashboardWorkspace() {
         </button>
       </div>
 
-      <nav className="flex-1 space-y-1 px-2.5" aria-label="Navigation administrateur">
+      <nav className="flex-1 space-y-1 overflow-y-auto px-2.5" aria-label="Navigation administrateur">
         {NAV_ITEMS.map((item) => {
           const active = activeTab === item.id;
           return (
@@ -766,7 +766,7 @@ export function AdminDashboardWorkspace() {
     <MotionConfig reducedMotion="user">
       <div className="flex min-h-screen bg-[#090C15] text-slate-100">
         {/* Desktop Sidebar */}
-        <aside className="sticky top-0 hidden h-screen w-[248px] shrink-0 border-r border-white/[0.08] bg-[#0B0F1A] lg:block">
+        <aside className="fixed inset-y-0 left-0 z-40 hidden h-dvh w-[248px] shrink-0 border-r border-white/[0.08] bg-[#0B0F1A] lg:block">
           {renderSidebarContent()}
         </aside>
 
@@ -795,7 +795,7 @@ export function AdminDashboardWorkspace() {
         </AnimatePresence>
 
         {/* Main Column */}
-        <div className="flex min-w-0 flex-1 flex-col">
+        <div className="flex min-w-0 flex-1 flex-col lg:pl-[248px]">
           <header className="sticky top-0 z-30 flex h-14 items-center justify-between gap-3 border-b border-white/[0.08] bg-[#090C15] px-4 sm:px-6">
             {/* Subtle top hairline refresh indicator */}
             <AnimatePresence>

@@ -172,6 +172,15 @@ export function AdminLiveTab({
   const [banDuration, setBanDuration] = useState<BanDurationKey>('perm');
   const [modSubmitting, setModSubmitting] = useState(false);
 
+  // Local preview of the player-facing floating announcement banner
+  const [previewBanner, setPreviewBanner] = useState<{ text: string; global: boolean } | null>(null);
+
+  useEffect(() => {
+    if (!previewBanner) return;
+    const t = window.setTimeout(() => setPreviewBanner(null), 7000);
+    return () => window.clearTimeout(t);
+  }, [previewBanner]);
+
   // Global IP Bans drawer/modal state
   const [bansModalOpen, setBansModalOpen] = useState(false);
   const [ipBans, setIpBans] = useState<IpBanRecord[]>([]);
@@ -1306,7 +1315,7 @@ export function AdminLiveTab({
                             <div className="min-w-0 flex-1">
                               <div className="flex items-center gap-1.5 text-[10px]">
                                 <span className="font-mono font-extrabold uppercase tracking-wider text-amber-300">
-                                  Admin
+                                  Système
                                 </span>
                                 <span className="font-mono text-slate-500 tabular-nums">
                                   {formatTime(m.timestamp)}
@@ -1370,7 +1379,7 @@ export function AdminLiveTab({
                     maxLength={240}
                     value={roomMessage}
                     onChange={(e) => setRoomMessage(e.target.value)}
-                    placeholder="Diffuser une annonce Admin visible par tous…"
+                    placeholder="Diffuser une annonce Système visible par tous…"
                     className="flex-1 rounded-lg border border-amber-400/25 bg-[#0B0F1A] px-3 py-1.5 text-xs text-white placeholder:text-slate-500 focus:border-amber-400/60 focus:outline-none"
                   />
                   <motion.button
@@ -1735,6 +1744,21 @@ export function AdminLiveTab({
                 <span className="font-mono text-[11px] text-slate-500 tabular-nums">
                   {broadcastText.length}/240
                 </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setPreviewBanner({
+                      text:
+                        broadcastText.trim() ||
+                        'Pause de 2 minutes, la partie reprend juste après !',
+                      global: true,
+                    })
+                  }
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-amber-400/30 bg-[#090C15] px-2.5 py-2 text-xs font-medium text-amber-200 transition-colors hover:border-amber-400/55 hover:bg-amber-400/10 whitespace-nowrap cursor-pointer"
+                >
+                  <Eye className="h-3.5 w-3.5" />
+                  Aperçu
+                </button>
                 <motion.button
                   type="submit"
                   whileTap={{ scale: 0.94 }}
@@ -2370,6 +2394,49 @@ export function AdminLiveTab({
                 </div>
               </div>
             </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Local preview matching the exact player-facing floating banner in App.tsx */}
+      <AnimatePresence>
+        {previewBanner && (
+          <motion.div
+            key={previewBanner.text}
+            initial={{ opacity: 0, y: -24, scale: 0.94 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: -18, scale: 0.95 }}
+            transition={{ type: 'spring', stiffness: 420, damping: 28 }}
+            role="alert"
+            className="fixed left-1/2 top-4 z-[80] w-[min(92vw,540px)] -translate-x-1/2 overflow-hidden rounded-2xl border border-amber-400/55 bg-[#19150E]/95 px-4 py-3.5 shadow-[0_18px_50px_rgba(0,0,0,0.65)] backdrop-blur-md"
+          >
+            <span
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-y-0 left-0 w-1.5 bg-amber-400"
+            />
+            <div className="flex items-start gap-3 pl-1">
+              <span className="mt-0.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-amber-400 text-[#090D16]">
+                <Megaphone className="h-4 w-4" />
+              </span>
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-2">
+                  <span className="font-mono text-[11px] font-extrabold uppercase tracking-wider text-amber-300">
+                    {previewBanner.global ? 'Système · Annonce globale' : 'Système · Annonce'}
+                  </span>
+                </div>
+                <p className="mt-0.5 break-words text-sm font-semibold leading-snug text-white">
+                  {previewBanner.text}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPreviewBanner(null)}
+                aria-label="Fermer l’aperçu"
+                className="rounded-lg p-1 text-amber-200/70 transition-colors hover:bg-white/[0.08] hover:text-white cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
           </motion.div>
         )}
       </AnimatePresence>

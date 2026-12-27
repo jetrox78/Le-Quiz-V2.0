@@ -65,7 +65,7 @@ const LobbyChatMessages = React.memo(function LobbyChatMessages({
                 <div className="min-w-0 flex-1">
                   <div className="mb-0.5 flex items-center gap-1.5">
                     <span className="font-mono text-[10px] font-extrabold uppercase tracking-wider text-amber-300">
-                      Admin
+                      Système
                     </span>
                     <span className="text-[10px] text-amber-200/60">· Annonce</span>
                   </div>

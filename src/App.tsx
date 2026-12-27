@@ -234,6 +234,13 @@ function QuizClientApp() {
   playerIdRef.current = playerId;
   const roomRef = useRef<RoomStatePayload | null>(null);
   roomRef.current = room;
+
+  useEffect(() => {
+    if (room?.phase === 'LOBBY' && adminAnnouncement) {
+      if (adminBannerTimerRef.current) clearTimeout(adminBannerTimerRef.current);
+      setAdminAnnouncement(null);
+    }
+  }, [room?.phase, adminAnnouncement]);
   const initialBuildIdRef = useRef<string | null>(null);
   const hasTriggeredReloadRef = useRef(false);
   const updateAvailableRef = useRef(false);
@@ -861,6 +868,8 @@ function QuizClientApp() {
 
     socket.on('admin:announcement', (payload: AdminAnnouncementPayload) => {
       if (!payload?.text) return;
+      // Only show the floating top banner when the lobby chat is not on screen
+      if (roomRef.current?.phase === 'LOBBY') return;
       setAdminAnnouncement(payload);
       if (adminBannerTimerRef.current) clearTimeout(adminBannerTimerRef.current);
       adminBannerTimerRef.current = setTimeout(() => {
@@ -1503,7 +1512,7 @@ function QuizClientApp() {
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2">
                   <span className="font-mono text-[11px] font-extrabold uppercase tracking-wider text-amber-300">
-                    {adminAnnouncement.global ? 'Annonce globale · Admin' : 'Annonce Admin'}
+                    {adminAnnouncement.global ? 'Système · Annonce globale' : 'Système · Annonce'}
                   </span>
                 </div>
                 <p className="mt-0.5 break-words text-sm font-semibold leading-snug text-white">

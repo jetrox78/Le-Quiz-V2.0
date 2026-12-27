@@ -3591,8 +3591,9 @@ async function startServer() {
     appendAdminChat(
       room,
       customReason
-        ? `${target.nickname} a été expulsé de la partie (${customReason}).`
-        : `${target.nickname} a été expulsé de la partie.`,
+        ? `${target.nickname} a été exclu de la partie (${customReason}).`
+        : `${target.nickname} a été exclu de la partie.`,
+      { banner: false },
     );
     scheduleAdminRoomsBroadcast(true);
     pushAdminEvent('admin', 'Joueur expulsé', `${target.nickname}${customReason ? ` · ${customReason}` : ''}`, room.code);
@@ -3635,7 +3636,7 @@ async function startServer() {
     return null;
   }
 
-  function evictBannedIpEverywhere(ip: string, reasonText: string) {
+  function evictBannedIpEverywhere(ip: string, reasonText: string, publicReason?: string) {
     const normalized = ip.toLowerCase();
     for (const room of rooms.values()) {
       const targets: InternalPlayer[] = [];
@@ -3648,7 +3649,10 @@ async function startServer() {
         kickPlayerFromRoomInternal(room, target, reasonText, { blockRejoin: true });
       }
       if (targets.length > 0) {
-        appendAdminChat(room, `${targets.map((t) => t.nickname).join(', ')} a été banni du site.`);
+        const names = targets.map((t) => t.nickname).join(', ');
+        const verb = targets.length > 1 ? 'ont été bannis' : 'a été banni';
+        const suffix = publicReason ? ` (${publicReason})` : '';
+        appendAdminChat(room, `${names} ${verb} du site${suffix}.`, { banner: false });
       }
     }
     for (const sock of io.sockets.sockets.values()) {
@@ -3710,7 +3714,7 @@ async function startServer() {
     const reasonText = customReason
       ? `Votre adresse IP a été bannie du site (${customReason}).`
       : 'Votre adresse IP a été bannie du site par un administrateur.';
-    evictBannedIpEverywhere(record.ip, reasonText);
+    evictBannedIpEverywhere(record.ip, reasonText, customReason || undefined);
 
     scheduleAdminRoomsBroadcast(true);
     pushAdminEvent(
@@ -3867,6 +3871,7 @@ async function startServer() {
     evictBannedIpEverywhere(
       record.ip,
       reason ? `Votre adresse IP a été bannie du site (${reason}).` : 'Votre adresse IP a été bannie du site.',
+      reason || undefined,
     );
     scheduleAdminRoomsBroadcast(true);
     pushAdminEvent('admin', 'IP bannie manuellement', `${record.ip}${nickname ? ` · ${nickname}` : ''}`);
@@ -5742,12 +5747,16 @@ async function startServer() {
     emitToRoom(room.code, 'chat:message', msg);
   }
 
-  function appendAdminChat(room: InternalRoom, text: string, opts?: { global?: boolean }) {
+  function appendAdminChat(
+    room: InternalRoom,
+    text: string,
+    opts?: { global?: boolean; banner?: boolean },
+  ) {
     const now = Date.now();
     const msg: ChatMessage = {
       id: generateId('adm'),
       playerId: 'admin',
-      nickname: 'ADMIN',
+      nickname: 'Système',
       isHost: false,
       isAdmin: true,
       text,
@@ -5756,13 +5765,15 @@ async function startServer() {
     room.chat.push(msg);
     if (room.chat.length > 100) room.chat.shift();
     emitToRoom(room.code, 'chat:message', msg);
-    const announcement: AdminAnnouncementPayload = {
-      id: msg.id,
-      text,
-      timestamp: now,
-      ...(opts?.global ? { global: true } : {}),
-    };
-    emitToRoom(room.code, 'admin:announcement', announcement);
+    if (opts?.banner !== false) {
+      const announcement: AdminAnnouncementPayload = {
+        id: msg.id,
+        text,
+        timestamp: now,
+        ...(opts?.global ? { global: true } : {}),
+      };
+      emitToRoom(room.code, 'admin:announcement', announcement);
+    }
   }
 
   const MAX_SPEED_BONUS_POINTS = 3;
@@ -8545,7 +8556,9 @@ async function startServer() {
       }
       room.players.delete(targetPlayerId);
       room.leaderboardDirty = true;
-      appendSystemChat(room, `${target.nickname} a été exclu du salon.`);
+      appendAdminChat(room, `${target.nickname} a été exclu du salon par l’hôte.`, {
+        banner: false,
+      });
       scheduleLobbyPresenceBroadcast(room, { forcePlayers: true });
     });
 
