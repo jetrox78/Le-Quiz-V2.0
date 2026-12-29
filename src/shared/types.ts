@@ -205,27 +205,26 @@ export const STREAMER_DISABLED_CATEGORIES = new Set<string>([
 
 export const THEME_GROUPS: ThemeGroup[] = [
   {
-    id: 'Culture & Sciences',
-    label: 'Culture & Sciences',
+    id: 'Culture & Savoir',
+    label: 'Culture & Savoir',
     categories: [
       'Culture générale',
+      'Énigmes',
       'Sciences',
-      'Histoire',
-      HISTORY_ORDER_CATEGORY,
       MATH_CATEGORY,
+      'Histoire',
     ],
   },
   {
-    id: 'Géographie & Langues',
-    label: 'Géographie & Langues',
+    id: 'Géographie & Monde',
+    label: 'Géographie & Monde',
     categories: [
       'Géographie',
+      'Drapeaux',
       MAP_COUNTRY_CATEGORY,
       MAP_FRANCE_CATEGORY,
       COUNTRY_SHAPE_CATEGORY,
-      'Drapeaux',
       GUESS_LANGUAGE_CATEGORY,
-      ORDER_GENERAL_CATEGORY,
     ],
   },
   {
@@ -233,9 +232,8 @@ export const THEME_GROUPS: ThemeGroup[] = [
     label: 'Cinéma & Séries',
     categories: [
       'Cinéma',
-      MOVIE_FRAMES_CATEGORY,
-      ORDER_MOVIE_CATEGORY,
       'Séries',
+      MOVIE_FRAMES_CATEGORY,
       SERIES_FRAMES_CATEGORY,
     ],
   },
@@ -246,12 +244,21 @@ export const THEME_GROUPS: ThemeGroup[] = [
       'Musique',
       'Blindtest',
       'Blindtest V2 (Bêta)',
+    ],
+  },
+  {
+    id: 'Range dans l\'ordre',
+    label: 'Range dans l\'ordre',
+    categories: [
+      HISTORY_ORDER_CATEGORY,
+      ORDER_GENERAL_CATEGORY,
+      ORDER_MOVIE_CATEGORY,
       ORDER_MUSIC_CATEGORY,
     ],
   },
   {
-    id: 'Sport & Foot',
-    label: 'Sport & Foot',
+    id: 'Sport & Football',
+    label: 'Sport & Football',
     categories: [
       'Sport',
       'Football',
@@ -261,14 +268,14 @@ export const THEME_GROUPS: ThemeGroup[] = [
     ],
   },
   {
-    id: 'Jeux & Pop Culture',
-    label: 'Jeux & Pop Culture',
-    categories: ['Jeux-Vidéos', 'RAVUS', 'Meme', 'Twitch / Youtube', 'Énigmes'],
+    id: 'Web & Gaming',
+    label: 'Web & Gaming',
+    categories: ['Jeux-Vidéos', 'Twitch / Youtube', 'Meme', 'RAVUS'],
   },
   {
-    id: 'Découverte',
-    label: 'Découverte',
-    categories: ['Cuisine', 'Animaux'],
+    id: 'Nature & Cuisine',
+    label: 'Nature & Cuisine',
+    categories: ['Animaux', 'Cuisine'],
   },
 ];
 

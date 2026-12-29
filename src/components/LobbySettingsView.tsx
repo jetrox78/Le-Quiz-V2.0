@@ -1,5 +1,7 @@
 import {
   ArrowLeft,
+  ArrowRight,
+  CheckCheck,
   Clock,
   EyeOff,
   Film,
@@ -10,6 +12,7 @@ import {
   Minus,
   Play,
   Plus,
+  RotateCcw,
   Search,
   ShieldBan,
   SkipForward,
@@ -38,7 +41,6 @@ import {
   SERIES_FRAMES_CATEGORY,
   HISTORY_ORDER_CATEGORY,
   isBetaCategory,
-  isNewCategory,
   NEW_CATEGORIES,
   ORDER_GENERAL_CATEGORY,
   ORDER_MUSIC_CATEGORY,
@@ -126,16 +128,54 @@ interface QuickPreset {
   categories: string[] | 'ALL';
 }
 
-const NEW_CATEGORY_STAGGER_INDEX = new Map<string, number>(
-  Array.from(NEW_CATEGORIES).map((cat, idx) => [cat, idx]),
-);
+const CATEGORY_DISPLAY_LABELS: Record<string, string> = {
+  [BLINDTEST_V2_CAT]: 'Blindtest V2',
+  [HISTORY_ORDER_CATEGORY]: 'Histoire',
+  [ORDER_MUSIC_CATEGORY]: 'Musique',
+  [ORDER_GENERAL_CATEGORY]: 'Pays & Villes',
+  [ORDER_MOVIE_CATEGORY]: 'Films',
+  [COUNTRY_SHAPE_CATEGORY]: 'Devine le pays',
+  [FOOTBALL_CLUBS_CATEGORY]: 'Qui suis-je ?',
+  [FUT_CARD_CATEGORY]: 'Carte FUT',
+  'Twitch / Youtube': 'Twitch / YouTube',
+};
 
-function NewSparkleIcon({ className = 'h-2.5 w-2.5' }: { className?: string }) {
-  return (
-    <svg viewBox="0 0 16 16" fill="currentColor" className={className} aria-hidden="true">
-      <path d="M8 0.8L9.85 6.15L15.2 8L9.85 9.85L8 15.2L6.15 9.85L0.8 8L6.15 6.15L8 0.8Z" />
-    </svg>
-  );
+const CATEGORY_SUBTITLES: Record<string, string> = {
+  'Culture générale': 'Classique · Tous thèmes',
+  Sciences: 'Physique, bio & espace',
+  Histoire: 'Dates, empires & figures',
+  [HISTORY_ORDER_CATEGORY]: '5 événements · Frise chrono',
+  [MATH_CATEGORY]: 'Calcul mental · Rapide',
+  Géographie: 'Capitales & reliefs',
+  [MAP_COUNTRY_CATEGORY]: 'Carte interactive · Monde',
+  [MAP_FRANCE_CATEGORY]: 'Carte interactive · France',
+  [COUNTRY_SHAPE_CATEGORY]: 'Silhouette · Pays du monde',
+  Drapeaux: 'Pays & emblèmes',
+  [GUESS_LANGUAGE_CATEGORY]: 'Extrait audio · Langues',
+  [ORDER_GENERAL_CATEGORY]: 'Pays & villes · Pop. & superficie',
+  Cinéma: 'QCM & libre · Films cultes',
+  [MOVIE_FRAMES_CATEGORY]: '5 images · Points dégressifs',
+  [ORDER_MOVIE_CATEGORY]: '5 films · Année & Letterboxd',
+  Séries: 'QCM & libre · Séries TV',
+  [SERIES_FRAMES_CATEGORY]: '5 images · Progressive',
+  Musique: 'QCM & libre · Culture son',
+  Blindtest: 'Audio · Extraits classiques',
+  Sport: 'JO, F1, tennis & records',
+  Football: 'Clubs, joueurs & palmarès',
+  [FOOTBALL_CLUBS_CATEGORY]: 'Parcours de clubs · Foot',
+  [FUT_CARD_CATEGORY]: 'Indices progressifs · FC 27',
+  [GUESS_SCORE_CATEGORY]: 'Score exact · Matchs cultes',
+  'Jeux-Vidéos': 'Console, rétro & esport',
+  RAVUS: 'Spécial communauté',
+  Meme: 'Culture web & références',
+  'Twitch / Youtube': 'Créateurs, live & web',
+  Énigmes: 'Logique & casse-têtes',
+  Cuisine: 'Plats, origines & saveurs',
+  Animaux: 'Faune & records nature',
+};
+
+function getCategoryDisplayLabel(cat: string): string {
+  return CATEGORY_DISPLAY_LABELS[cat] ?? cat;
 }
 
 const QUICK_PRESETS: QuickPreset[] = [
@@ -150,28 +190,23 @@ const QUICK_PRESETS: QuickPreset[] = [
     label: 'Culture & Savoir',
     categories: [
       'Culture générale',
-      'Sciences',
-      'Histoire',
-      HISTORY_ORDER_CATEGORY,
-      'Géographie',
-      'Mathématiques',
-      'Drapeaux',
-      GUESS_LANGUAGE_CATEGORY,
-      'Animaux',
       'Énigmes',
+      'Sciences',
+      MATH_CATEGORY,
+      'Histoire',
+      'Géographie',
+      'Drapeaux',
     ],
   },
   {
-    id: 'pop',
-    label: 'Pop & Gaming',
+    id: 'cine',
+    label: 'Ciné & Séries',
     categories: [
       'Cinéma',
       'Séries',
-      'Jeux-Vidéos',
-      'Musique',
-      'Meme',
-      'Twitch / Youtube',
-      'RAVUS',
+      MOVIE_FRAMES_CATEGORY,
+      SERIES_FRAMES_CATEGORY,
+      ORDER_MOVIE_CATEGORY,
     ],
   },
   {
@@ -179,37 +214,165 @@ const QUICK_PRESETS: QuickPreset[] = [
     label: '100% Musique',
     categories: ['Musique', 'Blindtest', BLINDTEST_V2_CAT, ORDER_MUSIC_CATEGORY],
   },
+  {
+    id: 'ranking',
+    label: 'Range dans l\'ordre',
+    categories: [
+      HISTORY_ORDER_CATEGORY,
+      ORDER_GENERAL_CATEGORY,
+      ORDER_MOVIE_CATEGORY,
+      ORDER_MUSIC_CATEGORY,
+    ],
+  },
 ];
 
-function CategoryCheck({
+interface SectionAccent {
+  color: string;
+  checkBg: string;
+  iconBg: string;
+  headerBg: string;
+  panelBorder: string;
+  textClass: string;
+  configBtnClass: string;
+}
+
+const DEFAULT_SECTION_ACCENT: SectionAccent = {
+  color: '#94A3B8',
+  checkBg: '#64748B',
+  iconBg: 'rgba(148, 163, 184, 0.12)',
+  headerBg: 'rgba(148, 163, 184, 0.045)',
+  panelBorder: 'rgba(255, 255, 255, 0.08)',
+  textClass: 'text-slate-300',
+  configBtnClass: 'bg-white/[0.08] text-slate-200 hover:bg-white/[0.14] hover:text-white',
+};
+
+const SECTION_ACCENTS: Record<string, SectionAccent> = {
+  'Culture & Savoir': {
+    color: '#7C93F0',
+    checkBg: '#6178DA',
+    iconBg: 'rgba(124, 147, 240, 0.14)',
+    headerBg: 'rgba(124, 147, 240, 0.06)',
+    panelBorder: 'rgba(124, 147, 240, 0.18)',
+    textClass: 'text-[#AEBDF7]',
+    configBtnClass: 'bg-[#7C93F0]/15 text-[#C7D2FB] hover:bg-[#7C93F0]/25 hover:text-white',
+  },
+  'Géographie & Monde': {
+    color: '#46B6C9',
+    checkBg: '#3298AA',
+    iconBg: 'rgba(70, 182, 201, 0.14)',
+    headerBg: 'rgba(70, 182, 201, 0.055)',
+    panelBorder: 'rgba(70, 182, 201, 0.18)',
+    textClass: 'text-[#8CD6E3]',
+    configBtnClass: 'bg-[#46B6C9]/15 text-[#B4E5EE] hover:bg-[#46B6C9]/25 hover:text-white',
+  },
+  'Cinéma & Séries': {
+    color: '#DF7487',
+    checkBg: '#C45B6E',
+    iconBg: 'rgba(223, 116, 135, 0.14)',
+    headerBg: 'rgba(223, 116, 135, 0.06)',
+    panelBorder: 'rgba(223, 116, 135, 0.18)',
+    textClass: 'text-[#EFA9B6]',
+    configBtnClass: 'bg-[#DF7487]/15 text-[#F6CBD3] hover:bg-[#DF7487]/25 hover:text-white',
+  },
+  Musique: {
+    color: '#A580E6',
+    checkBg: '#8B65CE',
+    iconBg: 'rgba(165, 128, 230, 0.15)',
+    headerBg: 'rgba(165, 128, 230, 0.065)',
+    panelBorder: 'rgba(165, 128, 230, 0.2)',
+    textClass: 'text-[#CDB6F4]',
+    configBtnClass: 'bg-[#A580E6]/18 text-[#DDD0F8] hover:bg-[#A580E6]/28 hover:text-white',
+  },
+  "Range dans l'ordre": {
+    color: '#DFA946',
+    checkBg: '#C89232',
+    iconBg: 'rgba(223, 169, 70, 0.14)',
+    headerBg: 'rgba(223, 169, 70, 0.06)',
+    panelBorder: 'rgba(223, 169, 70, 0.2)',
+    textClass: 'text-[#ECCB87]',
+    configBtnClass: 'bg-[#DFA946]/18 text-[#F2DCAB] hover:bg-[#DFA946]/28 hover:text-white',
+  },
+  'Sport & Football': {
+    color: '#46B787',
+    checkBg: '#329A6E',
+    iconBg: 'rgba(70, 183, 135, 0.14)',
+    headerBg: 'rgba(70, 183, 135, 0.055)',
+    panelBorder: 'rgba(70, 183, 135, 0.18)',
+    textClass: 'text-[#8CDAB8]',
+    configBtnClass: 'bg-[#46B787]/15 text-[#B4E8D2] hover:bg-[#46B787]/25 hover:text-white',
+  },
+  'Web & Gaming': {
+    color: '#62A3E3',
+    checkBg: '#4A8AC9',
+    iconBg: 'rgba(98, 163, 227, 0.14)',
+    headerBg: 'rgba(98, 163, 227, 0.06)',
+    panelBorder: 'rgba(98, 163, 227, 0.18)',
+    textClass: 'text-[#A2CAF2]',
+    configBtnClass: 'bg-[#62A3E3]/15 text-[#C6DDF7] hover:bg-[#62A3E3]/25 hover:text-white',
+  },
+  'Nature & Cuisine': {
+    color: '#DC8D59',
+    checkBg: '#C27441',
+    iconBg: 'rgba(220, 141, 89, 0.14)',
+    headerBg: 'rgba(220, 141, 89, 0.06)',
+    panelBorder: 'rgba(220, 141, 89, 0.18)',
+    textClass: 'text-[#EEB996]',
+    configBtnClass: 'bg-[#DC8D59]/15 text-[#F4D1BA] hover:bg-[#DC8D59]/25 hover:text-white',
+  },
+};
+
+function getSectionAccent(groupId: string): SectionAccent {
+  return SECTION_ACCENTS[groupId] ?? DEFAULT_SECTION_ACCENT;
+}
+
+const SHORT_MODE_HINTS: Record<string, string> = {
+  [MAP_COUNTRY_CATEGORY]: 'Carte',
+  [MAP_FRANCE_CATEGORY]: 'Carte',
+  [COUNTRY_SHAPE_CATEGORY]: 'Silhouette',
+  [GUESS_LANGUAGE_CATEGORY]: 'Audio',
+  [MOVIE_FRAMES_CATEGORY]: '5 images',
+  [SERIES_FRAMES_CATEGORY]: '5 images',
+  Blindtest: 'Audio',
+  [HISTORY_ORDER_CATEGORY]: 'Frise',
+  [ORDER_GENERAL_CATEGORY]: 'Pop./km²',
+  [ORDER_MOVIE_CATEGORY]: 'Letterboxd',
+  [FOOTBALL_CLUBS_CATEGORY]: 'Clubs',
+  [FUT_CARD_CATEGORY]: 'FC 27',
+  [GUESS_SCORE_CATEGORY]: 'Score',
+};
+
+function CategoryCheckbox({
   checked,
-  isStreamerMode,
+  colorHex,
 }: {
   checked: boolean;
-  isStreamerMode: boolean;
+  colorHex: string;
 }) {
   return (
     <span
       aria-hidden="true"
-      className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md border transition-[transform,background-color,border-color] duration-150 ease-[cubic-bezier(0.34,1.56,0.64,1)] ${
+      style={
         checked
-          ? isStreamerMode
-            ? 'scale-100 border-[#9146FF] bg-[#9146FF] text-white'
-            : 'scale-100 border-amber-400 bg-amber-400 text-slate-950'
-          : 'scale-90 border-white/15 bg-[#070A12] text-transparent group-hover:border-white/35'
+          ? { backgroundColor: colorHex, borderColor: colorHex }
+          : undefined
+      }
+      className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-[6px] border transition-[background-color,border-color,transform] duration-150 ${
+        checked
+          ? 'scale-100 text-[#0B0E16]'
+          : 'scale-95 border-white/[0.16] bg-white/[0.02] text-transparent group-hover/row:border-white/35'
       }`}
     >
       <svg
         viewBox="0 0 12 12"
-        className={`h-3 w-3 transition-[transform,opacity] duration-150 ease-[cubic-bezier(0.16,1,0.3,1)] ${
-          checked ? 'scale-100 opacity-100' : 'scale-50 opacity-0'
+        className={`h-3 w-3 transition-opacity duration-150 ${
+          checked ? 'opacity-100' : 'opacity-0'
         }`}
       >
         <path
           d="M 2.3 6.2 L 4.8 8.7 L 9.7 3.4"
           fill="none"
           stroke="currentColor"
-          strokeWidth="2.2"
+          strokeWidth="2.35"
           strokeLinecap="round"
           strokeLinejoin="round"
         />
@@ -528,10 +691,6 @@ export function LobbySettingsView({
           : rawCategorySum;
 
   const loadedQuestionCount = Math.min(localSettings.questionCount, liveAvailableCount);
-  const deckRatio =
-    localSettings.questionCount > 0
-      ? Math.min(1, loadedQuestionCount / localSettings.questionCount)
-      : 0;
   const ravusEnabled = Boolean(localSettings.ravusMode);
   const ravusTotalCount = room.ravusQuestionsCount ?? 0;
   const blindtestV2Active = selectedSet.has(BLINDTEST_V2_CAT);
@@ -697,468 +856,288 @@ export function LobbySettingsView({
 
   const normalizedSearch = categorySearch.trim().toLowerCase();
 
-  // Filter categories within each theme while preserving balanced 3-column distribution
-  const groupsById = useMemo(() => {
-    const map = new Map<string, ThemeGroup & { visibleCategories: string[] }>();
+  // Filter categories cleanly across the balanced theme sections
+  const visibleGroups = useMemo(() => {
+    const result: Array<ThemeGroup & { visibleCategories: string[] }> = [];
     for (const g of allGroups) {
       const visibleCategories = g.categories.filter((cat) => {
         if (onlyActiveFilter && !selectedSet.has(cat)) return false;
         if (!normalizedSearch) return true;
-        const displayLabel =
-          cat === BLINDTEST_V2_CAT
-            ? 'Blindtest V2'
-            : cat === ORDER_MUSIC_CATEGORY
-              ? "Range dans l'ordre (Musique)"
-              : cat;
+        const displayLabel = getCategoryDisplayLabel(cat);
+        const subtitle = CATEGORY_SUBTITLES[cat] ?? '';
         return (
           cat.toLowerCase().includes(normalizedSearch) ||
           displayLabel.toLowerCase().includes(normalizedSearch) ||
+          subtitle.toLowerCase().includes(normalizedSearch) ||
           g.label.toLowerCase().includes(normalizedSearch)
         );
       });
       if (visibleCategories.length > 0) {
-        map.set(g.id, { ...g, visibleCategories });
+        result.push({ ...g, visibleCategories });
       }
     }
-    return map;
+    return result;
   }, [allGroups, onlyActiveFilter, normalizedSearch, selectedSet]);
-
-  // Balanced 3-column thematic structure (clear, scannable, logical groupings)
-  const balancedColumns = useMemo(() => {
-    const col1Ids = ['Culture & Sciences', 'Géographie & Langues'];
-    const col2Ids = ['Cinéma & Séries', 'Musique'];
-    const col3Ids = [
-      'Sport & Foot',
-      'Jeux & Pop Culture',
-      'Découverte',
-      ...(extraCustomCats.length > 0 ? ['Importées'] : []),
-    ];
-
-    const resolveCol = (ids: string[]) =>
-      ids
-        .map((id) => groupsById.get(id))
-        .filter((g): g is ThemeGroup & { visibleCategories: string[] } => Boolean(g));
-
-    return [resolveCol(col1Ids), resolveCol(col2Ids), resolveCol(col3Ids)].filter(
-      (col) => col.length > 0,
-    );
-  }, [groupsById, extraCustomCats.length]);
 
   const btAnswerLabel =
     btAnswerMode === 'qcm' ? 'QCM' : btAnswerMode === 'free' ? 'Libre' : 'Mix';
   const btTargetLabel =
     btGuessTarget === 'title' ? 'Titre' : btGuessTarget === 'artist' ? 'Artiste' : 'Mix';
 
-  const renderThemeSection = (
-    group: ThemeGroup & { visibleCategories: string[] },
-  ) => {
-    const eligible = group.categories.filter((c) => !isCatDisabledInMode(c));
-    const selectedInGroup = eligible.filter((c) => selectedSet.has(c)).length;
-    const allInGroup = eligible.length > 0 && selectedInGroup === eligible.length;
-    const isSoloGroup = allInGroup && selectedSet.size === eligible.length;
+  const renderCategoryRow = (cat: string, accent: SectionAccent) => {
+    const isDisabledForMode = isCatDisabledInMode(cat);
+    const enabled = !isDisabledForMode && selectedSet.has(cat);
+    const count = getCategoryDisplayCount(cat);
+    const isBlindtestV2 = cat === BLINDTEST_V2_CAT;
+    const isOrderMusic = cat === ORDER_MUSIC_CATEGORY;
+    const hasConfigButton = (isBlindtestV2 || isOrderMusic) && !room.useCustomBankOnly;
+    const isBeta = isBetaCategory(cat);
+    const displayLabel = getCategoryDisplayLabel(cat);
 
-    const groupRatio = eligible.length > 0 ? selectedInGroup / eligible.length : 0;
+    const inlineHint = isDisabledForMode
+      ? 'Normal'
+      : isBlindtestV2
+        ? `${selectedGenres.size}/${BLINDTEST_V2_GENRES.length}`
+        : isOrderMusic
+          ? `${selectedOrderGenres.size}/${BLINDTEST_V2_GENRES.length}`
+          : (SHORT_MODE_HINTS[cat] ?? null);
+
+    const fullSubtitle = isDisabledForMode
+      ? 'Mode Normal uniquement'
+      : isBlindtestV2
+        ? `${selectedGenres.size}/${BLINDTEST_V2_GENRES.length} genres · ${btAnswerLabel}/${btTargetLabel}`
+        : isOrderMusic
+          ? `${selectedOrderGenres.size}/${BLINDTEST_V2_GENRES.length} genres · Musique`
+          : (CATEGORY_SUBTITLES[cat] ?? 'Questions variées');
+
+    const tooltip = isDisabledForMode
+      ? 'Mode Normal uniquement'
+      : `${fullSubtitle}${isBeta ? ' · Bêta' : ''} · ${count} question${count > 1 ? 's' : ''}`;
+
+    const isAvatarIcon = cat === 'RAVUS' || cat === 'Meme';
 
     return (
-      <div key={group.id} className="space-y-2.5">
-        {/* Clean Editorial Theme Header + GPU Live Group Progress Hairline */}
-        <div className="relative border-b border-white/[0.08] pb-2">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-baseline gap-2 min-w-0">
-              <h2 className="truncate font-display text-sm font-bold tracking-tight text-white">
-                {group.label}
-              </h2>
-              <span
-                className={`font-mono text-[11px] font-semibold tabular-nums transition-colors duration-150 ${
-                  allInGroup
-                    ? isStreamerMode
-                      ? 'text-[#C49BFF]'
-                      : 'text-amber-300'
-                    : 'text-slate-500'
-                }`}
-              >
-                {selectedInGroup}
-                <span className="opacity-65">/{eligible.length}</span>
-              </span>
-            </div>
-
-            {isHost && eligible.length > 0 && (
-              <div className="flex items-center gap-1.5 shrink-0 sm:gap-2.5">
-                <button
-                  type="button"
-                  disabled={isSoloGroup}
-                  onClick={() => focusThemeGroup(group.categories)}
-                  title={`Jouer uniquement ${group.label}`}
-                  className={`inline-flex min-h-[36px] items-center px-1.5 -my-1.5 text-[11px] font-medium transition-colors duration-150 whitespace-nowrap active:scale-95 sm:min-h-0 sm:px-0 sm:my-0 ${
-                    isSoloGroup
-                      ? isStreamerMode
-                        ? 'text-[#C49BFF] cursor-default'
-                        : 'text-amber-300 cursor-default'
-                      : 'text-slate-500 hover:text-slate-200 cursor-pointer'
-                  }`}
-                >
-                  {isSoloGroup ? 'Solo actif' : 'Uniquement'}
-                </button>
-                <span aria-hidden="true" className="text-white/15">·</span>
-                <button
-                  type="button"
-                  onClick={() => toggleThemeGroup(group.categories)}
-                  className={`inline-flex min-h-[36px] items-center px-1.5 -my-1.5 text-[11px] font-semibold transition-colors duration-150 whitespace-nowrap cursor-pointer active:scale-95 sm:min-h-0 sm:px-0 sm:my-0 ${
-                    allInGroup
-                      ? 'text-slate-400 hover:text-white'
-                      : isStreamerMode
-                        ? 'text-[#C49BFF] hover:text-white'
-                        : 'text-amber-300 hover:text-amber-200'
-                  }`}
-                >
-                  {allInGroup ? 'Rien' : 'Tout'}
-                </button>
-              </div>
-            )}
-          </div>
-
-          <span
-            aria-hidden="true"
-            style={{ transform: `scaleX(${groupRatio})` }}
-            className={`pointer-events-none absolute -bottom-px left-0 h-[2px] w-full origin-left transition-transform duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] ${
-              isStreamerMode ? 'bg-[#9146FF]/85' : 'bg-amber-400/85'
-            }`}
+      <div
+        key={cat}
+        role="switch"
+        tabIndex={isHost && !isDisabledForMode ? 0 : -1}
+        aria-checked={enabled}
+        aria-disabled={!isHost || isDisabledForMode}
+        title={tooltip}
+        onClick={() => isHost && !isDisabledForMode && toggleCategory(cat)}
+        onKeyDown={(e) => {
+          if (
+            isHost &&
+            !isDisabledForMode &&
+            (e.key === 'Enter' || e.key === ' ')
+          ) {
+            e.preventDefault();
+            toggleCategory(cat);
+          }
+        }}
+        className={`group/row flex min-h-[48px] items-center gap-3 px-3.5 py-2 text-left transition-[background-color,transform] duration-150 focus-visible:bg-white/[0.06] focus-visible:outline-none ${
+          isDisabledForMode
+            ? 'opacity-35 cursor-not-allowed'
+            : enabled
+              ? 'hover:bg-white/[0.04]'
+              : 'hover:bg-white/[0.028]'
+        } ${isHost && !isDisabledForMode ? 'cursor-pointer active:scale-[0.992]' : ''}`}
+      >
+        <span
+          aria-hidden="true"
+          style={enabled ? { backgroundColor: accent.iconBg } : undefined}
+          className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition-[background-color,opacity,filter,transform] duration-150 ${
+            isAvatarIcon ? 'overflow-hidden' : ''
+          } ${
+            enabled
+              ? 'opacity-100 group-hover/row:scale-[1.04]'
+              : 'bg-white/[0.03] opacity-30 grayscale group-hover/row:opacity-70 group-hover/row:grayscale-0'
+          }`}
+        >
+          <CategoryIllustration
+            category={cat}
+            className={isAvatarIcon ? 'h-full w-full' : 'h-[21px] w-[21px]'}
           />
+        </span>
+
+        <div className="flex min-w-0 flex-1 items-baseline gap-1.5">
+          <span
+            className={`truncate font-display text-[13.5px] font-semibold leading-snug tracking-tight transition-colors duration-150 ${
+              enabled
+                ? 'text-slate-50 group-hover/row:text-white'
+                : 'text-slate-500 group-hover/row:text-slate-200'
+            }`}
+          >
+            {displayLabel}
+          </span>
+          {inlineHint && (
+            <span
+              className={`shrink-0 text-[10.5px] font-medium leading-none transition-colors duration-150 ${
+                enabled ? 'text-slate-400/75' : 'text-slate-600'
+              }`}
+            >
+              {inlineHint}
+            </span>
+          )}
         </div>
 
-        {/* Pure GPU-Composited Studio Switch-Plates */}
-        <div className="space-y-1.5">
-          {group.visibleCategories.map((cat) => {
-            const isDisabledForMode = isCatDisabledInMode(cat);
-            const enabled = !isDisabledForMode && selectedSet.has(cat);
-            const count = getCategoryDisplayCount(cat);
-            const isBlindtestV2 = cat === BLINDTEST_V2_CAT;
-            const isOrderMusic = cat === ORDER_MUSIC_CATEGORY;
-            const hasConfigButton = (isBlindtestV2 || isOrderMusic) && !room.useCustomBankOnly;
-            const isBeta = isBetaCategory(cat);
-            const isNew = isNewCategory(cat);
-            const newStaggerIdx = NEW_CATEGORY_STAGGER_INDEX.get(cat) ?? 0;
+        <div className="flex shrink-0 items-center gap-2.5">
+          {hasConfigButton && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                if (isBlindtestV2) {
+                  setEditingOrderMusic(false);
+                  setEditingBlindtestV2(true);
+                } else {
+                  setEditingBlindtestV2(false);
+                  setEditingOrderMusic(true);
+                }
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.stopPropagation();
+                }
+              }}
+              aria-label={`Régler ${displayLabel}`}
+              title={`Configurer les genres de ${displayLabel}`}
+              className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-semibold transition-colors cursor-pointer ${
+                enabled
+                  ? accent.configBtnClass
+                  : 'bg-white/[0.04] text-slate-500 hover:bg-white/[0.1] hover:text-slate-200'
+              }`}
+            >
+              <SlidersHorizontal className="h-3 w-3 shrink-0" />
+              <span>Régler</span>
+            </button>
+          )}
 
-            const displayLabel = isBlindtestV2
-              ? 'Blindtest V2'
-              : isOrderMusic
-                ? "Range dans l'ordre"
-                : cat === ORDER_GENERAL_CATEGORY
-                  ? "Range dans l'ordre"
-                  : cat === ORDER_MOVIE_CATEGORY
-                    ? "Range dans l'ordre"
-                    : cat === COUNTRY_SHAPE_CATEGORY
-                      ? 'Devine le pays'
-                      : cat === FUT_CARD_CATEGORY
-                        ? 'Carte FUT'
-                        : cat;
+          <span
+            className={`min-w-[26px] text-right font-mono text-[11px] font-medium tabular-nums transition-colors duration-150 ${
+              enabled
+                ? 'text-slate-400/90 group-hover/row:text-slate-200'
+                : 'text-slate-700 group-hover/row:text-slate-500'
+            }`}
+          >
+            {count}
+          </span>
 
-            const staticSubtitles: Record<string, string> = {
-              'Culture générale': 'Classique · Tous thèmes',
-              Sciences: 'Physique, bio & espace',
-              Histoire: 'Dates, empires & figures',
-              [HISTORY_ORDER_CATEGORY]: '5 événements · Frise chrono',
-              [MATH_CATEGORY]: 'Calcul mental · Rapide',
-              Géographie: 'Capitales & reliefs',
-              [MAP_COUNTRY_CATEGORY]: 'Carte interactive · Monde',
-              [MAP_FRANCE_CATEGORY]: 'Carte interactive · France',
-              [COUNTRY_SHAPE_CATEGORY]: 'Silhouette · Pays du monde',
-              Drapeaux: 'Pays & emblèmes',
-              [GUESS_LANGUAGE_CATEGORY]: 'Extrait audio · Langues',
-              [ORDER_GENERAL_CATEGORY]: '5 pays · Population & superficie',
-              Cinéma: 'QCM & libre · Films cultes',
-              [MOVIE_FRAMES_CATEGORY]: '5 images · Points dégressifs',
-              [ORDER_MOVIE_CATEGORY]: '5 films · Année & Letterboxd',
-              Séries: 'QCM & libre · Séries TV',
-              [SERIES_FRAMES_CATEGORY]: '5 images · Progressive',
-              Musique: 'QCM & libre · Culture son',
-              Blindtest: 'Audio · Extraits classiques',
-              Sport: 'JO, F1, tennis & records',
-              Football: 'Clubs, joueurs & palmarès',
-              [FOOTBALL_CLUBS_CATEGORY]: 'Parcours de clubs · Foot',
-              [FUT_CARD_CATEGORY]: 'Indices progressifs · FC 27',
-              [GUESS_SCORE_CATEGORY]: 'Score exact · Matchs cultes',
-              'Jeux-Vidéos': 'Console, rétro & esport',
-              RAVUS: 'Spécial communauté',
-              Meme: 'Culture web & références',
-              'Twitch / Youtube': 'Créateurs, live & web',
-              Énigmes: 'Logique & casse-têtes',
-              Cuisine: 'Plats, origines & saveurs',
-              Animaux: 'Faune & records nature',
-            };
-
-            const subtitleLabel = isDisabledForMode
-              ? 'Mode Normal uniquement'
-              : isBlindtestV2
-                ? `${selectedGenres.size}/${BLINDTEST_V2_GENRES.length} genres · ${btAnswerLabel}/${btTargetLabel}${isBeta ? ' · Bêta' : ''}`
-                : isOrderMusic
-                  ? `${selectedOrderGenres.size}/${BLINDTEST_V2_GENRES.length} genres · Musique${isBeta ? ' · Bêta' : ''}`
-                  : staticSubtitles[cat] ?? null;
-
-            return (
-              <div
-                key={cat}
-                role="button"
-                tabIndex={isHost && !isDisabledForMode ? 0 : -1}
-                aria-pressed={enabled}
-                onClick={() => isHost && !isDisabledForMode && toggleCategory(cat)}
-                onKeyDown={(e) => {
-                  if (
-                    isHost &&
-                    !isDisabledForMode &&
-                    (e.key === 'Enter' || e.key === ' ')
-                  ) {
-                    e.preventDefault();
-                    toggleCategory(cat);
-                  }
-                }}
-                className={`group relative flex min-h-[46px] items-center justify-between gap-2 overflow-hidden rounded-xl border px-2.5 ${
-                  hasConfigButton ? 'py-2' : 'py-1.5'
-                } transition-[transform,background-color,border-color] duration-150 ease-[cubic-bezier(0.16,1,0.3,1)] ${
-                  isDisabledForMode
-                    ? 'border-white/[0.04] bg-[#080B13]/40 opacity-40 cursor-not-allowed'
-                    : enabled
-                      ? isStreamerMode
-                        ? isNew
-                          ? 'border-emerald-400/30 bg-[#19132B] hover:border-emerald-400/55 hover:bg-[#1E1734]'
-                          : 'border-[#9146FF]/35 bg-[#19132B] hover:border-[#9146FF]/60 hover:bg-[#1E1734]'
-                        : isNew
-                          ? 'border-emerald-400/25 bg-[#121827] hover:border-emerald-400/50 hover:bg-[#151D2F]'
-                          : 'border-white/[0.11] bg-[#121827] hover:border-amber-400/35 hover:bg-[#151D2F]'
-                      : isNew
-                        ? 'border-emerald-400/18 bg-[#080B13]/75 hover:border-emerald-400/40 hover:bg-[#0D121E]'
-                        : 'border-white/[0.05] bg-[#080B13]/65 hover:border-white/15 hover:bg-[#0D121E]'
-                } ${isHost && !isDisabledForMode ? 'cursor-pointer hover:translate-x-0.5 active:scale-[0.985]' : ''}`}
-              >
-                {/* Inner vertical activation accent bar */}
-                <span
-                  aria-hidden="true"
-                  className={`pointer-events-none absolute inset-y-2 left-0 w-[2.5px] origin-center rounded-r-full transition-[transform,opacity] duration-150 ease-[cubic-bezier(0.16,1,0.3,1)] ${
-                    enabled ? 'scale-y-100 opacity-100' : 'scale-y-0 opacity-0'
-                  } ${isStreamerMode ? 'bg-[#9146FF]' : 'bg-amber-400'}`}
-                />
-
-                {/* Lightweight CSS-only diagonal activation sheen */}
-                {enabled && (
-                  <span
-                    aria-hidden="true"
-                    className="lequiz-cat-sheen pointer-events-none absolute inset-y-0 left-0 w-14 bg-white"
-                  />
-                )}
-
-                {/* Periodic staggered foil shimmer on highlighted new categories */}
-                {isNew && !isDisabledForMode && !prefersReducedMotion && (
-                  <span
-                    aria-hidden="true"
-                    style={{ animationDelay: `${newStaggerIdx * 0.45}s` }}
-                    className="lequiz-new-cat-sweep pointer-events-none absolute inset-y-0 left-0 w-12 bg-emerald-300 opacity-0"
-                  />
-                )}
-
-                {hasConfigButton ? (
-                  <div className="relative z-10 flex min-w-0 flex-1 items-center gap-2.5">
-                    {/* Recessed Illustration Socket */}
-                    <span
-                      aria-hidden="true"
-                      className={`relative flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-lg border transition-[transform,opacity,filter,background-color,border-color] duration-150 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:scale-105 group-hover:-rotate-3 ${
-                        enabled
-                          ? isStreamerMode
-                            ? 'lequiz-emoji-pop border-[#9146FF]/40 bg-[#1B1331]'
-                            : 'lequiz-emoji-pop border-amber-400/30 bg-[#171B2A]'
-                          : isNew
-                            ? 'border-emerald-400/20 bg-[#070A11] opacity-75 grayscale-[20%] group-hover:opacity-100 group-hover:grayscale-0'
-                            : 'border-white/[0.06] bg-[#070A11] opacity-50 grayscale-[55%] group-hover:opacity-90 group-hover:grayscale-0'
-                      }`}
-                    >
-                      <CategoryIllustration category={cat} className="h-6 w-6" />
-                    </span>
-
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1.5 gap-y-0.5 pt-[1px]">
-                          <span
-                            title={displayLabel}
-                            className={`text-[13px] leading-tight transition-colors duration-150 ${
-                              enabled
-                                ? 'font-semibold text-white'
-                                : isNew
-                                  ? 'font-semibold text-slate-200 group-hover:text-white'
-                                  : 'font-medium text-slate-400 group-hover:text-slate-200'
-                            }`}
-                          >
-                            {displayLabel}
-                          </span>
-                          {isNew && (
-                            <span
-                              className={`inline-flex shrink-0 items-center gap-1 rounded-[5px] border px-1.5 py-[1px] font-mono text-[8.5px] font-extrabold uppercase tracking-[0.04em] transition-colors duration-150 ${
-                                isDisabledForMode
-                                  ? 'border-white/10 bg-white/[0.03] text-slate-500'
-                                  : enabled
-                                    ? 'border-emerald-400/45 bg-emerald-400/15 text-emerald-300'
-                                    : 'border-emerald-400/30 bg-emerald-400/10 text-emerald-300/90 group-hover:border-emerald-400/50 group-hover:text-emerald-200'
-                              }`}
-                            >
-                              <NewSparkleIcon
-                                className={`h-2 w-2 shrink-0 transition-transform duration-300 ease-[cubic-bezier(0.34,1.56,0.64,1)] group-hover:rotate-90 group-hover:scale-125 ${
-                                  !isDisabledForMode && !prefersReducedMotion
-                                    ? 'lequiz-new-star-twinkle'
-                                    : ''
-                                }`}
-                              />
-                              <span>Nouveau</span>
-                            </span>
-                          )}
-                        </div>
-
-                        <div className="flex shrink-0 items-center gap-2">
-                          <span
-                            className={`min-w-[2.4ch] text-right font-mono text-[11px] tabular-nums transition-colors duration-150 ${
-                              enabled ? 'text-slate-300' : 'text-slate-600 group-hover:text-slate-400'
-                            }`}
-                          >
-                            {count}
-                          </span>
-                          <CategoryCheck checked={enabled} isStreamerMode={isStreamerMode} />
-                        </div>
-                      </div>
-
-                      <div className="mt-1.5 flex items-center justify-between gap-2">
-                        {subtitleLabel ? (
-                          <p
-                            title={subtitleLabel}
-                            className="min-w-0 truncate font-mono text-[10px] tabular-nums text-slate-400"
-                          >
-                            {subtitleLabel}
-                          </p>
-                        ) : (
-                          <span />
-                        )}
-
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            if (isBlindtestV2) {
-                              setEditingOrderMusic(false);
-                              setEditingBlindtestV2(true);
-                            } else {
-                              setEditingBlindtestV2(false);
-                              setEditingOrderMusic(true);
-                            }
-                          }}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter' || e.key === ' ') {
-                              e.stopPropagation();
-                            }
-                          }}
-                          className={`inline-flex h-7 items-center gap-1 rounded-md border px-2 text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer active:scale-95 sm:h-6 sm:text-[10.5px] ${
-                            isStreamerMode
-                              ? 'border-[#9146FF]/40 bg-[#9146FF]/15 text-[#DDD6FE] hover:bg-[#9146FF]/28'
-                              : 'border-white/15 bg-white/[0.06] text-slate-100 hover:border-amber-400/50 hover:text-white'
-                          }`}
-                        >
-                          <SlidersHorizontal className="h-3 w-3 shrink-0" />
-                          <span>Régler</span>
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                ) : (
-                  <>
-                    <div className="relative z-10 flex min-w-0 flex-1 items-center gap-2.5">
-                      {/* Recessed Illustration Socket */}
-                      <span
-                        aria-hidden="true"
-                        className={`relative flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-lg border transition-[transform,opacity,filter,background-color,border-color] duration-150 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:scale-105 group-hover:-rotate-3 ${
-                          enabled
-                            ? isStreamerMode
-                              ? 'lequiz-emoji-pop border-[#9146FF]/40 bg-[#1B1331]'
-                              : 'lequiz-emoji-pop border-amber-400/30 bg-[#171B2A]'
-                            : isNew
-                              ? 'border-emerald-400/20 bg-[#070A11] opacity-75 grayscale-[20%] group-hover:opacity-100 group-hover:grayscale-0'
-                              : 'border-white/[0.06] bg-[#070A11] opacity-50 grayscale-[55%] group-hover:opacity-90 group-hover:grayscale-0'
-                        }`}
-                      >
-                        <CategoryIllustration
-                          category={cat}
-                          className={cat === 'RAVUS' || cat === 'Meme' ? 'h-full w-full' : 'h-6 w-6'}
-                        />
-                      </span>
-
-                      <div className="min-w-0 flex-1">
-                        <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5">
-                          <span
-                            title={cat}
-                            className={`truncate text-[13px] leading-tight transition-colors duration-150 ${
-                              enabled
-                                ? 'font-semibold text-white'
-                                : isNew
-                                  ? 'font-semibold text-slate-200 group-hover:text-white'
-                                  : 'font-medium text-slate-400 group-hover:text-slate-200'
-                            }`}
-                          >
-                            {displayLabel}
-                          </span>
-                          {isNew && (
-                            <span
-                              className={`inline-flex shrink-0 items-center gap-1 rounded-[5px] border px-1.5 py-[1px] font-mono text-[8.5px] font-extrabold uppercase tracking-[0.04em] transition-colors duration-150 ${
-                                isDisabledForMode
-                                  ? 'border-white/10 bg-white/[0.03] text-slate-500'
-                                  : enabled
-                                    ? 'border-emerald-400/45 bg-emerald-400/15 text-emerald-300'
-                                    : 'border-emerald-400/30 bg-emerald-400/10 text-emerald-300/90 group-hover:border-emerald-400/50 group-hover:text-emerald-200'
-                              }`}
-                            >
-                              <NewSparkleIcon
-                                className={`h-2 w-2 shrink-0 transition-transform duration-300 ease-[cubic-bezier(0.34,1.56,0.64,1)] group-hover:rotate-90 group-hover:scale-125 ${
-                                  !isDisabledForMode && !prefersReducedMotion
-                                    ? 'lequiz-new-star-twinkle'
-                                    : ''
-                                }`}
-                              />
-                              <span>Nouveau</span>
-                            </span>
-                          )}
-                          {isBeta && !subtitleLabel && (
-                            <span className="shrink-0 font-mono text-[10px] text-slate-500">
-                              Bêta
-                            </span>
-                          )}
-                        </div>
-                        {subtitleLabel && (
-                          <p
-                            title={subtitleLabel}
-                            className="mt-0.5 truncate font-mono text-[10px] tabular-nums text-slate-400"
-                          >
-                            {subtitleLabel}
-                          </p>
-                        )}
-                      </div>
-                    </div>
-
-                    <div className="relative z-10 flex shrink-0 items-center gap-2">
-                      <span
-                        className={`min-w-[2.4ch] text-right font-mono text-[11px] tabular-nums transition-colors duration-150 ${
-                          enabled ? 'text-slate-300' : 'text-slate-600 group-hover:text-slate-400'
-                        }`}
-                      >
-                        {count}
-                      </span>
-
-                      <CategoryCheck
-                        checked={enabled}
-                        isStreamerMode={isStreamerMode}
-                      />
-                    </div>
-                  </>
-                )}
-              </div>
-            );
-          })}
+          <CategoryCheckbox checked={enabled} colorHex={accent.checkBg} />
         </div>
       </div>
     );
   };
+
+  const renderThemeSection = (
+    group: ThemeGroup & { visibleCategories: string[] },
+  ) => {
+    const accent = getSectionAccent(group.id);
+    const eligible = group.categories.filter((c) => !isCatDisabledInMode(c));
+    const selectedInGroup = eligible.filter((c) => selectedSet.has(c)).length;
+    const allInGroup = eligible.length > 0 && selectedInGroup === eligible.length;
+    const noneInGroup = selectedInGroup === 0;
+    const isSoloGroup = allInGroup && selectedSet.size === eligible.length;
+    const fillRatio =
+      eligible.length > 0 ? Math.round((selectedInGroup / eligible.length) * 100) : 0;
+
+    return (
+      <section
+        key={group.id}
+        style={{
+          borderColor: noneInGroup ? 'rgba(255, 255, 255, 0.06)' : accent.panelBorder,
+        }}
+        className="group/sec overflow-hidden rounded-2xl border bg-[#10141F]/90 transition-colors duration-200"
+      >
+        {/* Integrated Theme Header */}
+        <div
+          style={{
+            backgroundColor: noneInGroup ? 'rgba(255, 255, 255, 0.015)' : accent.headerBg,
+          }}
+          className="relative flex items-center justify-between gap-2 border-b border-white/[0.05] px-3.5 py-2.5 transition-colors duration-200"
+        >
+          <div className="flex min-w-0 items-center gap-2">
+            <span
+              aria-hidden="true"
+              style={{ backgroundColor: noneInGroup ? '#334155' : accent.color }}
+              className="h-3.5 w-1 shrink-0 rounded-full transition-colors duration-200"
+            />
+            <h2 className="truncate font-display text-[13.5px] font-bold tracking-tight text-white">
+              {group.label}
+            </h2>
+            <span
+              className={`shrink-0 font-mono text-[10.5px] font-semibold tabular-nums transition-colors duration-150 ${
+                noneInGroup
+                  ? 'text-slate-600'
+                  : allInGroup
+                    ? accent.textClass
+                    : 'text-slate-400'
+              }`}
+            >
+              {selectedInGroup}/{eligible.length}
+            </span>
+          </div>
+
+          {isHost && eligible.length > 0 && (
+            <div className="flex shrink-0 items-center gap-2 text-[11px] opacity-65 transition-opacity duration-150 group-hover/sec:opacity-100">
+              <button
+                type="button"
+                disabled={isSoloGroup}
+                onClick={() => focusThemeGroup(group.categories)}
+                title={`Jouer uniquement ${group.label}`}
+                className={`font-medium transition-colors whitespace-nowrap ${
+                  isSoloGroup
+                    ? `${accent.textClass} cursor-default`
+                    : 'text-slate-400 hover:text-white cursor-pointer'
+                }`}
+              >
+                Uniquement
+              </button>
+              <span aria-hidden="true" className="text-white/15">·</span>
+              <button
+                type="button"
+                onClick={() => toggleThemeGroup(group.categories)}
+                className={`font-medium transition-colors whitespace-nowrap cursor-pointer ${
+                  allInGroup
+                    ? 'text-slate-400 hover:text-rose-200'
+                    : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                {allInGroup ? 'Rien' : 'Tout'}
+              </button>
+            </div>
+          )}
+
+          {/* Razor-thin live completion fill along the header base */}
+          <span
+            aria-hidden="true"
+            style={{
+              width: `${fillRatio}%`,
+              backgroundColor: accent.color,
+            }}
+            className="pointer-events-none absolute bottom-0 left-0 h-[1.5px] opacity-70 transition-[width] duration-200 ease-out"
+          />
+        </div>
+
+        <div className="divide-y divide-white/[0.045]">
+          {group.visibleCategories.map((cat) => renderCategoryRow(cat, accent))}
+        </div>
+      </section>
+    );
+  };
+
+  const useBalancedColumns = !normalizedSearch && !onlyActiveFilter;
+  const visibleGroupById = useMemo(
+    () => new Map(visibleGroups.map((g) => [g.id, g])),
+    [visibleGroups],
+  );
+  const balancedColumnIds: string[][] = [
+    ['Culture & Savoir', 'Musique', 'Nature & Cuisine'],
+    ['Géographie & Monde', 'Sport & Football'],
+    ['Cinéma & Séries', "Range dans l'ordre", 'Web & Gaming'],
+  ];
+  const assignedColumnIds = new Set(balancedColumnIds.flat());
+  const extraVisibleGroups = visibleGroups.filter((g) => !assignedColumnIds.has(g.id));
 
   return (
     <motion.div
@@ -1393,269 +1372,246 @@ export function LobbySettingsView({
                     : false
                 }
                 animate={{ opacity: 1, x: 0 }}
-                transition={{ duration: 0.12, ease: [0.16, 1, 0.3, 1] }}
-                className="space-y-5"
+                transition={{ duration: 0.14, ease: [0.16, 1, 0.3, 1] }}
+                className="space-y-6"
               >
-                {/* Ergonomic Bar 1: Quick Presets + Deck Meter + Difficulties */}
-                <div className="space-y-3 border-b border-white/[0.08] pb-4">
-                  <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-                    {/* Quick Presets (1-click party themes) */}
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="mr-1 text-xs font-medium text-slate-400 whitespace-nowrap">
-                        En un clic :
-                      </span>
-                      {QUICK_PRESETS.map((preset) => {
-                        const isActive = activePresetId === preset.id;
-                        const isNewPreset = preset.id === 'new';
-                        return (
-                          <span key={preset.id} className="contents">
-                            <motion.button
-                              type="button"
-                              disabled={!isHost}
-                              whileTap={isHost && !prefersReducedMotion ? { scale: 0.95 } : undefined}
-                              onClick={() => applyPreset(preset)}
-                              className={`group relative inline-flex min-h-[38px] items-center gap-1.5 rounded-lg px-3 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 sm:h-8 sm:min-h-0 ${
-                                isActive
-                                  ? isStreamerMode
-                                    ? 'text-white'
-                                    : 'text-slate-950'
-                                  : isNewPreset
-                                    ? 'border border-emerald-400/30 bg-emerald-400/10 text-emerald-300 hover:border-emerald-400/55 hover:text-emerald-200'
-                                    : 'border border-white/[0.08] bg-white/[0.025] text-slate-300 hover:border-white/20 hover:text-white'
-                              } ${isHost ? 'cursor-pointer' : 'cursor-default opacity-70'}`}
-                            >
-                              {isActive && (
-                                <motion.span
-                                  layoutId="quick-preset-bg"
-                                  transition={
-                                    prefersReducedMotion
-                                      ? { duration: 0 }
-                                      : { type: 'spring', stiffness: 460, damping: 32 }
-                                  }
-                                  className={`absolute inset-0 rounded-lg ${
-                                    isStreamerMode ? 'bg-[#9146FF]' : 'bg-amber-400'
-                                  }`}
-                                />
-                              )}
-                              {isNewPreset && (
-                                <NewSparkleIcon
-                                  className={`relative z-10 h-2.5 w-2.5 shrink-0 transition-transform duration-300 ease-[cubic-bezier(0.34,1.56,0.64,1)] group-hover:rotate-90 group-hover:scale-110 ${
-                                    isActive
-                                      ? isStreamerMode
-                                        ? 'text-white'
-                                        : 'text-slate-950'
-                                      : 'text-emerald-300'
-                                  }`}
-                                />
-                              )}
-                              <span className="relative z-10">{preset.label}</span>
-                            </motion.button>
-
-                            {preset.id === 'all' && isHost && (
-                              <motion.button
-                                type="button"
-                                disabled={selectedSet.size === 0}
-                                whileTap={
-                                  selectedSet.size > 0 && !prefersReducedMotion
-                                    ? { scale: 0.95 }
-                                    : undefined
-                                }
-                                onClick={deactivateAllCategories}
-                                title="Désélectionner toutes les catégories"
-                                className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 sm:h-8 sm:min-h-0 ${
-                                  selectedSet.size > 0
-                                    ? 'border-rose-400/35 bg-rose-500/12 text-rose-200 hover:border-rose-400/60 hover:bg-rose-500/20 hover:text-white cursor-pointer'
-                                    : 'border-white/[0.06] bg-white/[0.02] text-slate-600 opacity-50 cursor-not-allowed'
-                                }`}
-                              >
-                                <X className="h-3.5 w-3.5 shrink-0" />
-                                <span>Tout décocher</span>
-                              </motion.button>
-                            )}
-                          </span>
-                        );
-                      })}
-                    </div>
-
-                    {/* Difficulty Toggles */}
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="mr-1 text-xs font-medium text-slate-400 whitespace-nowrap">
-                        Niveaux :
-                      </span>
-                      {ALL_DIFFICULTIES.map((diff) => {
-                        const meta = DIFFICULTY_META[diff];
-                        const active = selectedDiffs.has(diff);
-                        const count = room.difficultyCounts?.[diff] ?? 0;
-
-                        return (
-                          <motion.button
-                            key={diff}
-                            type="button"
-                            disabled={!isHost}
-                            whileTap={isHost && !prefersReducedMotion ? { scale: 0.95 } : undefined}
-                            onClick={() => toggleDifficulty(diff)}
-                            aria-pressed={active}
-                            className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 sm:h-8 sm:min-h-0 ${
-                              active
-                                ? 'border-white/25 bg-white/[0.08] text-white'
-                                : 'border-white/[0.07] bg-transparent text-slate-500 hover:border-white/15 hover:text-slate-300'
-                            } ${isHost ? 'cursor-pointer' : 'cursor-default'}`}
-                          >
-                            <motion.span
-                              initial={false}
-                              animate={{
-                                scale: active ? 1.15 : 0.75,
-                                opacity: active ? 1 : 0.3,
-                              }}
-                              transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
-                              className={`h-1.5 w-1.5 rounded-full ${meta.dotClass}`}
-                            />
-                            <span>{meta.label}</span>
-                            <span className="font-mono text-[11px] tabular-nums opacity-65">
-                              {count}
-                            </span>
-                          </motion.button>
-                        );
-                      })}
-                    </div>
-                  </div>
-
-                  {/* Second Control Row: Search + "Actives uniquement" + Slim Readiness Bar */}
-                  <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
-                    <div className="flex flex-wrap items-center gap-2 flex-1">
-                      <div className="relative min-w-[160px] flex-1 sm:max-w-xs">
+                {/* Clean Control Bar */}
+                <div className="space-y-3">
+                  <div className="flex flex-col gap-2.5 lg:flex-row lg:items-center lg:justify-between">
+                    <div className="flex flex-1 flex-wrap items-center gap-2">
+                      <div className="relative min-w-[190px] flex-1 sm:max-w-[250px]">
                         <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
                         <input
                           type="text"
                           value={categorySearch}
                           onChange={(e) => setCategorySearch(e.target.value)}
-                          placeholder="Filtrer par nom..."
+                          onKeyDown={(e) => {
+                            if (e.key === 'Escape' && categorySearch) {
+                              e.stopPropagation();
+                              setCategorySearch('');
+                            }
+                          }}
+                          placeholder="Rechercher une catégorie..."
                           aria-label="Rechercher une catégorie"
-                          className={`h-10 w-full rounded-lg border pl-8 pr-9 text-base text-white placeholder:text-slate-500 transition-colors focus:outline-none sm:h-9 sm:pr-8 sm:text-xs ${
-                            isStreamerMode
-                              ? 'border-white/10 bg-[#0F0C1A] focus:border-[#9146FF]'
-                              : 'border-white/10 bg-[#080C15] focus:border-white/30'
-                          }`}
+                          className="h-9 w-full rounded-lg border border-white/[0.1] bg-[#0D1017] pl-9 pr-8 text-xs text-white placeholder:text-slate-500 transition-colors focus:border-white/30 focus:outline-none"
                         />
                         {categorySearch && (
                           <button
                             type="button"
                             onClick={() => setCategorySearch('')}
                             aria-label="Effacer la recherche"
-                            className="absolute right-0.5 top-1/2 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-md text-slate-400 hover:text-white cursor-pointer sm:right-1 sm:h-8 sm:w-8"
+                            className="absolute right-1.5 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-md text-slate-400 hover:bg-white/[0.06] hover:text-white cursor-pointer"
                           >
                             <X className="h-3.5 w-3.5" />
                           </button>
                         )}
                       </div>
 
-                      <motion.button
+                      {/* Segmented Difficulty */}
+                      <div
+                        role="group"
+                        aria-label="Difficulté"
+                        className="inline-flex h-9 items-center gap-0.5 rounded-lg border border-white/[0.09] bg-[#0D1017] p-0.5"
+                      >
+                        {ALL_DIFFICULTIES.map((diff) => {
+                          const meta = DIFFICULTY_META[diff];
+                          const active = selectedDiffs.has(diff);
+                          return (
+                            <button
+                              key={diff}
+                              type="button"
+                              disabled={!isHost}
+                              onClick={() => toggleDifficulty(diff)}
+                              aria-pressed={active}
+                              title={`${room.difficultyCounts?.[diff] ?? 0} questions ${meta.label.toLowerCase()}s`}
+                              className={`inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                                active
+                                  ? 'bg-white/[0.11] text-white'
+                                  : 'text-slate-500 hover:bg-white/[0.04] hover:text-slate-300'
+                              } ${isHost ? 'cursor-pointer' : 'cursor-default'}`}
+                            >
+                              <span
+                                aria-hidden="true"
+                                className={`h-1.5 w-1.5 rounded-full ${meta.dotClass} ${
+                                  active ? 'opacity-90' : 'opacity-20'
+                                }`}
+                              />
+                              <span>{meta.label}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      <button
                         type="button"
-                        whileTap={!prefersReducedMotion ? { scale: 0.96 } : undefined}
                         onClick={() => setOnlyActiveFilter((prev) => !prev)}
                         aria-pressed={onlyActiveFilter}
-                        className={`min-h-[40px] rounded-lg border px-3 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer sm:h-9 sm:min-h-0 ${
+                        className={`inline-flex h-9 items-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
                           onlyActiveFilter
-                            ? isStreamerMode
-                              ? 'border-[#9146FF]/50 bg-[#9146FF]/15 text-[#DDD6FE]'
-                              : 'border-amber-400/45 bg-amber-400/10 text-amber-200'
-                            : 'border-white/10 bg-transparent text-slate-400 hover:border-white/20 hover:text-slate-200'
+                            ? 'border-white/25 bg-white/[0.12] text-white'
+                            : 'border-white/[0.09] bg-[#0D1017] text-slate-400 hover:border-white/20 hover:text-white'
                         }`}
                       >
-                        Actives uniquement ({selectedSet.size})
-                      </motion.button>
-                    </div>
-
-                    {/* Slim Live Readiness Meter + Direct Shortcut to Game Parameters */}
-                    <div className="flex flex-wrap items-center justify-between gap-3 shrink-0 sm:justify-start">
-                      <div className="flex items-center gap-2">
-                        <div className="h-1.5 w-20 overflow-hidden rounded-full bg-white/[0.08]">
-                          <motion.div
-                            initial={false}
-                            animate={{ scaleX: deckRatio }}
-                            transition={
-                              prefersReducedMotion
-                                ? { duration: 0 }
-                                : { type: 'spring', stiffness: 260, damping: 28 }
-                            }
-                            style={{ originX: 0 }}
-                            className={`h-full w-full rounded-full ${
-                              loadedQuestionCount === 0
-                                ? 'bg-rose-400'
-                                : isStreamerMode
-                                  ? 'bg-[#9146FF]'
-                                  : 'bg-amber-400'
-                            }`}
-                          />
-                        </div>
-                        <span className="font-mono text-xs tabular-nums text-slate-300 whitespace-nowrap">
-                          {loadedQuestionCount}/{localSettings.questionCount} prêtes
+                        <span>Actives</span>
+                        <span className="font-mono text-[11px] tabular-nums opacity-75">
+                          {selectedSet.size}
                         </span>
-                      </div>
-
-                      <motion.button
-                        type="button"
-                        whileHover={!prefersReducedMotion ? { y: -1 } : undefined}
-                        whileTap={!prefersReducedMotion ? { scale: 0.96 } : undefined}
-                        onClick={() => switchTab('rules')}
-                        className={`group inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer sm:h-8 sm:min-h-0 ${
-                          isStreamerMode
-                            ? 'border-[#9146FF]/35 bg-[#9146FF]/10 text-[#DDD6FE] hover:bg-[#9146FF]/22'
-                            : 'border-white/12 bg-white/[0.04] text-slate-200 hover:border-amber-400/50 hover:text-white'
-                        }`}
-                      >
-                        <SlidersHorizontal className="h-3 w-3 shrink-0 transition-transform duration-150 group-hover:rotate-12" />
-                        <span>Chrono & questions · {localSettings.timePerQuestion}s</span>
-                      </motion.button>
+                      </button>
                     </div>
+
+                    {/* Right Bulk Actions */}
+                    {isHost && (
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onQueueUpdate({ selectedCategories: allEligibleCategories })
+                          }
+                          disabled={selectedSet.size === allEligibleCategories.length}
+                          className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-white/[0.14] bg-white/[0.06] px-3 text-xs font-semibold text-slate-100 transition-colors hover:border-white/28 hover:bg-white/[0.12] disabled:cursor-not-allowed disabled:opacity-35 cursor-pointer whitespace-nowrap"
+                        >
+                          <CheckCheck className="h-3.5 w-3.5 shrink-0" />
+                          <span>Tout cocher</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={selectedSet.size === 0}
+                          onClick={deactivateAllCategories}
+                          className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-rose-400/50 bg-rose-500/18 px-3.5 text-xs font-semibold text-rose-100 transition-colors hover:border-rose-300/75 hover:bg-rose-500/30 hover:text-white disabled:cursor-not-allowed disabled:opacity-35 cursor-pointer whitespace-nowrap"
+                        >
+                          <X className="h-3.5 w-3.5 shrink-0" />
+                          <span>Tout décocher</span>
+                        </button>
+                      </div>
+                    )}
                   </div>
+
+                  {/* Quick Presets Line */}
+                  {isHost && (
+                    <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 text-xs">
+                      <span className="shrink-0 pr-1 text-[11.5px] font-medium text-slate-500">
+                        Sélections :
+                      </span>
+                      {QUICK_PRESETS.filter((p) => p.id !== 'all').map((preset) => {
+                        const isActive = activePresetId === preset.id;
+                        return (
+                          <button
+                            key={preset.id}
+                            type="button"
+                            onClick={() => {
+                              applyPreset(preset);
+                              setOnlyActiveFilter(false);
+                            }}
+                            className={`shrink-0 rounded-lg border px-2.5 py-1 text-[11.5px] font-medium transition-colors whitespace-nowrap cursor-pointer ${
+                              isActive
+                                ? 'border-white/25 bg-white/[0.11] text-white'
+                                : 'border-transparent bg-white/[0.03] text-slate-400 hover:bg-white/[0.07] hover:text-slate-100'
+                            }`}
+                          >
+                            {preset.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
 
-                {/* Panoramic 3-Column Separated Theme Board (All 21 Categories at a Glance!) */}
-                {balancedColumns.length === 0 ? (
-                  <motion.div
-                    initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.98 }}
-                    animate={{ opacity: 1, scale: 1 }}
-                    transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
-                    className="py-10 text-center"
-                  >
-                    <p className="text-sm font-semibold text-white">
+                {/* Balanced 3-Column Grouped Theme Lists */}
+                {visibleGroups.length === 0 ? (
+                  <div className="rounded-xl border border-white/[0.07] bg-[#10131A] py-14 px-4 text-center">
+                    <p className="font-display text-base font-bold text-white">
                       {onlyActiveFilter && selectedSet.size === 0
-                        ? 'Aucune catégorie active pour le moment'
+                        ? 'Aucune catégorie active'
                         : `Aucune catégorie trouvée pour « ${categorySearch} »`}
                     </p>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setCategorySearch('');
-                        setOnlyActiveFilter(false);
-                      }}
-                      className={`mt-2 text-xs font-semibold cursor-pointer ${
-                        isStreamerMode
-                          ? 'text-[#C49BFF] hover:text-white'
-                          : 'text-amber-300 hover:text-amber-200'
-                      }`}
-                    >
-                      Afficher toutes les catégories
-                    </button>
-                  </motion.div>
-                ) : (
-                  <div
-                    className={`grid grid-cols-1 gap-x-5 gap-y-6 xl:gap-x-8 ${
-                      balancedColumns.length === 1
-                        ? 'max-w-md'
-                        : balancedColumns.length === 2
-                          ? 'md:grid-cols-2'
-                          : 'md:grid-cols-2 lg:grid-cols-3'
-                    }`}
-                  >
-                    {balancedColumns.map((colGroups, colIdx) => (
-                      <div key={colIdx} className="min-w-0 space-y-6">
-                        {colGroups.map((group) => renderThemeSection(group))}
+                    <p className="mt-1 text-xs text-slate-500">
+                      {onlyActiveFilter && selectedSet.size === 0
+                        ? 'Choisissez des thèmes ci-dessous ou réactivez toutes les catégories.'
+                        : 'Essayez un autre mot-clé ou affichez toutes les catégories.'}
+                    </p>
+                    <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCategorySearch('');
+                          setOnlyActiveFilter(false);
+                        }}
+                        className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-white/15 bg-white/[0.06] px-3.5 text-xs font-semibold text-white transition-colors hover:bg-white/[0.12] cursor-pointer"
+                      >
+                        <RotateCcw className="h-3.5 w-3.5" />
+                        <span>Tout afficher</span>
+                      </button>
+                      {isHost && onlyActiveFilter && selectedSet.size === 0 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onQueueUpdate({ selectedCategories: allEligibleCategories });
+                            setOnlyActiveFilter(false);
+                          }}
+                          className={`inline-flex h-9 items-center gap-1.5 rounded-lg px-3.5 text-xs font-semibold text-slate-950 transition-colors cursor-pointer ${
+                            isStreamerMode
+                              ? 'bg-[#9146FF] text-white hover:bg-[#8238F2]'
+                              : 'bg-amber-400 hover:bg-amber-300'
+                          }`}
+                        >
+                          <CheckCheck className="h-3.5 w-3.5" />
+                          <span>Tout activer</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ) : useBalancedColumns ? (
+                  <div className="space-y-6">
+                    <div className="grid grid-cols-1 gap-x-6 gap-y-6 md:grid-cols-2 lg:grid-cols-3">
+                      {balancedColumnIds.map((colIds, colIndex) => (
+                        <div key={`col-${colIndex}`} className="space-y-6">
+                          {colIds.map((id) => {
+                            const group = visibleGroupById.get(id);
+                            return group ? renderThemeSection(group) : null;
+                          })}
+                        </div>
+                      ))}
+                    </div>
+
+                    {extraVisibleGroups.length > 0 && (
+                      <div className="grid grid-cols-1 gap-x-6 gap-y-6 md:grid-cols-2 lg:grid-cols-3">
+                        {extraVisibleGroups.map((group) => renderThemeSection(group))}
                       </div>
-                    ))}
+                    )}
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 gap-x-6 gap-y-6 md:grid-cols-2 lg:grid-cols-3">
+                    {visibleGroups.map((group) => renderThemeSection(group))}
                   </div>
                 )}
+
+                {/* Quiet Footer Summary */}
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.07] pt-4 text-xs text-slate-400">
+                  <p className="tabular-nums">
+                    <span className="font-semibold text-white">{selectedSet.size}</span>
+                    /{totalKnownCategories} catégories actives
+                    <span aria-hidden="true" className="mx-1.5 text-slate-600">·</span>
+                    <span
+                      className={`font-semibold ${
+                        liveAvailableCount === 0
+                          ? 'text-rose-300'
+                          : 'text-slate-200'
+                      }`}
+                    >
+                      {liveAvailableCount} questions
+                    </span>{' '}
+                    dans le tirage
+                  </p>
+
+                  <button
+                    type="button"
+                    onClick={() => switchTab('rules')}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.1] bg-white/[0.03] px-3 py-1.5 text-xs font-medium text-slate-200 transition-colors hover:border-white/25 hover:bg-white/[0.08] hover:text-white cursor-pointer whitespace-nowrap"
+                  >
+                    <span>Paramètres de la partie</span>
+                    <ArrowRight className="h-3.5 w-3.5" />
+                  </button>
+                </div>
               </motion.div>
             )
           ) : (
