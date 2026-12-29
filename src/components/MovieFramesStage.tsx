@@ -103,16 +103,25 @@ export function MovieFramesStage({
   const [btnHovered, setBtnHovered] = useState(false);
   const [zoomOpen, setZoomOpen] = useState(false);
   const [retryMap, setRetryMap] = useState<Record<number, number>>({});
-  const [errorMap, setErrorMap] = useState<Record<number, boolean>>({});
-  const [loadedMap, setLoadedMap] = useState<Record<number, boolean>>({});
+  const [errorMap, setErrorMap] = useState<Record<string, boolean>>({});
+  const [loadedMap, setLoadedMap] = useState<Record<string, boolean>>({});
 
   const stripRef = useRef<HTMLDivElement>(null);
+  const mainImgRef = useRef<HTMLImageElement | null>(null);
   const burstTimerRef = useRef<number | null>(null);
+  const prevQuestionIdRef = useRef(questionId);
 
+  // Sync revealedCount independently without wiping already-loaded image state
   useEffect(() => {
     setRevealedCount(
       isRevealMode ? frameCount : Math.max(1, Math.min(frameCount, clues.revealedCount ?? 1)),
     );
+  }, [isRevealMode, frameCount, clues.revealedCount]);
+
+  // Reset navigation/state only when switching to a genuinely new question
+  useEffect(() => {
+    if (prevQuestionIdRef.current === questionId) return;
+    prevQuestionIdRef.current = questionId;
     setActiveIndex(0);
     setNavDirection(1);
     setIsUnlocking(false);
@@ -122,7 +131,7 @@ export function MovieFramesStage({
     setRetryMap({});
     setErrorMap({});
     setLoadedMap({});
-  }, [questionId, isRevealMode, frameCount, clues.revealedCount]);
+  }, [questionId]);
 
   useEffect(() => {
     return () => {
@@ -244,18 +253,47 @@ export function MovieFramesStage({
     activeIndex,
     retryMap[activeIndex] ?? 0,
   );
-  const activeLoaded = Boolean(loadedMap[activeIndex]);
-  const activeError = Boolean(errorMap[activeIndex]);
+  const activeLoaded = Boolean(loadedMap[activeUrl]);
+  const activeError = Boolean(errorMap[activeUrl]);
   const isShutterReveal =
     !prefersReducedMotion && activeLoaded && !activeError && justUnlockedIdx === activeIndex;
+
+  const markUrlLoaded = useCallback((url: string) => {
+    setErrorMap((prev) => (prev[url] ? { ...prev, [url]: false } : prev));
+    setLoadedMap((prev) => (prev[url] ? prev : { ...prev, [url]: true }));
+  }, []);
+
+  const markUrlError = useCallback((url: string) => {
+    setErrorMap((prev) => (prev[url] ? prev : { ...prev, [url]: true }));
+  }, []);
+
+  const handleMainImgRef = useCallback(
+    (node: HTMLImageElement | null) => {
+      mainImgRef.current = node;
+      if (node && node.complete && node.naturalWidth > 0) {
+        const srcAttr = node.getAttribute('src');
+        if (srcAttr) markUrlLoaded(srcAttr);
+      }
+    },
+    [markUrlLoaded],
+  );
+
+  // Catch images already served from memory cache on reveal / rapid frame switch
+  useEffect(() => {
+    const node = mainImgRef.current;
+    if (node && node.complete && node.naturalWidth > 0 && node.getAttribute('src') === activeUrl) {
+      markUrlLoaded(activeUrl);
+    }
+  }, [activeUrl, markUrlLoaded]);
 
   const blockImageAction = (e: React.SyntheticEvent) => {
     e.preventDefault();
   };
 
   const retryFrame = (idx: number) => {
-    setErrorMap((prev) => ({ ...prev, [idx]: false }));
-    setLoadedMap((prev) => ({ ...prev, [idx]: false }));
+    const oldUrl = buildFrameUrl(roomCode, playerId, questionId, idx, retryMap[idx] ?? 0);
+    setErrorMap((prev) => ({ ...prev, [oldUrl]: false }));
+    setLoadedMap((prev) => ({ ...prev, [oldUrl]: false }));
     setRetryMap((prev) => ({ ...prev, [idx]: (prev[idx] ?? 0) + 1 }));
   };
 
@@ -395,12 +433,13 @@ export function MovieFramesStage({
                 className="absolute inset-0 h-full w-full will-change-[transform,clip-path,opacity]"
               >
                 <img
+                  ref={handleMainImgRef}
                   src={activeUrl}
                   alt={`Image ${activeIndex + 1} ${mediaLabel}`}
                   decoding="async"
                   draggable={false}
-                  onLoad={() => setLoadedMap((prev) => ({ ...prev, [activeIndex]: true }))}
-                  onError={() => setErrorMap((prev) => ({ ...prev, [activeIndex]: true }))}
+                  onLoad={() => markUrlLoaded(activeUrl)}
+                  onError={() => markUrlError(activeUrl)}
                   onContextMenu={blockImageAction}
                   className={`pointer-events-none h-full w-full select-none object-contain transition-opacity duration-200 [-webkit-user-drag:none] ${
                     activeLoaded ? 'opacity-100' : 'opacity-0'
@@ -587,6 +626,7 @@ export function MovieFramesStage({
                   alt={`Miniature ${idx + 1}`}
                   draggable={false}
                   decoding="async"
+                  onLoad={() => markUrlLoaded(thumbUrl)}
                   onContextMenu={blockImageAction}
                   onDragStart={blockImageAction}
                   className="pointer-events-none h-full w-full object-cover select-none [-webkit-user-drag:none]"
