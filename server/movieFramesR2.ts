@@ -8,6 +8,7 @@ import {
   S3Client,
 } from '@aws-sdk/client-s3';
 import { MOVIE_FRAMES_CATALOG } from './movieFramesCatalog.ts';
+import { SERIES_FRAMES_CATALOG } from './seriesFramesCatalog.ts';
 
 export interface R2Config {
   accountId: string;
@@ -20,18 +21,55 @@ export interface R2Config {
 
 interface R2Manifest {
   version: number;
-  keys: Record<string, string>; // "<movieId>:<frameIndex>" -> "frames/<hmac>.webp"
+  keys: Record<string, string>; // "<frameId>:<frameIndex>" -> "frames/<hmac>.webp" or "series/<hmac>.webp"
 }
 
-const MANIFEST_OBJECT_KEY = 'frames/_manifest.json';
-const LOCAL_MANIFEST_PATH = path.resolve(process.cwd(), '.cache', 'movie-frames-r2-manifest.json');
+const MOVIE_MANIFEST_OBJECT_KEY = 'frames/_manifest.json';
+const MOVIE_LOCAL_MANIFEST_PATH = path.resolve(
+  process.cwd(),
+  '.cache',
+  'movie-frames-r2-manifest.json',
+);
+
+const SERIES_MANIFEST_OBJECT_KEY = 'series/_manifest.json';
+const SERIES_LOCAL_MANIFEST_PATH = path.resolve(
+  process.cwd(),
+  '.cache',
+  'series-frames-r2-manifest.json',
+);
+const SERIES_CROP_VERSION = 'series-crop-v2';
+
 const SYNC_CONCURRENCY = 4;
 
 let cachedConfig: R2Config | null | undefined;
 let s3Client: S3Client | null = null;
-let syncedKeys = new Map<string, string>();
+let syncedMovieKeys = new Map<string, string>();
+let syncedSeriesKeys = new Map<string, string>();
 let syncRunning = false;
 let syncStarted = false;
+
+function isSeriesId(frameId: string): boolean {
+  return frameId.startsWith('sf-');
+}
+
+function getStore(frameId: string): {
+  synced: Map<string, string>;
+  localPath: string;
+  remoteKey: string;
+} {
+  if (isSeriesId(frameId)) {
+    return {
+      synced: syncedSeriesKeys,
+      localPath: SERIES_LOCAL_MANIFEST_PATH,
+      remoteKey: SERIES_MANIFEST_OBJECT_KEY,
+    };
+  }
+  return {
+    synced: syncedMovieKeys,
+    localPath: MOVIE_LOCAL_MANIFEST_PATH,
+    remoteKey: MOVIE_MANIFEST_OBJECT_KEY,
+  };
+}
 
 function normalizePublicUrl(raw: string): string {
   const trimmed = raw.trim().replace(/\/+$/, '');
@@ -86,12 +124,20 @@ const getS3Client = getR2S3Client;
 
 export function buildOpaqueFrameObjectKey(
   cfg: R2Config,
-  movieId: string,
+  frameId: string,
   frameIndex: number,
 ): string {
+  if (isSeriesId(frameId)) {
+    const digest = crypto
+      .createHmac('sha256', cfg.salt)
+      .update(`${SERIES_CROP_VERSION}:${frameId}:${frameIndex}`)
+      .digest('hex')
+      .slice(0, 32);
+    return `series/${digest}.webp`;
+  }
   const digest = crypto
     .createHmac('sha256', cfg.salt)
-    .update(`${movieId}:${frameIndex}`)
+    .update(`${frameId}:${frameIndex}`)
     .digest('hex')
     .slice(0, 32);
   return `frames/${digest}.webp`;
@@ -101,19 +147,20 @@ export function buildOpaqueFrameObjectKey(
  * Returns the public Cloudflare R2 URL for an already-uploaded frame, or null if R2 is
  * not configured or this frame has not finished uploading yet.
  */
-export function getMovieFrameR2Url(movieId: string, frameIndex: number): string | null {
+export function getMovieFrameR2Url(frameId: string, frameIndex: number): string | null {
   const cfg = getR2Config();
   if (!cfg) return null;
-  const cacheKey = `${movieId}:${frameIndex}`;
-  const objectKey = syncedKeys.get(cacheKey);
+  const cacheKey = `${frameId}:${frameIndex}`;
+  const { synced } = getStore(frameId);
+  const objectKey = synced.get(cacheKey);
   if (!objectKey) return null;
   return `${cfg.publicUrl}/${objectKey}`;
 }
 
-function loadLocalManifest(): Record<string, string> {
+function loadLocalManifest(localPath: string): Record<string, string> {
   try {
-    if (!fs.existsSync(LOCAL_MANIFEST_PATH)) return {};
-    const parsed = JSON.parse(fs.readFileSync(LOCAL_MANIFEST_PATH, 'utf-8')) as Partial<R2Manifest>;
+    if (!fs.existsSync(localPath)) return {};
+    const parsed = JSON.parse(fs.readFileSync(localPath, 'utf-8')) as Partial<R2Manifest>;
     if (parsed && typeof parsed.keys === 'object' && parsed.keys) {
       return parsed.keys;
     }
@@ -123,24 +170,28 @@ function loadLocalManifest(): Record<string, string> {
   return {};
 }
 
-function saveLocalManifest(keys: Map<string, string>): void {
+function saveLocalManifest(localPath: string, keys: Map<string, string>): void {
   try {
-    const dir = path.dirname(LOCAL_MANIFEST_PATH);
+    const dir = path.dirname(localPath);
     fs.mkdirSync(dir, { recursive: true });
     const payload: R2Manifest = {
       version: 1,
       keys: Object.fromEntries(keys.entries()),
     };
-    fs.writeFileSync(LOCAL_MANIFEST_PATH, JSON.stringify(payload), 'utf-8');
+    fs.writeFileSync(localPath, JSON.stringify(payload), 'utf-8');
   } catch {
     // ignore write error on read-only fs
   }
 }
 
-async function loadRemoteManifest(client: S3Client, bucketName: string): Promise<Record<string, string>> {
+async function loadRemoteManifest(
+  client: S3Client,
+  bucketName: string,
+  remoteKey: string,
+): Promise<Record<string, string>> {
   try {
     const res = await client.send(
-      new GetObjectCommand({ Bucket: bucketName, Key: MANIFEST_OBJECT_KEY }),
+      new GetObjectCommand({ Bucket: bucketName, Key: remoteKey }),
     );
     const body = await res.Body?.transformToString('utf-8');
     if (!body) return {};
@@ -157,6 +208,7 @@ async function loadRemoteManifest(client: S3Client, bucketName: string): Promise
 async function saveRemoteManifest(
   client: S3Client,
   bucketName: string,
+  remoteKey: string,
   keys: Map<string, string>,
 ): Promise<void> {
   try {
@@ -167,14 +219,14 @@ async function saveRemoteManifest(
     await client.send(
       new PutObjectCommand({
         Bucket: bucketName,
-        Key: MANIFEST_OBJECT_KEY,
+        Key: remoteKey,
         Body: Buffer.from(JSON.stringify(payload), 'utf-8'),
         ContentType: 'application/json',
         CacheControl: 'private, max-age=60',
       }),
     );
   } catch (err) {
-    console.warn('[movie-frames-r2] failed to save remote manifest:', err);
+    console.warn(`[movie-frames-r2] failed to save remote manifest ${remoteKey}:`, err);
   }
 }
 
@@ -192,39 +244,129 @@ async function objectExistsOnR2(
 }
 
 export async function uploadFrameToR2(
-  movieId: string,
+  frameId: string,
   frameIndex: number,
   webpBuffer: Buffer,
 ): Promise<string | null> {
   const cfg = getR2Config();
   if (!cfg) return null;
-  const cacheKey = `${movieId}:${frameIndex}`;
-  const existing = syncedKeys.get(cacheKey);
-  if (existing) return `${cfg.publicUrl}/${existing}`;
+  const cacheKey = `${frameId}:${frameIndex}`;
+  const { synced } = getStore(frameId);
+  const existing = synced.get(cacheKey);
+  const expectedKey = buildOpaqueFrameObjectKey(cfg, frameId, frameIndex);
+  if (existing === expectedKey) return `${cfg.publicUrl}/${existing}`;
 
-  const objectKey = buildOpaqueFrameObjectKey(cfg, movieId, frameIndex);
   try {
     const client = getS3Client(cfg);
     await client.send(
       new PutObjectCommand({
         Bucket: cfg.bucketName,
-        Key: objectKey,
+        Key: expectedKey,
         Body: webpBuffer,
         ContentType: 'image/webp',
         CacheControl: 'public, max-age=31536000, immutable',
       }),
     );
-    syncedKeys.set(cacheKey, objectKey);
-    return `${cfg.publicUrl}/${objectKey}`;
+    synced.set(cacheKey, expectedKey);
+    return `${cfg.publicUrl}/${expectedKey}`;
   } catch (err) {
     console.warn(`[movie-frames-r2] upload failed for ${cacheKey}:`, err);
     return null;
   }
 }
 
+async function syncCatalogGroup(
+  client: S3Client,
+  cfg: R2Config,
+  label: string,
+  entries: Array<{ id: string; frames: string[] }>,
+  synced: Map<string, string>,
+  localPath: string,
+  remoteKey: string,
+  fetchOptimizedFrame: (
+    frameId: string,
+    frameIndex: number,
+  ) => Promise<{ buffer: Buffer; contentType: string } | null>,
+): Promise<void> {
+  const localEntries = loadLocalManifest(localPath);
+  for (const [k, v] of Object.entries(localEntries)) {
+    synced.set(k, v);
+  }
+
+  const remoteEntries = await loadRemoteManifest(client, cfg.bucketName, remoteKey);
+  for (const [k, v] of Object.entries(remoteEntries)) {
+    synced.set(k, v);
+  }
+
+  const pending: Array<{ frameId: string; frameIndex: number; objectKey: string }> = [];
+  for (const item of entries) {
+    for (let i = 0; i < item.frames.length; i += 1) {
+      const cacheKey = `${item.id}:${i}`;
+      const expectedKey = buildOpaqueFrameObjectKey(cfg, item.id, i);
+      if (synced.get(cacheKey) === expectedKey) continue;
+      pending.push({ frameId: item.id, frameIndex: i, objectKey: expectedKey });
+    }
+  }
+
+  if (pending.length === 0) {
+    saveLocalManifest(localPath, synced);
+    console.log(`[${label}-r2] all ${synced.size} frames already synced on R2.`);
+    return;
+  }
+
+  console.log(
+    `[${label}-r2] starting background sync of ${pending.length} frames to R2 bucket "${cfg.bucketName}"...`,
+  );
+
+  let uploaded = 0;
+  let skipped = 0;
+  let failed = 0;
+  let cursor = 0;
+
+  const worker = async () => {
+    while (cursor < pending.length) {
+      const idx = cursor;
+      cursor += 1;
+      const job = pending[idx];
+      const cacheKey = `${job.frameId}:${job.frameIndex}`;
+
+      const alreadyExists = await objectExistsOnR2(client, cfg.bucketName, job.objectKey);
+      if (alreadyExists) {
+        synced.set(cacheKey, job.objectKey);
+        skipped += 1;
+        continue;
+      }
+
+      const img = await fetchOptimizedFrame(job.frameId, job.frameIndex);
+      if (!img) {
+        failed += 1;
+        continue;
+      }
+
+      const url = await uploadFrameToR2(job.frameId, job.frameIndex, img.buffer);
+      if (url) {
+        uploaded += 1;
+        if (uploaded % 25 === 0) {
+          saveLocalManifest(localPath, synced);
+          await saveRemoteManifest(client, cfg.bucketName, remoteKey, synced);
+        }
+      } else {
+        failed += 1;
+      }
+    }
+  };
+
+  await Promise.all(Array.from({ length: SYNC_CONCURRENCY }, () => worker()));
+  saveLocalManifest(localPath, synced);
+  await saveRemoteManifest(client, cfg.bucketName, remoteKey, synced);
+  console.log(
+    `[${label}-r2] sync complete: ${uploaded} uploaded, ${skipped} already present, ${failed} failed (total synced: ${synced.size}).`,
+  );
+}
+
 export function startMovieFramesR2BackgroundSync(
   fetchOptimizedFrame: (
-    movieId: string,
+    frameId: string,
     frameIndex: number,
   ) => Promise<{ buffer: Buffer; contentType: string } | null>,
 ): void {
@@ -238,82 +380,25 @@ export function startMovieFramesR2BackgroundSync(
   void (async () => {
     const client = getS3Client(cfg);
     try {
-      // Load local manifest immediately for instant URL redirects while verifying remote
-      const localEntries = loadLocalManifest();
-      for (const [k, v] of Object.entries(localEntries)) {
-        syncedKeys.set(k, v);
-      }
-
-      const remoteEntries = await loadRemoteManifest(client, cfg.bucketName);
-      for (const [k, v] of Object.entries(remoteEntries)) {
-        syncedKeys.set(k, v);
-      }
-
-      // Build list of missing frames (also re-sync if key salt changed)
-      const pending: Array<{ movieId: string; frameIndex: number; objectKey: string }> = [];
-      for (const movie of MOVIE_FRAMES_CATALOG) {
-        for (let i = 0; i < movie.frames.length; i += 1) {
-          const cacheKey = `${movie.id}:${i}`;
-          const expectedKey = buildOpaqueFrameObjectKey(cfg, movie.id, i);
-          if (syncedKeys.get(cacheKey) === expectedKey) continue;
-          pending.push({ movieId: movie.id, frameIndex: i, objectKey: expectedKey });
-        }
-      }
-
-      if (pending.length === 0) {
-        saveLocalManifest(syncedKeys);
-        console.log(`[movie-frames-r2] all ${syncedKeys.size} frames already synced on R2.`);
-        return;
-      }
-
-      console.log(
-        `[movie-frames-r2] starting background sync of ${pending.length} movie frames to R2 bucket "${cfg.bucketName}"...`,
+      await syncCatalogGroup(
+        client,
+        cfg,
+        'movie-frames',
+        MOVIE_FRAMES_CATALOG,
+        syncedMovieKeys,
+        MOVIE_LOCAL_MANIFEST_PATH,
+        MOVIE_MANIFEST_OBJECT_KEY,
+        fetchOptimizedFrame,
       );
-
-      let uploaded = 0;
-      let skipped = 0;
-      let failed = 0;
-      let cursor = 0;
-
-      const worker = async () => {
-        while (cursor < pending.length) {
-          const idx = cursor;
-          cursor += 1;
-          const job = pending[idx];
-          const cacheKey = `${job.movieId}:${job.frameIndex}`;
-
-          const alreadyExists = await objectExistsOnR2(client, cfg.bucketName, job.objectKey);
-          if (alreadyExists) {
-            syncedKeys.set(cacheKey, job.objectKey);
-            skipped += 1;
-            continue;
-          }
-
-          const img = await fetchOptimizedFrame(job.movieId, job.frameIndex);
-          if (!img) {
-            failed += 1;
-            continue;
-          }
-
-          const url = await uploadFrameToR2(job.movieId, job.frameIndex, img.buffer);
-          if (url) {
-            uploaded += 1;
-            // Periodically persist manifest so restarts resume smoothly
-            if (uploaded % 25 === 0) {
-              saveLocalManifest(syncedKeys);
-              await saveRemoteManifest(client, cfg.bucketName, syncedKeys);
-            }
-          } else {
-            failed += 1;
-          }
-        }
-      };
-
-      await Promise.all(Array.from({ length: SYNC_CONCURRENCY }, () => worker()));
-      saveLocalManifest(syncedKeys);
-      await saveRemoteManifest(client, cfg.bucketName, syncedKeys);
-      console.log(
-        `[movie-frames-r2] sync complete: ${uploaded} uploaded, ${skipped} already present, ${failed} failed (total synced: ${syncedKeys.size}).`,
+      await syncCatalogGroup(
+        client,
+        cfg,
+        'series-frames',
+        SERIES_FRAMES_CATALOG,
+        syncedSeriesKeys,
+        SERIES_LOCAL_MANIFEST_PATH,
+        SERIES_MANIFEST_OBJECT_KEY,
+        fetchOptimizedFrame,
       );
     } catch (err) {
       console.warn('[movie-frames-r2] background sync error:', err);

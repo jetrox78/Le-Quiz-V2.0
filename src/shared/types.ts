@@ -39,6 +39,10 @@ export const FOOTBALL_CLUBS_CATEGORY = 'Qui suis-je ? (Foot)';
 export const FUT_CARD_CATEGORY = 'Carte FUT (FC 27)';
 export const GUESS_SCORE_CATEGORY = 'Devine le score';
 export const MOVIE_FRAMES_CATEGORY = 'Devine le film';
+export const SERIES_FRAMES_CATEGORY = 'Devine la série';
+export const ORDER_MOVIE_CATEGORY = "Range dans l'ordre (Film)";
+
+export type MovieOrderTheme = 'horror' | 'scifi' | 'animation' | 'action' | 'comedy' | 'classic';
 
 export function isMovieFramesQuestion(
   q:
@@ -47,9 +51,28 @@ export function isMovieFramesQuestion(
     | undefined,
 ): boolean {
   if (!q) return false;
-  if (q.category === MOVIE_FRAMES_CATEGORY) return true;
+  if (q.category === MOVIE_FRAMES_CATEGORY || q.category === SERIES_FRAMES_CATEGORY) return true;
   if (typeof q.movieFrameId === 'string' && q.movieFrameId.length > 0) return true;
   return Boolean(q.movieFrameClues);
+}
+
+export function isSeriesFramesQuestion(
+  q:
+    | {
+        category?: string;
+        movieFrameId?: string;
+        movieFrameClues?: MovieFrameClues;
+        movieFrameReveal?: MovieFrameReveal;
+      }
+    | null
+    | undefined,
+): boolean {
+  if (!q) return false;
+  if (q.category === SERIES_FRAMES_CATEGORY) return true;
+  if (typeof q.movieFrameId === 'string' && q.movieFrameId.startsWith('sf-')) return true;
+  if (q.movieFrameClues?.mediaKind === 'series') return true;
+  if (q.movieFrameReveal?.mediaKind === 'series') return true;
+  return false;
 }
 
 export function isFutCardQuestion(
@@ -182,28 +205,44 @@ export const STREAMER_DISABLED_CATEGORIES = new Set<string>([
 
 export const THEME_GROUPS: ThemeGroup[] = [
   {
-    id: 'Culture',
-    label: 'Culture',
+    id: 'Culture & Sciences',
+    label: 'Culture & Sciences',
     categories: [
       'Culture générale',
       'Sciences',
       'Histoire',
       HISTORY_ORDER_CATEGORY,
-      'Géographie',
-      MAP_COUNTRY_CATEGORY,
-      MAP_FRANCE_CATEGORY,
-      COUNTRY_SHAPE_CATEGORY,
       MATH_CATEGORY,
     ],
   },
   {
-    id: 'Divertissement',
-    label: 'Divertissement',
+    id: 'Géographie & Langues',
+    label: 'Géographie & Langues',
+    categories: [
+      'Géographie',
+      MAP_COUNTRY_CATEGORY,
+      MAP_FRANCE_CATEGORY,
+      COUNTRY_SHAPE_CATEGORY,
+      'Drapeaux',
+      GUESS_LANGUAGE_CATEGORY,
+      ORDER_GENERAL_CATEGORY,
+    ],
+  },
+  {
+    id: 'Cinéma & Séries',
+    label: 'Cinéma & Séries',
     categories: [
       'Cinéma',
       MOVIE_FRAMES_CATEGORY,
+      ORDER_MOVIE_CATEGORY,
       'Séries',
-      'Jeux-Vidéos',
+      SERIES_FRAMES_CATEGORY,
+    ],
+  },
+  {
+    id: 'Musique',
+    label: 'Musique',
+    categories: [
       'Musique',
       'Blindtest',
       'Blindtest V2 (Bêta)',
@@ -211,8 +250,8 @@ export const THEME_GROUPS: ThemeGroup[] = [
     ],
   },
   {
-    id: 'Sport',
-    label: 'Sport',
+    id: 'Sport & Foot',
+    label: 'Sport & Foot',
     categories: [
       'Sport',
       'Football',
@@ -222,19 +261,14 @@ export const THEME_GROUPS: ThemeGroup[] = [
     ],
   },
   {
-    id: 'Thématiques',
-    label: 'Thématiques',
-    categories: ['Cuisine', 'Animaux', 'Drapeaux', GUESS_LANGUAGE_CATEGORY, ORDER_GENERAL_CATEGORY],
+    id: 'Jeux & Pop Culture',
+    label: 'Jeux & Pop Culture',
+    categories: ['Jeux-Vidéos', 'RAVUS', 'Meme', 'Twitch / Youtube', 'Énigmes'],
   },
   {
-    id: 'Internet',
-    label: 'Internet',
-    categories: ['RAVUS', 'Meme', 'Twitch / Youtube'],
-  },
-  {
-    id: 'Autres',
-    label: 'Autres',
-    categories: ['Énigmes'],
+    id: 'Découverte',
+    label: 'Découverte',
+    categories: ['Cuisine', 'Animaux'],
   },
 ];
 
@@ -250,7 +284,9 @@ export const CATEGORY_EMOJIS: Record<string, string> = {
   [MATH_CATEGORY]: '📐',
   Cinéma: '🎬',
   [MOVIE_FRAMES_CATEGORY]: '🎞️',
+  [ORDER_MOVIE_CATEGORY]: '🎟️',
   Séries: '📺',
+  [SERIES_FRAMES_CATEGORY]: '📼',
   'Jeux-Vidéos': '🎮',
   Musique: '🎵',
   Blindtest: '🎧',
@@ -283,6 +319,8 @@ export function isBetaCategory(category: string): boolean {
 
 export const NEW_CATEGORIES = new Set<string>([
   MOVIE_FRAMES_CATEGORY,
+  SERIES_FRAMES_CATEGORY,
+  ORDER_MOVIE_CATEGORY,
   HISTORY_ORDER_CATEGORY,
   MAP_COUNTRY_CATEGORY,
   MAP_FRANCE_CATEGORY,
@@ -560,7 +598,7 @@ export function getDefaultOrderMusicRoundsForGenre(genreId: string): number {
   return ORDER_MUSIC_DEFAULT_ROUNDS_BY_GENRE[genreId] ?? 9;
 }
 
-export type OrderItemKind = 'music' | 'country' | 'generic' | 'math' | 'history';
+export type OrderItemKind = 'music' | 'country' | 'generic' | 'math' | 'history' | 'movie';
 
 export interface OrderMusicItem {
   id: string;
@@ -617,7 +655,8 @@ export interface QuizQuestion {
   orderItems?: OrderMusicItem[];
   correctOrderIds?: string[];
   orderGenreLabel?: string;
-  orderCriterion?: 'streams' | 'views' | 'year';
+  orderCriterion?: 'streams' | 'views' | 'year' | 'rating';
+  orderMovieTheme?: MovieOrderTheme;
   mapKind?: 'world' | 'france';
   mapTargetCountryId?: string;
   mapTargetCountryName?: string;
@@ -659,6 +698,7 @@ export interface MovieFrameClues {
   maxSpeedBonus: number;
   framePenalties: number[];
   revealedCount?: number;
+  mediaKind?: 'movie' | 'series';
 }
 
 export interface MovieFrameReveal {
@@ -667,6 +707,7 @@ export interface MovieFrameReveal {
   director: string;
   frameCount: number;
   framesUsed?: number;
+  mediaKind?: 'movie' | 'series';
 }
 
 export interface MovieFrameRevealAck {
@@ -847,7 +888,8 @@ export interface SanitizedQuestion {
   options?: string[];
   orderItems?: Omit<OrderMusicItem, 'rank' | 'metricValue' | 'metricDisplay'>[];
   orderGenreLabel?: string;
-  orderCriterion?: 'streams' | 'views' | 'year';
+  orderCriterion?: 'streams' | 'views' | 'year' | 'rating';
+  orderMovieTheme?: MovieOrderTheme;
   mapKind?: 'world' | 'france';
   mapToleranceKm?: number;
   shapeCountryId?: string;

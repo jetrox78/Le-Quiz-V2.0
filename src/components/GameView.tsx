@@ -9,6 +9,7 @@ import {
   isGuessScoreQuestion,
   isMovieFramesQuestion,
   MATH_CATEGORY,
+  ORDER_MOVIE_CATEGORY,
   ORDER_MUSIC_CATEGORY,
 } from '../shared/types.ts';
 import { isCountryShapeQuestion } from '../shared/countryShapeQuestions.ts';
@@ -39,6 +40,9 @@ const OrderMusicStage = lazy(() =>
 );
 const OrderGeneralStage = lazy(() =>
   import('./OrderGeneralStage.tsx').then((m) => ({ default: m.OrderGeneralStage })),
+);
+const OrderMovieStage = lazy(() =>
+  import('./OrderMovieStage.tsx').then((m) => ({ default: m.OrderMovieStage })),
 );
 const MathOrderStage = lazy(() =>
   import('./MathOrderStage.tsx').then((m) => ({ default: m.MathOrderStage })),
@@ -1328,6 +1332,27 @@ export function GameView({
                     questionId={question.id}
                     prompt={question.prompt}
                     genreLabel={question.orderGenreLabel}
+                    items={question.orderItems}
+                    phase={room.phase}
+                    hasAnswered={hasAnswered}
+                    streamerMode={isStreamerMode}
+                    hideChoiceLive={hideChoiceLive}
+                    revealOrderResults={reveal?.orderResults}
+                    mySubmittedOrderIds={
+                      myRevealResult?.submittedOrderIds ?? submittedOrderIds ?? undefined
+                    }
+                    onLocalDraftChange={handleLocalOrderDraftChange}
+                    onUpdateDraft={onUpdateOrderDraft}
+                    onSubmitOrder={handleSubmitOrder}
+                  />
+                ) : question.category === ORDER_MOVIE_CATEGORY ||
+                Boolean(question.orderMovieTheme) ? (
+                  <OrderMovieStage
+                    questionId={question.id}
+                    prompt={question.prompt}
+                    genreLabel={question.orderGenreLabel}
+                    orderCriterion={question.orderCriterion}
+                    movieTheme={question.orderMovieTheme}
                     items={question.orderItems}
                     phase={room.phase}
                     hasAnswered={hasAnswered}

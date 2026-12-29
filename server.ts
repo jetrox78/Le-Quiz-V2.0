@@ -149,6 +149,7 @@ import {
 } from './src/shared/guessScoreQuestions.ts';
 import {
   MOVIE_FRAMES_QUESTIONS,
+  SERIES_FRAMES_QUESTIONS,
   buildMovieFrameClues,
   buildMovieFrameReveal,
   fetchMovieFrameImage,
@@ -156,6 +157,7 @@ import {
   getMovieFrameR2Url,
   initMovieFramesR2Sync,
 } from './server/movieFramesService.ts';
+import { MOVIE_ORDER_QUESTIONS } from './src/shared/movieOrderQuestions.ts';
 import { PROTOTYPE_QUESTIONS } from './src/shared/prototypeQuestions.ts';
 import { MAP_QUESTIONS } from './src/shared/mapQuestions.ts';
 import {
@@ -183,14 +185,17 @@ import {
   MAP_FRANCE_CATEGORY,
   MOVIE_FRAME_COUNT,
   MOVIE_FRAMES_CATEGORY,
+  ORDER_MOVIE_CATEGORY,
   ORDER_MUSIC_CATEGORY,
   QUESTION_REPORT_REASONS,
+  SERIES_FRAMES_CATEGORY,
   STREAMER_DISABLED_CATEGORIES,
   computeMovieFrameBasePoints,
   getMovieFrameCumulativePenalty,
   isFutCardQuestion,
   isGuessScoreQuestion,
   isMovieFramesQuestion,
+  isSeriesFramesQuestion,
 } from './src/shared/types.ts';
 import type {
   BugReportCategory,
@@ -553,6 +558,8 @@ let postgresQuestions: QuizQuestion[] = [];
 let runtimeFallbackQuestions: QuizQuestion[] = ensureUniqueShortIds([
   ...PROTOTYPE_QUESTIONS,
   ...MOVIE_FRAMES_QUESTIONS,
+  ...SERIES_FRAMES_QUESTIONS,
+  ...MOVIE_ORDER_QUESTIONS,
 ]);
 let globalAmbiguousAnswerWords = buildAmbiguousAnswerWords(PROTOTYPE_QUESTIONS);
 let questionBankVersion = 1;
@@ -592,6 +599,12 @@ function getGlobalQuestionBank(): QuizQuestion[] {
   }
   if (!postgresQuestions.some((q) => q.category === MOVIE_FRAMES_CATEGORY)) {
     extraDefaults.push(...MOVIE_FRAMES_QUESTIONS);
+  }
+  if (!postgresQuestions.some((q) => q.category === SERIES_FRAMES_CATEGORY)) {
+    extraDefaults.push(...SERIES_FRAMES_QUESTIONS);
+  }
+  if (!postgresQuestions.some((q) => q.category === ORDER_MOVIE_CATEGORY)) {
+    extraDefaults.push(...MOVIE_ORDER_QUESTIONS);
   }
   if (extraDefaults.length === 0) {
     return postgresQuestions;
@@ -716,6 +729,7 @@ function sanitizeQuestion(q: QuizQuestion, speedBonusEnabled = true): SanitizedQ
         : undefined,
     orderGenreLabel: q.answerMode === 'order' ? q.orderGenreLabel : undefined,
     orderCriterion: q.answerMode === 'order' ? q.orderCriterion : undefined,
+    orderMovieTheme: q.answerMode === 'order' ? q.orderMovieTheme : undefined,
     mapKind:
       q.answerMode === 'map'
         ? isFranceMapQuestion(q)
@@ -740,6 +754,7 @@ function sanitizeQuestion(q: QuizQuestion, speedBonusEnabled = true): SanitizedQ
           getFutBasePointsForDifficulty(q.difficulty),
           speedBonusEnabled ? 3 : 0,
           1,
+          isSeriesFramesQuestion(q) ? 'series' : 'movie',
         )
       : undefined,
     author: q.author,

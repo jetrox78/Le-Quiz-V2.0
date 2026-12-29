@@ -26,7 +26,7 @@ import { useSmoothSortable } from '../utils/useSmoothSortable.ts';
 interface OrderMusicStageProps {
   questionId: string;
   genreLabel?: string;
-  orderCriterion?: 'streams' | 'views' | 'year';
+  orderCriterion?: 'streams' | 'views' | 'year' | 'rating';
   items: Omit<OrderMusicItem, 'rank' | 'metricValue' | 'metricDisplay'>[];
   phase: RoomPhase;
   hasAnswered: boolean;

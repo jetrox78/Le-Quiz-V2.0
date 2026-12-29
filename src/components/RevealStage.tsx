@@ -24,6 +24,7 @@ import {
   isGuessScoreQuestion,
   isMovieFramesQuestion,
   MATH_CATEGORY,
+  ORDER_MOVIE_CATEGORY,
   ORDER_MUSIC_CATEGORY,
 } from '../shared/types.ts';
 import { isCountryShapeQuestion } from '../shared/countryShapeQuestions.ts';
@@ -45,6 +46,9 @@ const OrderMusicStage = lazy(() =>
 );
 const OrderGeneralStage = lazy(() =>
   import('./OrderGeneralStage.tsx').then((m) => ({ default: m.OrderGeneralStage })),
+);
+const OrderMovieStage = lazy(() =>
+  import('./OrderMovieStage.tsx').then((m) => ({ default: m.OrderMovieStage })),
 );
 const MathOrderStage = lazy(() =>
   import('./MathOrderStage.tsx').then((m) => ({ default: m.MathOrderStage })),
@@ -363,6 +367,8 @@ export const RevealStage = React.memo(function RevealStage({
   const isOrderQuestion = question.answerMode === 'order';
   const isMathChalkboard = question.category === MATH_CATEGORY;
   const isHistoryNotebook = question.category === HISTORY_ORDER_CATEGORY;
+  const isMovieOrder =
+    question.category === ORDER_MOVIE_CATEGORY || Boolean(question.orderMovieTheme);
   const isMusicOrder =
     question.category === ORDER_MUSIC_CATEGORY ||
     Boolean(question.orderItems?.some((item) => Boolean(item.previewUrl)));
@@ -1140,7 +1146,26 @@ export const RevealStage = React.memo(function RevealStage({
                 <div className="h-48 rounded-xl border border-white/10 bg-[#0A0E17]/70" />
               }
             >
-              {isMusicOrder ? (
+              {isMovieOrder ? (
+                <OrderMovieStage
+                  questionId={question.id}
+                  prompt={question.prompt}
+                  genreLabel={question.orderGenreLabel}
+                  orderCriterion={question.orderCriterion}
+                  movieTheme={question.orderMovieTheme}
+                  items={question.orderItems}
+                  phase="REVEAL"
+                  hasAnswered={hasAnswered}
+                  streamerMode={isStreamerMode}
+                  hideChoiceLive={hideChoiceLive}
+                  revealOrderResults={reveal.orderResults}
+                  mySubmittedOrderIds={
+                    myRevealResult?.submittedOrderIds ?? submittedOrderIds ?? undefined
+                  }
+                  onUpdateDraft={onUpdateOrderDraft}
+                  onSubmitOrder={onSubmitOrder}
+                />
+              ) : isMusicOrder ? (
                 <OrderMusicStage
                   questionId={question.id}
                   genreLabel={question.orderGenreLabel}

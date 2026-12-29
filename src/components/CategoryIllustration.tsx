@@ -5,6 +5,8 @@ import {
   GUESS_LANGUAGE_CATEGORY,
   GUESS_SCORE_CATEGORY,
   MOVIE_FRAMES_CATEGORY,
+  ORDER_MOVIE_CATEGORY,
+  SERIES_FRAMES_CATEGORY,
   HISTORY_ORDER_CATEGORY,
   MAP_COUNTRY_CATEGORY,
   MAP_FRANCE_CATEGORY,
@@ -282,6 +284,50 @@ export function CategoryIllustration({
           <path d="M6.8 18.8L10.3 15.1L12.8 17.5L15 15.7L17.4 18.8H6.8Z" fill="#F59E0B" fillOpacity="0.72" />
           {/* Locked next frame */}
           <rect x="20.8" y="11.6" width="6.2" height="8.8" rx="1.1" fill="#0B0F1A" stroke="#475569" strokeWidth="1" strokeDasharray="1.8 1.5" />
+        </svg>
+      );
+
+    case SERIES_FRAMES_CATEGORY:
+      return (
+        <svg viewBox="0 0 32 32" fill="none" className={className} aria-hidden="true">
+          {/* TV antenna */}
+          <path d="M12.2 4.5L16 8.3L19.8 4.5" stroke="#94A3B8" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round" />
+          {/* Matte TV chassis */}
+          <rect x="3" y="8.5" width="26" height="17.5" rx="3" fill="#0F1422" stroke="#64748B" strokeWidth="1.2" />
+          {/* Inner cropped screen */}
+          <rect x="5.8" y="11.3" width="16.2" height="11.9" rx="1.8" fill="#182034" stroke="#F59E0B" strokeWidth="1.2" />
+          {/* Progressive corner zoom bracket */}
+          <path d="M8.5 15V13.6H9.9M19.3 15V13.6H17.9M8.5 19.5V20.9H9.9M19.3 19.5V20.9H17.9" stroke="#F59E0B" strokeWidth="1.1" strokeLinecap="round" strokeLinejoin="round" />
+          {/* Small dial knobs */}
+          <circle cx="25.3" cy="14" r="1.4" fill="#334155" stroke="#94A3B8" strokeWidth="0.9" />
+          <circle cx="25.3" cy="18.2" r="1.4" fill="#334155" stroke="#94A3B8" strokeWidth="0.9" />
+          <path d="M24 21.8H26.6" stroke="#64748B" strokeWidth="1.1" strokeLinecap="round" />
+          {/* TV stand feet */}
+          <path d="M8.5 26L7.2 28M23.5 26L24.8 28" stroke="#64748B" strokeWidth="1.4" strokeLinecap="round" />
+        </svg>
+      );
+
+    case ORDER_MOVIE_CATEGORY:
+      return (
+        <svg viewBox="0 0 32 32" fill="none" className={className} aria-hidden="true">
+          {/* Stacked matte cinema tickets showing ordering */}
+          <rect x="4" y="6" width="24" height="6" rx="1.6" fill="#182034" stroke="#F59E0B" strokeWidth="1.15" />
+          <circle cx="4" cy="9" r="1.4" fill="#090C15" />
+          <circle cx="28" cy="9" r="1.4" fill="#090C15" />
+          <path d="M8.5 9H17.5" stroke="#FDE68A" strokeWidth="1.3" strokeLinecap="round" />
+          <text x="23" y="10.8" textAnchor="middle" fill="#F59E0B" fontSize="5.2" fontWeight="800" fontFamily="ui-monospace, monospace">1</text>
+
+          <rect x="4" y="13.2" width="24" height="6" rx="1.6" fill="#111727" stroke="#64748B" strokeWidth="1.1" />
+          <circle cx="4" cy="16.2" r="1.4" fill="#090C15" />
+          <circle cx="28" cy="16.2" r="1.4" fill="#090C15" />
+          <path d="M8.5 16.2H15.5" stroke="#CBD5E1" strokeWidth="1.2" strokeLinecap="round" />
+          <text x="23" y="18" textAnchor="middle" fill="#94A3B8" fontSize="5.2" fontWeight="700" fontFamily="ui-monospace, monospace">2</text>
+
+          <rect x="4" y="20.4" width="24" height="6" rx="1.6" fill="#0C111E" stroke="#475569" strokeWidth="1.05" />
+          <circle cx="4" cy="23.4" r="1.4" fill="#090C15" />
+          <circle cx="28" cy="23.4" r="1.4" fill="#090C15" />
+          <path d="M8.5 23.4H19" stroke="#64748B" strokeWidth="1.2" strokeLinecap="round" />
+          <text x="23" y="25.2" textAnchor="middle" fill="#64748B" fontSize="5.2" fontWeight="700" fontFamily="ui-monospace, monospace">3</text>
         </svg>
       );
 

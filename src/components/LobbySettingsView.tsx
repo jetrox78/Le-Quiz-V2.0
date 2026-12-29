@@ -26,10 +26,16 @@ import {
   ALL_DIFFICULTIES,
   BLINDTEST_V2_GENRES,
   COUNTRY_SHAPE_CATEGORY,
+  FOOTBALL_CLUBS_CATEGORY,
   FUT_CARD_CATEGORY,
   GUESS_LANGUAGE_CATEGORY,
   GUESS_SCORE_CATEGORY,
+  MAP_COUNTRY_CATEGORY,
+  MAP_FRANCE_CATEGORY,
+  MATH_CATEGORY,
   MOVIE_FRAMES_CATEGORY,
+  ORDER_MOVIE_CATEGORY,
+  SERIES_FRAMES_CATEGORY,
   HISTORY_ORDER_CATEGORY,
   isBetaCategory,
   isNewCategory,
@@ -717,11 +723,16 @@ export function LobbySettingsView({
     return map;
   }, [allGroups, onlyActiveFilter, normalizedSearch, selectedSet]);
 
-  // Balanced 3-column panoramic structure (7 + 7 + 7 items -> everything fits at a glance!)
+  // Balanced 3-column thematic structure (clear, scannable, logical groupings)
   const balancedColumns = useMemo(() => {
-    const col1Ids = ['Culture', 'Sport', 'Autres'];
-    const col2Ids = ['Divertissement'];
-    const col3Ids = ['Thématiques', 'Internet', ...(extraCustomCats.length > 0 ? ['Importées'] : [])];
+    const col1Ids = ['Culture & Sciences', 'Géographie & Langues'];
+    const col2Ids = ['Cinéma & Séries', 'Musique'];
+    const col3Ids = [
+      'Sport & Foot',
+      'Jeux & Pop Culture',
+      'Découverte',
+      ...(extraCustomCats.length > 0 ? ['Importées'] : []),
+    ];
 
     const resolveCol = (ids: string[]) =>
       ids
@@ -832,25 +843,57 @@ export function LobbySettingsView({
               ? 'Blindtest V2'
               : isOrderMusic
                 ? "Range dans l'ordre"
-                : cat === COUNTRY_SHAPE_CATEGORY
-                  ? 'Devine le pays'
-                  : cat === FUT_CARD_CATEGORY
-                    ? 'Carte FUT'
-                    : cat;
+                : cat === ORDER_GENERAL_CATEGORY
+                  ? "Range dans l'ordre"
+                  : cat === ORDER_MOVIE_CATEGORY
+                    ? "Range dans l'ordre"
+                    : cat === COUNTRY_SHAPE_CATEGORY
+                      ? 'Devine le pays'
+                      : cat === FUT_CARD_CATEGORY
+                        ? 'Carte FUT'
+                        : cat;
+
+            const staticSubtitles: Record<string, string> = {
+              'Culture générale': 'Classique · Tous thèmes',
+              Sciences: 'Physique, bio & espace',
+              Histoire: 'Dates, empires & figures',
+              [HISTORY_ORDER_CATEGORY]: '5 événements · Frise chrono',
+              [MATH_CATEGORY]: 'Calcul mental · Rapide',
+              Géographie: 'Capitales & reliefs',
+              [MAP_COUNTRY_CATEGORY]: 'Carte interactive · Monde',
+              [MAP_FRANCE_CATEGORY]: 'Carte interactive · France',
+              [COUNTRY_SHAPE_CATEGORY]: 'Silhouette · Pays du monde',
+              Drapeaux: 'Pays & emblèmes',
+              [GUESS_LANGUAGE_CATEGORY]: 'Extrait audio · Langues',
+              [ORDER_GENERAL_CATEGORY]: '5 pays · Population & superficie',
+              Cinéma: 'QCM & libre · Films cultes',
+              [MOVIE_FRAMES_CATEGORY]: '5 images · Points dégressifs',
+              [ORDER_MOVIE_CATEGORY]: '5 films · Année & Letterboxd',
+              Séries: 'QCM & libre · Séries TV',
+              [SERIES_FRAMES_CATEGORY]: '5 images · Progressive',
+              Musique: 'QCM & libre · Culture son',
+              Blindtest: 'Audio · Extraits classiques',
+              Sport: 'JO, F1, tennis & records',
+              Football: 'Clubs, joueurs & palmarès',
+              [FOOTBALL_CLUBS_CATEGORY]: 'Parcours de clubs · Foot',
+              [FUT_CARD_CATEGORY]: 'Indices progressifs · FC 27',
+              [GUESS_SCORE_CATEGORY]: 'Score exact · Matchs cultes',
+              'Jeux-Vidéos': 'Console, rétro & esport',
+              RAVUS: 'Spécial communauté',
+              Meme: 'Culture web & références',
+              'Twitch / Youtube': 'Créateurs, live & web',
+              Énigmes: 'Logique & casse-têtes',
+              Cuisine: 'Plats, origines & saveurs',
+              Animaux: 'Faune & records nature',
+            };
 
             const subtitleLabel = isDisabledForMode
               ? 'Mode Normal uniquement'
               : isBlindtestV2
-                ? `${selectedGenres.size}/${BLINDTEST_V2_GENRES.length} · ${btAnswerLabel}/${btTargetLabel}${isBeta ? ' · Bêta' : ''}`
+                ? `${selectedGenres.size}/${BLINDTEST_V2_GENRES.length} genres · ${btAnswerLabel}/${btTargetLabel}${isBeta ? ' · Bêta' : ''}`
                 : isOrderMusic
-                  ? `${selectedOrderGenres.size}/${BLINDTEST_V2_GENRES.length} · Musique${isBeta ? ' · Bêta' : ''}`
-                  : cat === FUT_CARD_CATEGORY
-                    ? 'FC 27 · Notes 80+'
-                    : cat === GUESS_SCORE_CATEGORY
-                      ? 'Score exact · Matchs cultes'
-                      : cat === MOVIE_FRAMES_CATEGORY
-                        ? '5 images · Points dégressifs'
-                        : null;
+                  ? `${selectedOrderGenres.size}/${BLINDTEST_V2_GENRES.length} genres · Musique${isBeta ? ' · Bêta' : ''}`
+                  : staticSubtitles[cat] ?? null;
 
             return (
               <div
