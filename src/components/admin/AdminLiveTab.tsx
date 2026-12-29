@@ -39,9 +39,9 @@ import {
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import type { IpBanRecord } from '../../shared/types.ts';
 import type {
   AdminFetchFn,
+  AdminIpBanRecord,
   AdminIpBansResponse,
   AdminRoomDetail,
   AdminRoomPlayerDetail,
@@ -88,16 +88,6 @@ const BAN_DURATIONS: Array<{ key: BanDurationKey; label: string }> = [
 ];
 
 const LIVE_TIME_PRESETS = [10, 15, 20, 30, 45, 60];
-
-function maskIp(ip: string | undefined, discreet: boolean): string {
-  if (!ip) return 'Indisponible';
-  if (!discreet) return ip;
-  if (ip.includes('.')) {
-    const parts = ip.split('.');
-    return `${parts[0]}.${parts[1]}.•.•`;
-  }
-  return `${ip.slice(0, 6)}••••`;
-}
 
 function formatBanExpiry(expiresAt: number | null | undefined): string {
   if (!expiresAt) return 'Permanent';
@@ -183,7 +173,7 @@ export function AdminLiveTab({
 
   // Global IP Bans drawer/modal state
   const [bansModalOpen, setBansModalOpen] = useState(false);
-  const [ipBans, setIpBans] = useState<IpBanRecord[]>([]);
+  const [ipBans, setIpBans] = useState<AdminIpBanRecord[]>([]);
   const [bansLoading, setBansLoading] = useState(false);
   const [banSearch, setBanSearch] = useState('');
   const [manualBanIp, setManualBanIp] = useState('');
@@ -327,19 +317,18 @@ export function AdminLiveTab({
     return list.filter(
       (p) =>
         p.nickname.toLowerCase().includes(q) ||
-        (p.twitchLogin ?? '').toLowerCase().includes(q) ||
-        (!discreetMode && (p.ip ?? '').toLowerCase().includes(q)),
+        (p.twitchLogin ?? '').toLowerCase().includes(q),
     );
-  }, [detail?.players, playerSearch, discreetMode]);
+  }, [detail?.players, playerSearch]);
 
   const filteredBans = useMemo(() => {
     const q = banSearch.trim().toLowerCase();
     if (!q) return ipBans;
     return ipBans.filter(
       (b) =>
-        b.ip.toLowerCase().includes(q) ||
         (b.nickname ?? '').toLowerCase().includes(q) ||
-        (b.reason ?? '').toLowerCase().includes(q),
+        (b.reason ?? '').toLowerCase().includes(q) ||
+        (b.roomCode ?? '').toLowerCase().includes(q),
     );
   }, [ipBans, banSearch]);
 
@@ -507,7 +496,7 @@ export function AdminLiveTab({
         pushToast('error', res.error);
       }
     } else {
-      const res = await adminFetch<{ ok: true; ban: IpBanRecord }>(
+      const res = await adminFetch<{ ok: true; ban: AdminIpBanRecord }>(
         `/api/admin/rooms/${encodeURIComponent(roomCode)}/ban`,
         {
           method: 'POST',
@@ -547,7 +536,7 @@ export function AdminLiveTab({
     }
   };
 
-  const handleUnbanIp = async (ban: IpBanRecord) => {
+  const handleUnbanIp = async (ban: AdminIpBanRecord) => {
     setBusyAction(`unban-${ban.id}`);
     const res = await adminFetch<{ ok: true }>(
       `/api/admin/bans/${encodeURIComponent(ban.id)}`,
@@ -556,7 +545,10 @@ export function AdminLiveTab({
     setBusyAction(null);
     if (res.ok) {
       setIpBans((prev) => prev.filter((b) => b.id !== ban.id));
-      pushToast('info', `IP ${maskIp(ban.ip, discreetMode)} débannie.`);
+      pushToast(
+        'info',
+        ban.nickname ? `Bannissement IP levé pour ${ban.nickname}.` : 'Bannissement IP levé.',
+      );
       onRefreshRooms();
     } else {
       pushToast('error', res.error);
@@ -568,7 +560,7 @@ export function AdminLiveTab({
     const ip = manualBanIp.trim();
     if (!ip) return;
     setManualBanBusy(true);
-    const res = await adminFetch<{ ok: true; ban: IpBanRecord }>('/api/admin/bans', {
+    const res = await adminFetch<{ ok: true; ban: AdminIpBanRecord }>('/api/admin/bans', {
       method: 'POST',
       body: {
         ip,
@@ -582,8 +574,8 @@ export function AdminLiveTab({
       setManualBanIp('');
       setManualBanNick('');
       setManualBanReason('');
-      setIpBans((prev) => [res.data.ban, ...prev.filter((b) => b.ip !== res.data.ban.ip)]);
-      pushToast('success', `IP ${maskIp(res.data.ban.ip, discreetMode)} bannie du site.`);
+      setIpBans((prev) => [res.data.ban, ...prev.filter((b) => b.id !== res.data.ban.id)]);
+      pushToast('success', 'Bannissement IP appliqué au site.');
       onRefreshRooms();
     } else {
       pushToast('error', res.error);
@@ -1135,11 +1127,6 @@ export function AdminLiveTab({
                                     <Check className="h-3 w-3 shrink-0 text-emerald-400" />
                                   )}
                                 </div>
-                                {isHuman && p.ip && (
-                                  <span className="font-mono text-[10px] text-slate-600 tabular-nums">
-                                    {maskIp(p.ip, discreetMode)}
-                                  </span>
-                                )}
                               </div>
                             </div>
 
@@ -1424,11 +1411,6 @@ export function AdminLiveTab({
                           <div className="min-w-0">
                             <div className="flex items-center gap-2">
                               <span className="truncate font-semibold text-white">{k.nickname}</span>
-                              {k.ip && (
-                                <span className="font-mono text-[10px] text-slate-500">
-                                  {maskIp(k.ip, discreetMode)}
-                                </span>
-                              )}
                             </div>
                             <p className="mt-0.5 truncate text-[11px] text-slate-400">
                               {k.reason || 'Expulsé par un admin'} ·{' '}
@@ -1478,12 +1460,12 @@ export function AdminLiveTab({
                         >
                           <div className="min-w-0">
                             <div className="flex items-center gap-2">
-                              <span className="font-mono font-semibold text-rose-200">
-                                {maskIp(ban.ip, discreetMode)}
+                              <span className="truncate font-semibold text-white">
+                                {ban.nickname || 'Joueur masqué'}
                               </span>
-                              {ban.nickname && (
-                                <span className="truncate text-slate-300">{ban.nickname}</span>
-                              )}
+                              <span className="font-mono text-[10px] text-rose-300/80">
+                                IP masquée
+                              </span>
                             </div>
                             <p className="mt-0.5 truncate text-[11px] text-slate-500">
                               {ban.reason || 'Sans motif'} · {formatBanExpiry(ban.expiresAt)}
@@ -2063,9 +2045,6 @@ export function AdminLiveTab({
                   </h3>
                   <p className="mt-0.5 text-xs text-slate-400">
                     Salon {maskCode(modTarget.roomCode, discreetMode)}
-                    {modTarget.player.ip
-                      ? ` · IP : ${maskIp(modTarget.player.ip, discreetMode)}`
-                      : ''}
                   </p>
                 </div>
                 <button
@@ -2099,7 +2078,7 @@ export function AdminLiveTab({
                   </button>
                   <button
                     type="button"
-                    disabled={modTarget.player.isTwitchViewer || !modTarget.player.ip}
+                    disabled={modTarget.player.isTwitchViewer || !modTarget.player.canBanIp}
                     onClick={() => setModTarget((cur) => (cur ? { ...cur, mode: 'ban' } : cur))}
                     className={`flex flex-col items-start gap-1 rounded-xl border p-3 text-left transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-40 ${
                       modTarget.mode === 'ban'
@@ -2131,12 +2110,9 @@ export function AdminLiveTab({
                   <div className="flex items-start gap-2.5 rounded-xl border border-rose-500/40 bg-rose-500/10 p-3 text-rose-100">
                     <ShieldBan className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" />
                     <p className="leading-relaxed">
-                      L’adresse IP{' '}
-                      <strong className="font-mono">
-                        {maskIp(modTarget.player.ip, discreetMode)}
-                      </strong>{' '}
-                      sera <strong>bannie de tout le site</strong> et expulsée de toutes les parties
-                      actives.
+                      L’adresse IP de <strong>{modTarget.player.nickname}</strong> (masquée pour
+                      protéger la confidentialité) sera <strong>bannie de tout le site</strong> et
+                      il sera expulsé de toutes les parties actives.
                     </p>
                   </div>
                 )}
@@ -2331,7 +2307,7 @@ export function AdminLiveTab({
                       type="text"
                       value={banSearch}
                       onChange={(e) => setBanSearch(e.target.value)}
-                      placeholder="Rechercher une IP, un pseudo ou un motif…"
+                      placeholder="Rechercher un pseudo, un salon ou un motif…"
                       className="w-full rounded-lg border border-white/[0.08] bg-[#0B0F1A] py-1.5 pl-8 pr-3 text-xs text-white placeholder:text-slate-600 focus:border-white/[0.18] focus:outline-none"
                     />
                   </div>
@@ -2354,12 +2330,12 @@ export function AdminLiveTab({
                         >
                           <div className="min-w-0 flex-1 space-y-0.5">
                             <div className="flex flex-wrap items-center gap-2">
-                              <span className="font-mono font-bold text-rose-200 tabular-nums">
-                                {maskIp(ban.ip, discreetMode)}
+                              <span className="font-semibold text-white">
+                                {ban.nickname || 'Joueur masqué'}
                               </span>
-                              {ban.nickname && (
-                                <span className="font-medium text-white">{ban.nickname}</span>
-                              )}
+                              <span className="font-mono text-[10px] text-rose-300/80">
+                                IP masquée
+                              </span>
                               {ban.roomCode && (
                                 <span className="font-mono text-[10px] text-slate-500">
                                   Salon {maskCode(ban.roomCode, discreetMode)}

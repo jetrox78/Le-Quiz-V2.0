@@ -105,11 +105,14 @@ export interface AdminRoomsSnapshot {
   activeIpBansCount?: number;
 }
 
+export type AdminIpBanRecord = Omit<IpBanRecord, 'ip'>;
+export type AdminKickedPlayerRecord = Omit<KickedPlayerRecord, 'ip'>;
+
 export interface AdminRoomPlayerDetail {
   id: string;
   nickname: string;
   twitchLogin?: string;
-  ip?: string;
+  canBanIp?: boolean;
   isHost: boolean;
   isBot: boolean;
   isTwitchViewer: boolean;
@@ -137,7 +140,7 @@ export interface AdminRoomDetail {
   serverTime: number;
   room: AdminRoomSummary;
   players: AdminRoomPlayerDetail[];
-  kickedPlayers?: KickedPlayerRecord[];
+  kickedPlayers?: AdminKickedPlayerRecord[];
   chat: AdminRoomChatItem[];
   settings: {
     questionCount: number;
@@ -154,7 +157,7 @@ export interface AdminRoomDetail {
 }
 
 export interface AdminIpBansResponse {
-  items: IpBanRecord[];
+  items: AdminIpBanRecord[];
 }
 
 export interface AdminActivityEvent {

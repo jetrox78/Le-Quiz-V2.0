@@ -19,6 +19,7 @@ import type {
   ChatMessage,
   FutHintRevealAck,
   FutRevealKey,
+  MovieFrameRevealAck,
   LobbyPresencePayload,
   MapPinCoords,
   PlayerDeltaPatch,
@@ -1211,6 +1212,23 @@ function QuizClientApp() {
     [],
   );
 
+  const handleRevealMovieFrame = useCallback(
+    (questionId: string, targetCount: number): Promise<MovieFrameRevealAck> => {
+      const socket = socketRef.current;
+      if (!socket) return Promise.resolve({ ok: false });
+      return new Promise((resolve) => {
+        socket.emit(
+          'game:revealMovieFrame',
+          { questionId, targetCount },
+          (res?: MovieFrameRevealAck) => {
+            resolve(res ?? { ok: false });
+          },
+        );
+      });
+    },
+    [],
+  );
+
   const handleNextQuestion = () => {
     socketRef.current?.emit('game:next');
   };
@@ -1390,6 +1408,7 @@ function QuizClientApp() {
               onUpdateOrderDraft={handleUpdateOrderDraft}
               onUpdateMapDraft={handleUpdateMapDraft}
               onRevealFutHint={handleRevealFutHint}
+              onRevealMovieFrame={handleRevealMovieFrame}
               onNextQuestion={handleNextQuestion}
               onCloseQuestion={handleCloseQuestion}
               onSkipQuestion={handleSkipQuestion}

@@ -7,6 +7,7 @@ import {
   isBetaCategory,
   isFutCardQuestion,
   isGuessScoreQuestion,
+  isMovieFramesQuestion,
   MATH_CATEGORY,
   ORDER_MUSIC_CATEGORY,
 } from '../shared/types.ts';
@@ -16,6 +17,7 @@ import type {
   FutHintRevealAck,
   FutRevealKey,
   MapPinCoords,
+  MovieFrameRevealAck,
   PlayerInfo,
   PlayerRoundResult,
   RoomStatePayload,
@@ -59,6 +61,9 @@ const FutCardStage = lazy(() =>
 const GuessScoreStage = lazy(() =>
   import('./GuessScoreStage.tsx').then((m) => ({ default: m.GuessScoreStage })),
 );
+const MovieFramesStage = lazy(() =>
+  import('./MovieFramesStage.tsx').then((m) => ({ default: m.MovieFramesStage })),
+);
 
 interface GameViewProps {
   room: RoomStatePayload;
@@ -76,6 +81,7 @@ interface GameViewProps {
   onUpdateOrderDraft: (questionId: string, orderedIds: string[]) => void;
   onUpdateMapDraft: (questionId: string, mapPin: MapPinCoords | null) => void;
   onRevealFutHint?: (questionId: string, key: FutRevealKey) => Promise<FutHintRevealAck>;
+  onRevealMovieFrame?: (questionId: string, targetCount: number) => Promise<MovieFrameRevealAck>;
   onNextQuestion: () => void;
   onCloseQuestion: () => void;
   onSkipQuestion: () => Promise<boolean> | void;
@@ -301,6 +307,7 @@ export function GameView({
   onUpdateOrderDraft,
   onUpdateMapDraft,
   onRevealFutHint,
+  onRevealMovieFrame,
   onNextQuestion,
   onCloseQuestion,
   onSkipQuestion,
@@ -1111,6 +1118,24 @@ export function GameView({
                   submittedScoreText={submittedFreeText}
                   onDraftChange={onUpdateDraft}
                   onSubmitScore={handleSubmitGuessScore}
+                />
+              </Suspense>
+            )}
+
+            {isMovieFramesQuestion(question) && question.movieFrameClues && (
+              <Suspense
+                fallback={
+                  <div className="mx-auto mt-4 aspect-[16/9] w-full max-w-[740px] rounded-xl border border-white/[0.08] bg-[#070A12]" />
+                }
+              >
+                <MovieFramesStage
+                  roomCode={room.code}
+                  playerId={currentPlayerId}
+                  questionId={question.id}
+                  clues={question.movieFrameClues}
+                  hasAnswered={hasAnswered}
+                  streamerMode={isStreamerMode}
+                  onRevealFrame={onRevealMovieFrame}
                 />
               </Suspense>
             )}

@@ -15,12 +15,14 @@ import {
 } from 'lucide-react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import React, { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { ImageZoomLightbox } from './ImageZoomLightbox.tsx';
 import { normalizeMediaUrl } from '../shared/mediaUrl.ts';
 import {
   GUESS_LANGUAGE_CATEGORY,
   HISTORY_ORDER_CATEGORY,
   isFutCardQuestion,
   isGuessScoreQuestion,
+  isMovieFramesQuestion,
   MATH_CATEGORY,
   ORDER_MUSIC_CATEGORY,
 } from '../shared/types.ts';
@@ -64,6 +66,9 @@ const FutCardStage = lazy(() =>
 );
 const GuessScoreStage = lazy(() =>
   import('./GuessScoreStage.tsx').then((m) => ({ default: m.GuessScoreStage })),
+);
+const MovieFramesStage = lazy(() =>
+  import('./MovieFramesStage.tsx').then((m) => ({ default: m.MovieFramesStage })),
 );
 
 const OPTION_LABELS = ['A', 'B', 'C', 'D'];
@@ -133,9 +138,11 @@ function RevealExplanationImage({
   isSquareCover: boolean;
 }) {
   const [failed, setFailed] = useState(false);
+  const [zoomOpen, setZoomOpen] = useState(false);
 
   useEffect(() => {
     setFailed(false);
+    setZoomOpen(false);
   }, [src]);
 
   if (failed) {
@@ -151,22 +158,36 @@ function RevealExplanationImage({
   }
 
   return (
-    <div
-      className={`shrink-0 overflow-hidden rounded-lg border border-white/10 bg-[#070A12] ${
-        isSquareCover
-          ? 'h-16 w-16 sm:h-[72px] sm:w-[72px]'
-          : 'h-16 max-w-[132px] sm:h-20 sm:max-w-[160px]'
-      }`}
-    >
-      <img
+    <>
+      <button
+        type="button"
+        onClick={() => setZoomOpen(true)}
+        aria-label="Agrandir le média explicatif"
+        title="Cliquer pour zoomer"
+        className={`group relative shrink-0 cursor-zoom-in overflow-hidden rounded-lg border border-white/10 bg-[#070A12] transition-colors hover:border-white/25 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-400 ${
+          isSquareCover
+            ? 'h-16 w-16 sm:h-[72px] sm:w-[72px]'
+            : 'h-16 max-w-[132px] sm:h-20 sm:max-w-[160px]'
+        }`}
+      >
+        <img
+          src={src}
+          alt="Média explicatif de la réponse"
+          decoding="async"
+          referrerPolicy="no-referrer"
+          draggable={false}
+          onError={() => setFailed(true)}
+          className={isSquareCover ? 'h-full w-full object-cover' : 'h-full w-auto object-contain'}
+        />
+      </button>
+      <ImageZoomLightbox
+        open={zoomOpen}
         src={src}
         alt="Média explicatif de la réponse"
-        decoding="async"
-        referrerPolicy="no-referrer"
-        onError={() => setFailed(true)}
-        className={isSquareCover ? 'h-full w-full object-cover' : 'h-full w-auto object-contain'}
+        onClose={() => setZoomOpen(false)}
+        protectImage={true}
       />
-    </div>
+    </>
   );
 }
 
@@ -956,6 +977,34 @@ export const RevealStage = React.memo(function RevealStage({
                       : submittedFreeText
                   }
                   isCorrect={myRevealResult?.isCorrect}
+                />
+              </Suspense>
+            )}
+
+          {/* Devine le film 5-frame reveal */}
+          {(isMovieFramesQuestion(question) || Boolean(reveal.movieFrameReveal)) &&
+            (reveal.movieFrameReveal || question.movieFrameClues) && (
+              <Suspense
+                fallback={
+                  <div className="mx-auto mt-2 aspect-[16/9] w-full max-w-[680px] rounded-xl border border-white/[0.08] bg-[#070A12]" />
+                }
+              >
+                <MovieFramesStage
+                  roomCode={room.code}
+                  playerId={currentPlayerId}
+                  questionId={question.id}
+                  clues={
+                    question.movieFrameClues ?? {
+                      frameCount: reveal.movieFrameReveal?.frameCount ?? 5,
+                      basePoints: 8,
+                      maxSpeedBonus: 0,
+                      framePenalties: [0, 1, 2, 3, 5],
+                    }
+                  }
+                  reveal={reveal.movieFrameReveal}
+                  compact={true}
+                  streamerMode={isStreamerMode}
+                  framesUsed={myRevealResult?.movieFramesUsed}
                 />
               </Suspense>
             )}

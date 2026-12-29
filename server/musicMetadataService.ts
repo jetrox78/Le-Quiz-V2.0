@@ -557,7 +557,10 @@ function cleanTitleForCompare(value: string): string {
   return normalizeMetaText(
     value
       .replace(/\s*[\(\[][^\)\]]*[\)\]]/g, '')
-      .replace(/\s*[-–—]\s*(remaster|radio edit|single|album|live|version).*$/i, ''),
+      .replace(
+        /\s*[-–—]\s*(?:remaster(?:ed)?|radio edit|single|album|live|version)(?=$|[\s,;:\-–—\(\[]).*$/i,
+        '',
+      ),
   );
 }
 

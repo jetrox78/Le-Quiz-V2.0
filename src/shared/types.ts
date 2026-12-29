@@ -38,6 +38,19 @@ export const COUNTRY_SHAPE_CATEGORY = 'Devine le pays (forme)';
 export const FOOTBALL_CLUBS_CATEGORY = 'Qui suis-je ? (Foot)';
 export const FUT_CARD_CATEGORY = 'Carte FUT (FC 27)';
 export const GUESS_SCORE_CATEGORY = 'Devine le score';
+export const MOVIE_FRAMES_CATEGORY = 'Devine le film';
+
+export function isMovieFramesQuestion(
+  q:
+    | { category?: string; movieFrameId?: string; movieFrameClues?: MovieFrameClues }
+    | null
+    | undefined,
+): boolean {
+  if (!q) return false;
+  if (q.category === MOVIE_FRAMES_CATEGORY) return true;
+  if (typeof q.movieFrameId === 'string' && q.movieFrameId.length > 0) return true;
+  return Boolean(q.movieFrameClues);
+}
 
 export function isFutCardQuestion(
   q:
@@ -188,6 +201,7 @@ export const THEME_GROUPS: ThemeGroup[] = [
     label: 'Divertissement',
     categories: [
       'Cinéma',
+      MOVIE_FRAMES_CATEGORY,
       'Séries',
       'Jeux-Vidéos',
       'Musique',
@@ -235,6 +249,7 @@ export const CATEGORY_EMOJIS: Record<string, string> = {
   [COUNTRY_SHAPE_CATEGORY]: '🗾',
   [MATH_CATEGORY]: '📐',
   Cinéma: '🎬',
+  [MOVIE_FRAMES_CATEGORY]: '🎞️',
   Séries: '📺',
   'Jeux-Vidéos': '🎮',
   Musique: '🎵',
@@ -267,6 +282,7 @@ export function isBetaCategory(category: string): boolean {
 }
 
 export const NEW_CATEGORIES = new Set<string>([
+  MOVIE_FRAMES_CATEGORY,
   HISTORY_ORDER_CATEGORY,
   MAP_COUNTRY_CATEGORY,
   MAP_FRANCE_CATEGORY,
@@ -614,12 +630,50 @@ export interface QuizQuestion {
   shapeCountryId?: string;
   futPlayerId?: number;
   guessScoreId?: string;
+  movieFrameId?: string;
   disableTypoTolerance?: boolean;
   explanation?: string;
   explanationMediaType?: MediaType;
   explanationMediaUrl?: string;
   author?: string;
   isRavus?: boolean;
+}
+
+export const MOVIE_FRAME_COUNT = 5;
+export const MOVIE_FRAME_PENALTIES: readonly number[] = [0, 1, 2, 3, 5];
+export const MOVIE_FRAME_MIN_BASE_POINTS = 2;
+
+export function getMovieFrameCumulativePenalty(revealedCount: number): number {
+  const clamped = Math.max(1, Math.min(MOVIE_FRAME_COUNT, Math.floor(revealedCount)));
+  return MOVIE_FRAME_PENALTIES[clamped - 1] ?? 0;
+}
+
+export function computeMovieFrameBasePoints(basePoints: number, revealedCount: number): number {
+  const penalty = getMovieFrameCumulativePenalty(revealedCount);
+  return Math.max(MOVIE_FRAME_MIN_BASE_POINTS, basePoints - penalty);
+}
+
+export interface MovieFrameClues {
+  frameCount: number;
+  basePoints: number;
+  maxSpeedBonus: number;
+  framePenalties: number[];
+  revealedCount?: number;
+}
+
+export interface MovieFrameReveal {
+  title: string;
+  year: number;
+  director: string;
+  frameCount: number;
+  framesUsed?: number;
+}
+
+export interface MovieFrameRevealAck {
+  ok: boolean;
+  revealedCount?: number;
+  penalty?: number;
+  remainingBasePoints?: number;
 }
 
 export type FutRevealKey = 'pos' | 'league' | 'club' | 's0' | 's1' | 's2' | 's3' | 's4' | 's5';
@@ -799,6 +853,7 @@ export interface SanitizedQuestion {
   shapeCountryId?: string;
   futCardClues?: FutCardClues;
   guessScoreMatch?: GuessScoreMatch;
+  movieFrameClues?: MovieFrameClues;
   author?: string;
 }
 
@@ -821,6 +876,7 @@ export interface PlayerRoundResult {
   mapDistanceKm?: number;
   mapInRadius?: boolean;
   mapDeptMatched?: boolean;
+  movieFramesUsed?: number;
 }
 
 export interface FastestResponderInfo {
@@ -855,6 +911,7 @@ export interface RevealPayload {
   shapeCountryId?: string;
   futCardReveal?: FutCardReveal;
   guessScoreReveal?: GuessScoreReveal;
+  movieFrameReveal?: MovieFrameReveal;
   playerResults: PlayerRoundResult[];
   totalResultsCount?: number;
   correctResultsCount?: number;

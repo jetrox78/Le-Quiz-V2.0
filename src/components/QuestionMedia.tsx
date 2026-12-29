@@ -9,6 +9,7 @@ import {
   Volume1,
   Volume2,
   VolumeX,
+  ZoomIn,
 } from 'lucide-react';
 import { motion, useReducedMotion } from 'motion/react';
 import React, { useEffect, useRef, useState } from 'react';
@@ -16,6 +17,7 @@ import { normalizeMediaUrl } from '../shared/mediaUrl.ts';
 import type { MediaType } from '../shared/types.ts';
 import { getPersistentMediaAudio } from '../utils/mediaAudioUnlock.ts';
 import { isLowPowerDevice } from '../utils/perfMode.ts';
+import { ImageZoomLightbox } from './ImageZoomLightbox.tsx';
 import { TalkingHeadAvatar } from './TalkingHeadAvatar.tsx';
 
 interface QuestionMediaProps {
@@ -100,6 +102,7 @@ export const QuestionMedia = React.memo(function QuestionMedia({
   const draggingCanvasRef = useRef(false);
 
   const [imgError, setImgError] = useState(false);
+  const [imgZoomOpen, setImgZoomOpen] = useState(false);
   const [videoError, setVideoError] = useState(false);
   const [audioError, setAudioError] = useState(false);
   const [audioLoading, setAudioLoading] = useState(false);
@@ -147,6 +150,7 @@ export const QuestionMedia = React.memo(function QuestionMedia({
 
   useEffect(() => {
     setImgError(false);
+    setImgZoomOpen(false);
     setVideoError(false);
     setAudioError(false);
     setAudioLoading(mediaType === 'audio');
@@ -651,41 +655,68 @@ export const QuestionMedia = React.memo(function QuestionMedia({
     const blockImageAction = (e: React.SyntheticEvent) => {
       e.preventDefault();
     };
+    const imgAlt =
+      variant === 'reveal' ? 'Média explicatif de la réponse' : 'Illustration de la question';
+    const openZoom = () => {
+      if (!imgError) setImgZoomOpen(true);
+    };
     return (
-      <div
-        className="relative overflow-hidden rounded-xl border border-white/[0.08] bg-[#070A12] select-none [-webkit-touch-callout:none]"
-        onContextMenu={blockImageAction}
-        onDragStart={blockImageAction}
-        onCopy={blockImageAction}
-        onCut={blockImageAction}
-      >
-        {imgError ? (
-          <div className={`flex flex-col items-center justify-center gap-2 text-slate-500 ${compact ? 'h-28' : 'h-52'}`}>
-            <ImageOff className="h-7 w-7" />
-            <span className="text-xs">Image indisponible</span>
-          </div>
-        ) : (
-          <>
-            <img
-              src={mediaUrl}
-              alt={variant === 'reveal' ? 'Média explicatif de la réponse' : 'Illustration de la question'}
-              referrerPolicy="no-referrer"
-              decoding="async"
-              draggable={false}
-              onError={() => setImgError(true)}
-              onContextMenu={blockImageAction}
-              onDragStart={blockImageAction}
-              className={`pointer-events-none mx-auto w-full select-none object-contain [-webkit-user-drag:none] ${compact ? 'max-h-[155px] sm:max-h-[175px]' : 'max-h-[300px]'}`}
-            />
-            <div
-              aria-hidden="true"
-              onContextMenu={blockImageAction}
-              onDragStart={blockImageAction}
-              className="absolute inset-0 z-10 select-none [-webkit-touch-callout:none]"
-            />
-          </>
-        )}
-      </div>
+      <>
+        <div
+          className="group relative overflow-hidden rounded-xl border border-white/[0.08] bg-[#070A12] select-none [-webkit-touch-callout:none]"
+          onContextMenu={blockImageAction}
+          onDragStart={blockImageAction}
+          onCopy={blockImageAction}
+          onCut={blockImageAction}
+        >
+          {imgError ? (
+            <div className={`flex flex-col items-center justify-center gap-2 text-slate-500 ${compact ? 'h-28' : 'h-52'}`}>
+              <ImageOff className="h-7 w-7" />
+              <span className="text-xs">Image indisponible</span>
+            </div>
+          ) : (
+            <>
+              <img
+                src={mediaUrl}
+                alt={imgAlt}
+                referrerPolicy="no-referrer"
+                decoding="async"
+                draggable={false}
+                onError={() => setImgError(true)}
+                onContextMenu={blockImageAction}
+                onDragStart={blockImageAction}
+                className={`pointer-events-none mx-auto w-full select-none object-contain [-webkit-user-drag:none] ${compact ? 'max-h-[155px] sm:max-h-[175px]' : 'max-h-[300px]'}`}
+              />
+              <button
+                type="button"
+                onClick={openZoom}
+                onContextMenu={blockImageAction}
+                onDragStart={blockImageAction}
+                aria-label="Agrandir et zoomer l'image"
+                title="Cliquer pour zoomer"
+                className="absolute inset-0 z-10 cursor-zoom-in bg-transparent focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-amber-400 select-none [-webkit-touch-callout:none]"
+              />
+              <span
+                aria-hidden="true"
+                className={`pointer-events-none absolute right-2 bottom-2 z-20 inline-flex items-center gap-1.5 rounded-lg border border-white/[0.14] bg-[#090C15]/88 text-slate-200 shadow-[0_2px_8px_rgba(0,0,0,0.55)] transition-colors group-hover:border-white/25 group-hover:bg-[#131929] group-hover:text-white ${
+                  compact ? 'h-7 w-7 justify-center' : 'h-8 px-2.5 text-xs font-medium'
+                }`}
+              >
+                <ZoomIn className="h-3.5 w-3.5 shrink-0" />
+                {!compact && <span className="hidden sm:inline">Zoomer</span>}
+              </span>
+            </>
+          )}
+        </div>
+
+        <ImageZoomLightbox
+          open={imgZoomOpen && !imgError}
+          src={mediaUrl}
+          alt={imgAlt}
+          onClose={() => setImgZoomOpen(false)}
+          protectImage={true}
+        />
+      </>
     );
   }
 

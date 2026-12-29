@@ -65,10 +65,18 @@ const FALLBACK_ARTISTS = [
 ];
 
 function cleanTrackTitle(raw: string): string {
-  return raw
-    .replace(/\s*\((?:feat\.|ft\.|with|radio edit|remaster(?:ed)?|single version|album version|live|deluxe|bonus track)[^)]*\)/gi, '')
-    .replace(/\s*-\s*(?:remaster(?:ed)?|radio edit|single version|live).*$/gi, '')
-    .trim() || raw.trim();
+  return (
+    raw
+      .replace(
+        /\s*\(\s*(?:feat\.?|ft\.?|featuring|with|radio edit|remaster(?:ed)?|single version|album version|live|deluxe|bonus track)(?=$|[\s\),;:\-–—])[^)]*\)/gi,
+        '',
+      )
+      .replace(
+        /\s*[-–—]\s*(?:remaster(?:ed)?|radio edit|single version|live)(?=$|[\s,;:\-–—\(\[]).*$/gi,
+        '',
+      )
+      .trim() || raw.trim()
+  );
 }
 
 function shuffleArray<T>(arr: T[]): T[] {

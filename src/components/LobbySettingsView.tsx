@@ -29,6 +29,7 @@ import {
   FUT_CARD_CATEGORY,
   GUESS_LANGUAGE_CATEGORY,
   GUESS_SCORE_CATEGORY,
+  MOVIE_FRAMES_CATEGORY,
   HISTORY_ORDER_CATEGORY,
   isBetaCategory,
   isNewCategory,
@@ -847,7 +848,9 @@ export function LobbySettingsView({
                     ? 'FC 27 · Notes 80+'
                     : cat === GUESS_SCORE_CATEGORY
                       ? 'Score exact · Matchs cultes'
-                      : null;
+                      : cat === MOVIE_FRAMES_CATEGORY
+                        ? '5 images · Points dégressifs'
+                        : null;
 
             return (
               <div

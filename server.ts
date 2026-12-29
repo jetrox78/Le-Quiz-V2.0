@@ -104,6 +104,10 @@ import {
   prewarmLanguageClips,
   sendAudioWithRangeSupport,
 } from './server/languageAudioService.ts';
+import {
+  getLanguageClipR2Url,
+  initLanguageAudioR2Sync,
+} from './server/languageAudioR2.ts';
 import { humographRouter } from './server/humograph/humographRouter.ts';
 import { checkModeration, sanitizeUserText } from './server/moderationFilter.ts';
 import {
@@ -143,6 +147,15 @@ import {
   getGuessScoreMatchById,
   getGuessScoreRevealById,
 } from './src/shared/guessScoreQuestions.ts';
+import {
+  MOVIE_FRAMES_QUESTIONS,
+  buildMovieFrameClues,
+  buildMovieFrameReveal,
+  fetchMovieFrameImage,
+  getMovieFrameEntryById,
+  getMovieFrameR2Url,
+  initMovieFramesR2Sync,
+} from './server/movieFramesService.ts';
 import { PROTOTYPE_QUESTIONS } from './src/shared/prototypeQuestions.ts';
 import { MAP_QUESTIONS } from './src/shared/mapQuestions.ts';
 import {
@@ -168,11 +181,16 @@ import {
   GUESS_SCORE_CATEGORY,
   MAP_COUNTRY_CATEGORY,
   MAP_FRANCE_CATEGORY,
+  MOVIE_FRAME_COUNT,
+  MOVIE_FRAMES_CATEGORY,
   ORDER_MUSIC_CATEGORY,
   QUESTION_REPORT_REASONS,
   STREAMER_DISABLED_CATEGORIES,
+  computeMovieFrameBasePoints,
+  getMovieFrameCumulativePenalty,
   isFutCardQuestion,
   isGuessScoreQuestion,
+  isMovieFramesQuestion,
 } from './src/shared/types.ts';
 import type {
   BugReportCategory,
@@ -186,6 +204,7 @@ import type {
   FreeTextTolerance,
   FutHintRevealAck,
   FutRevealKey,
+  MovieFrameRevealAck,
   GameHistoryPlayerEntry,
   GameHistoryRecord,
   IpBanRecord,
@@ -380,6 +399,7 @@ interface PlayerSubmission {
   mapDistanceKm?: number;
   mapInRadius?: boolean;
   mapDeptMatched?: boolean;
+  movieFramesUsed?: number;
   submittedAt: number;
   isCorrect: boolean;
   pointsEarned: number;
@@ -395,6 +415,7 @@ interface InternalPlayer extends PlayerInfo {
   pendingOrderDraft?: { questionId: string; orderedIds: string[] };
   pendingMapDraft?: { questionId: string; lat: number; lng: number };
   futRevealed?: { questionId: string; keys: FutRevealKey[] };
+  movieFrameRevealed?: { questionId: string; revealedCount: number };
   disconnectTimer?: ReturnType<typeof setTimeout>;
   lastSentMeSnapshot?: PlayerInfo;
 }
@@ -529,7 +550,10 @@ function generateId(prefix = 'id'): string {
 }
 
 let postgresQuestions: QuizQuestion[] = [];
-let runtimeFallbackQuestions: QuizQuestion[] = ensureUniqueShortIds([...PROTOTYPE_QUESTIONS]);
+let runtimeFallbackQuestions: QuizQuestion[] = ensureUniqueShortIds([
+  ...PROTOTYPE_QUESTIONS,
+  ...MOVIE_FRAMES_QUESTIONS,
+]);
 let globalAmbiguousAnswerWords = buildAmbiguousAnswerWords(PROTOTYPE_QUESTIONS);
 let questionBankVersion = 1;
 let deezerCacheVersion = 1;
@@ -565,6 +589,9 @@ function getGlobalQuestionBank(): QuizQuestion[] {
   }
   if (!postgresQuestions.some((q) => q.category === GUESS_SCORE_CATEGORY)) {
     extraDefaults.push(...GUESS_SCORE_QUESTIONS);
+  }
+  if (!postgresQuestions.some((q) => q.category === MOVIE_FRAMES_CATEGORY)) {
+    extraDefaults.push(...MOVIE_FRAMES_QUESTIONS);
   }
   if (extraDefaults.length === 0) {
     return postgresQuestions;
@@ -658,6 +685,17 @@ function getFutPenaltyForPlayer(player: InternalPlayer, question: QuizQuestion):
   return computeFutTotalPenalty(player.futRevealed.keys);
 }
 
+function getMovieFramesUsedForPlayer(player: InternalPlayer, question: QuizQuestion): number {
+  if (!question.movieFrameId) return 1;
+  if (!player.movieFrameRevealed || player.movieFrameRevealed.questionId !== question.id) return 1;
+  return Math.max(1, Math.min(MOVIE_FRAME_COUNT, player.movieFrameRevealed.revealedCount));
+}
+
+function getMovieFramePenaltyForPlayer(player: InternalPlayer, question: QuizQuestion): number {
+  if (!question.movieFrameId) return 0;
+  return getMovieFrameCumulativePenalty(getMovieFramesUsedForPlayer(player, question));
+}
+
 function sanitizeQuestion(q: QuizQuestion, speedBonusEnabled = true): SanitizedQuestion {
   return {
     id: q.id,
@@ -697,6 +735,13 @@ function sanitizeQuestion(q: QuizQuestion, speedBonusEnabled = true): SanitizedQ
         )
       : undefined,
     guessScoreMatch: q.guessScoreId ? getGuessScoreMatchById(q.guessScoreId) : undefined,
+    movieFrameClues: q.movieFrameId
+      ? buildMovieFrameClues(
+          getFutBasePointsForDifficulty(q.difficulty),
+          speedBonusEnabled ? 3 : 0,
+          1,
+        )
+      : undefined,
     author: q.author,
   };
 }
@@ -2635,7 +2680,7 @@ async function startServer() {
       id: p.id,
       nickname: p.nickname,
       twitchLogin: p.twitchLogin,
-      ...(p.ip ? { ip: p.ip } : {}),
+      canBanIp: Boolean(p.ip && !p.isBot && !p.isTwitchViewer),
       isHost: Boolean(p.isHost),
       isBot: Boolean(p.isBot),
       isTwitchViewer: Boolean(p.isTwitchViewer),
@@ -2658,7 +2703,9 @@ async function startServer() {
       fromTwitch: Boolean(m.fromTwitch),
     }));
     const kickedPlayers = room.kickedPlayers
-      ? Array.from(room.kickedPlayers.values()).sort((a, b) => b.kickedAt - a.kickedAt)
+      ? Array.from(room.kickedPlayers.values())
+          .map(({ ip: _hiddenIp, ...rest }) => rest)
+          .sort((a, b) => b.kickedAt - a.kickedAt)
       : [];
     return {
       serverTime: Date.now(),
@@ -3720,10 +3767,10 @@ async function startServer() {
     pushAdminEvent(
       'admin',
       'IP bannie du site',
-      `${target.nickname} (${record.ip})${customReason ? ` · ${customReason}` : ''}`,
+      `${target.nickname}${customReason ? ` · ${customReason}` : ''}`,
       room.code,
     );
-    res.json({ ok: true, ban: record });
+    res.json({ ok: true, ban: toAdminIpBanView(record) });
   });
 
   app.post('/api/admin/rooms/:code/adjust-score', requireAdminAuth, (req, res) => {
@@ -3835,13 +3882,18 @@ async function startServer() {
     res.json({ ok: true, settings: room.settings });
   });
 
+  function toAdminIpBanView(record: IpBanRecord): Omit<IpBanRecord, 'ip'> {
+    const { ip: _hiddenIp, ...rest } = record;
+    return rest;
+  }
+
   app.get('/api/admin/bans', requireAdminAuth, async (_req, res) => {
     const items = await listIpBans();
     activeIpBansByIp.clear();
     for (const b of items) {
       activeIpBansByIp.set(b.ip.toLowerCase(), b);
     }
-    res.json({ items });
+    res.json({ items: items.map(toAdminIpBanView) });
   });
 
   app.post('/api/admin/bans', requireAdminAuth, async (req, res) => {
@@ -3874,8 +3926,12 @@ async function startServer() {
       reason || undefined,
     );
     scheduleAdminRoomsBroadcast(true);
-    pushAdminEvent('admin', 'IP bannie manuellement', `${record.ip}${nickname ? ` · ${nickname}` : ''}`);
-    res.json({ ok: true, ban: record });
+    pushAdminEvent(
+      'admin',
+      'IP bannie manuellement',
+      `${nickname || 'Adresse masquée'}${reason ? ` · ${reason}` : ''}`,
+    );
+    res.json({ ok: true, ban: toAdminIpBanView(record) });
   });
 
   app.delete('/api/admin/bans/:id', requireAdminAuth, async (req, res) => {
@@ -3892,7 +3948,7 @@ async function startServer() {
     }
     activeIpBansByIp.delete(removed.ip.toLowerCase());
     scheduleAdminRoomsBroadcast(true);
-    pushAdminEvent('admin', 'IP débannie', `${removed.ip}${removed.nickname ? ` (${removed.nickname})` : ''}`);
+    pushAdminEvent('admin', 'IP débannie', removed.nickname || 'Bannissement levé');
     res.json({ ok: true });
   });
 
@@ -5038,6 +5094,87 @@ async function startServer() {
     await proxyDeezerPreviewAudio(req.params.trackId || '', req, res);
   });
 
+  // Server-authoritative proxy for Devine le film frames (prevents URL title leaks & peeking locked frames)
+  app.get('/api/movie-frames/:roomCode/:questionId/:frameIndex', async (req, res) => {
+    const roomCode = (req.params.roomCode || '').toUpperCase().trim();
+    const questionId = (req.params.questionId || '').trim();
+    const frameIndex = Number.parseInt(req.params.frameIndex || '', 10);
+    const requesterPlayerId = typeof req.query['p'] === 'string' ? req.query['p'].trim() : '';
+
+    if (
+      !roomCode ||
+      !questionId ||
+      !Number.isInteger(frameIndex) ||
+      frameIndex < 0 ||
+      frameIndex >= MOVIE_FRAME_COUNT
+    ) {
+      res.status(400).send('Requête invalide');
+      return;
+    }
+
+    const room = rooms.get(roomCode);
+    if (!room) {
+      res.status(404).send('Salon introuvable');
+      return;
+    }
+
+    const activeQuestion = room.deck[room.currentQuestionIndex];
+    if (
+      !activeQuestion ||
+      activeQuestion.id !== questionId ||
+      !isMovieFramesQuestion(activeQuestion) ||
+      !activeQuestion.movieFrameId
+    ) {
+      res.status(404).send('Question introuvable');
+      return;
+    }
+
+    if (room.phase === 'QUESTION') {
+      const player = requesterPlayerId ? room.players.get(requesterPlayerId) : undefined;
+      if (!player) {
+        res.setHeader('Cache-Control', 'no-store');
+        res.status(403).send('Accès refusé');
+        return;
+      }
+      const unlocked = getMovieFramesUsedForPlayer(player, activeQuestion);
+      if (frameIndex >= unlocked) {
+        res.setHeader('Cache-Control', 'no-store');
+        res.status(403).send('Image verrouillée');
+        return;
+      }
+    } else if (room.phase !== 'REVEAL' && room.phase !== 'FINISHED') {
+      res.setHeader('Cache-Control', 'no-store');
+      res.status(403).send('Image indisponible');
+      return;
+    }
+
+    // Fast path: once uploaded to Cloudflare R2, redirect directly to the CDN (0 bytes through Node)
+    const r2Url = getMovieFrameR2Url(activeQuestion.movieFrameId, frameIndex);
+    if (r2Url) {
+      res.setHeader('Cache-Control', 'private, max-age=300');
+      res.redirect(302, r2Url);
+      return;
+    }
+
+    const img = await fetchMovieFrameImage(activeQuestion.movieFrameId, frameIndex);
+    if (!img) {
+      res.setHeader('Cache-Control', 'no-store');
+      res.status(502).send('Image indisponible');
+      return;
+    }
+
+    // Private browser cache lets main view, filmstrip thumbnail, zoom lightbox & reveal share one download
+    res.setHeader('ETag', img.etag);
+    res.setHeader('Cache-Control', 'private, max-age=300');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    if (req.headers['if-none-match'] === img.etag) {
+      res.status(304).end();
+      return;
+    }
+    res.setHeader('Content-Type', img.contentType);
+    res.send(img.buffer);
+  });
+
   const cachedAudioBuffers = new Map<string, { buf: Buffer; mime: string }>();
 
   app.get('/api/media/audio/:track', (req, res) => {
@@ -5079,6 +5216,12 @@ async function startServer() {
 
   app.get('/api/media/language/:clipKey', async (req, res) => {
     try {
+      const r2Url = getLanguageClipR2Url(req.params.clipKey || '');
+      if (r2Url) {
+        res.setHeader('Cache-Control', 'public, max-age=604800');
+        res.redirect(302, r2Url);
+        return;
+      }
       const clip = await getOrGenerateLanguageClip(req.params.clipKey || '');
       if (!clip) {
         res.status(404).send('Language audio clip not found');
@@ -6991,6 +7134,7 @@ async function startServer() {
       player.pendingOrderDraft = undefined;
       player.pendingMapDraft = undefined;
       player.futRevealed = undefined;
+      player.movieFrameRevealed = undefined;
       if (player.lastSentMeSnapshot) {
         player.lastSentMeSnapshot.hasAnsweredCurrent = false;
         player.lastSentMeSnapshot.lastDelta = 0;
@@ -7118,12 +7262,17 @@ async function startServer() {
             },
           );
         }
+        const movieFramesUsed = question.movieFrameId
+          ? getMovieFramesUsedForPlayer(player, question)
+          : undefined;
         const pointsEarned = computeAnswerPoints(
           isCorrect,
           room.settings.speedBonus,
           speedRatio,
           question.difficulty,
-          getFutPenaltyForPlayer(player, question),
+          question.movieFrameId
+            ? getMovieFramePenaltyForPlayer(player, question)
+            : getFutPenaltyForPlayer(player, question),
         );
         room.submissions.set(player.id, {
           freeText: answerText,
@@ -7131,6 +7280,7 @@ async function startServer() {
           isCorrect,
           pointsEarned,
           answerText,
+          ...(movieFramesUsed !== undefined ? { movieFramesUsed } : {}),
         });
       }
     } else if (question.answerMode === 'order') {
@@ -7215,6 +7365,7 @@ async function startServer() {
         player.pendingOrderDraft = undefined;
         player.pendingMapDraft = undefined;
         player.futRevealed = undefined;
+        player.movieFrameRevealed = undefined;
       }
     }
 
@@ -7272,6 +7423,7 @@ async function startServer() {
             ...(typeof sub.mapDistanceKm === 'number' ? { mapDistanceKm: sub.mapDistanceKm } : {}),
             ...(typeof sub.mapInRadius === 'boolean' ? { mapInRadius: sub.mapInRadius } : {}),
             ...(typeof sub.mapDeptMatched === 'boolean' ? { mapDeptMatched: sub.mapDeptMatched } : {}),
+            ...(typeof sub.movieFramesUsed === 'number' ? { movieFramesUsed: sub.movieFramesUsed } : {}),
           },
         });
       } else {
@@ -7389,6 +7541,12 @@ async function startServer() {
         ? (() => {
             const guessScoreReveal = getGuessScoreRevealById(question.guessScoreId);
             return guessScoreReveal ? { guessScoreReveal } : {};
+          })()
+        : {}),
+      ...(question.movieFrameId
+        ? (() => {
+            const movieFrameReveal = buildMovieFrameReveal(question.movieFrameId);
+            return movieFrameReveal ? { movieFrameReveal } : {};
           })()
         : {}),
       playerResults,
@@ -9047,6 +9205,51 @@ async function startServer() {
     );
 
     socket.on(
+      'game:revealMovieFrame',
+      (
+        payload: { questionId?: string; targetCount?: number },
+        ack?: (res: MovieFrameRevealAck) => void,
+      ) => {
+        const respond = (res: MovieFrameRevealAck) => {
+          if (typeof ack === 'function') ack(res);
+        };
+        if (!currentRoomCode || !currentPlayerId) return respond({ ok: false });
+        const room = rooms.get(currentRoomCode);
+        if (!room || room.phase !== 'QUESTION') return respond({ ok: false });
+        const player = room.players.get(currentPlayerId);
+        if (!player || room.submissions.has(player.id)) return respond({ ok: false });
+        const question = room.deck[room.currentQuestionIndex];
+        if (
+          !question ||
+          !question.movieFrameId ||
+          question.id !== payload?.questionId ||
+          !getMovieFrameEntryById(question.movieFrameId)
+        ) {
+          return respond({ ok: false });
+        }
+
+        const currentCount = getMovieFramesUsedForPlayer(player, question);
+        const requested =
+          typeof payload?.targetCount === 'number' && Number.isFinite(payload.targetCount)
+            ? Math.floor(payload.targetCount)
+            : currentCount + 1;
+        const nextCount = Math.max(currentCount, Math.min(MOVIE_FRAME_COUNT, requested));
+        player.movieFrameRevealed = { questionId: question.id, revealedCount: nextCount };
+
+        const penalty = getMovieFrameCumulativePenalty(nextCount);
+        const basePoints = getDifficultyBasePoints(question.difficulty);
+        const remainingBasePoints = computeMovieFrameBasePoints(basePoints, nextCount);
+
+        respond({
+          ok: true,
+          revealedCount: nextCount,
+          penalty,
+          remainingBasePoints,
+        });
+      },
+    );
+
+    socket.on(
       'game:submitAnswer',
       ({
         optionIndex,
@@ -9184,12 +9387,17 @@ async function startServer() {
           player.pendingFreeDraft = undefined;
           player.pendingOrderDraft = undefined;
           player.pendingMapDraft = undefined;
+          const movieFramesUsed = question.movieFrameId
+            ? getMovieFramesUsedForPlayer(player, question)
+            : undefined;
           const pointsEarned = computeAnswerPoints(
             isCorrect,
             room.settings.speedBonus,
             speedRatio,
             question.difficulty,
-            getFutPenaltyForPlayer(player, question),
+            question.movieFrameId
+              ? getMovieFramePenaltyForPlayer(player, question)
+              : getFutPenaltyForPlayer(player, question),
           );
 
           room.submissions.set(player.id, {
@@ -9199,6 +9407,7 @@ async function startServer() {
             isCorrect,
             pointsEarned,
             answerText,
+            ...(movieFramesUsed !== undefined ? { movieFramesUsed } : {}),
           });
         }
 
@@ -9623,6 +9832,8 @@ async function startServer() {
   });
 
   void warmBlindtestV2Cache(handleDeezerWarmupDone);
+  initMovieFramesR2Sync();
+  initLanguageAudioR2Sync();
 }
 
 startServer().catch((err) => {

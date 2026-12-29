@@ -144,19 +144,24 @@ function isDigitsOnly(cleaned: string): boolean {
 }
 
 /**
- * Builds the set of words that appear across the accepted answers of at least 2 distinct questions
- * (grouped by canonical primary answer so duplicate prompts for the same entity don't penalize it).
+ * Builds the set of overly ubiquitous words that appear across many distinct free-text
+ * answers (e.g. "france", "madrid"), while avoiding false blocks on surnames or club names
+ * shared by only a handful of entities (e.g. "Fernandes", "Rodriguez", "Thuram").
+ * FUT card questions are excluded because they already declare curated surname aliases and
+ * share hundreds of common football names across the bank.
  */
 export function buildAmbiguousAnswerWords(questions: QuizQuestion[]): Set<string> {
   const wordToEntities = new Map<string, Set<string>>();
+  const allEntities = new Set<string>();
 
   for (const q of questions) {
-    if (q.answerMode !== 'free') continue;
+    if (q.answerMode !== 'free' || q.futPlayerId) continue;
     const answers = [...(q.acceptedAnswers ?? [])];
     if (q.correctAnswerDisplay) answers.push(q.correctAnswerDisplay);
     if (answers.length === 0) continue;
 
     const entityKey = cleanAnswerText(q.correctAnswerDisplay || answers[0] || q.id) || q.id;
+    allEntities.add(entityKey);
     for (const ans of answers) {
       const cleaned = cleanAnswerText(ans);
       if (!cleaned) continue;
@@ -172,9 +177,10 @@ export function buildAmbiguousAnswerWords(questions: QuizQuestion[]): Set<string
     }
   }
 
+  const threshold = Math.max(8, Math.ceil(allEntities.size * 0.01));
   const ambiguous = new Set<string>();
   for (const [word, entities] of wordToEntities.entries()) {
-    if (entities.size >= 2) {
+    if (entities.size >= threshold) {
       ambiguous.add(word);
     }
   }

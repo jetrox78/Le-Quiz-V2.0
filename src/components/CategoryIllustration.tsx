@@ -4,6 +4,7 @@ import {
   FUT_CARD_CATEGORY,
   GUESS_LANGUAGE_CATEGORY,
   GUESS_SCORE_CATEGORY,
+  MOVIE_FRAMES_CATEGORY,
   HISTORY_ORDER_CATEGORY,
   MAP_COUNTRY_CATEGORY,
   MAP_FRANCE_CATEGORY,
@@ -258,6 +259,29 @@ export function CategoryIllustration({
           {/* Stat bars */}
           <path d="M8.5 20.5 H23.5" stroke="#4D3309" strokeOpacity="0.45" strokeWidth="0.9" />
           <path d="M9.5 23 H14.5 M17.5 23 H22.5 M9.5 25.5 H14.5 M17.5 25.5 H22.5" stroke="#2D1C05" strokeWidth="1.3" strokeLinecap="round" />
+        </svg>
+      );
+
+    case MOVIE_FRAMES_CATEGORY:
+      return (
+        <svg viewBox="0 0 32 32" fill="none" className={className} aria-hidden="true">
+          <rect x="2.5" y="6.5" width="27" height="19" rx="2.5" fill="#0F1422" stroke="#64748B" strokeWidth="1.2" />
+          {/* Sprocket holes top & bottom */}
+          <rect x="5.2" y="8.6" width="2.2" height="1.6" rx="0.4" fill="#94A3B8" fillOpacity="0.65" />
+          <rect x="10.4" y="8.6" width="2.2" height="1.6" rx="0.4" fill="#94A3B8" fillOpacity="0.65" />
+          <rect x="15.6" y="8.6" width="2.2" height="1.6" rx="0.4" fill="#94A3B8" fillOpacity="0.65" />
+          <rect x="20.8" y="8.6" width="2.2" height="1.6" rx="0.4" fill="#94A3B8" fillOpacity="0.65" />
+          <rect x="25.1" y="8.6" width="1.7" height="1.6" rx="0.4" fill="#94A3B8" fillOpacity="0.65" />
+          <rect x="5.2" y="21.8" width="2.2" height="1.6" rx="0.4" fill="#94A3B8" fillOpacity="0.65" />
+          <rect x="10.4" y="21.8" width="2.2" height="1.6" rx="0.4" fill="#94A3B8" fillOpacity="0.65" />
+          <rect x="15.6" y="21.8" width="2.2" height="1.6" rx="0.4" fill="#94A3B8" fillOpacity="0.65" />
+          <rect x="20.8" y="21.8" width="2.2" height="1.6" rx="0.4" fill="#94A3B8" fillOpacity="0.65" />
+          <rect x="25.1" y="21.8" width="1.7" height="1.6" rx="0.4" fill="#94A3B8" fillOpacity="0.65" />
+          {/* Active widescreen frame */}
+          <rect x="5" y="11.6" width="14.2" height="8.8" rx="1.1" fill="#182034" stroke="#F59E0B" strokeWidth="1.2" />
+          <path d="M6.8 18.8L10.3 15.1L12.8 17.5L15 15.7L17.4 18.8H6.8Z" fill="#F59E0B" fillOpacity="0.72" />
+          {/* Locked next frame */}
+          <rect x="20.8" y="11.6" width="6.2" height="8.8" rx="1.1" fill="#0B0F1A" stroke="#475569" strokeWidth="1" strokeDasharray="1.8 1.5" />
         </svg>
       );
 

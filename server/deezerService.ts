@@ -386,11 +386,11 @@ function cleanTrackTitleForQuiz(rawTitle: string, rawShort?: string): string {
   const base = (rawShort && rawShort.trim()) || rawTitle.trim();
   const stripped = base
     .replace(
-      /\s*[\(\[](?:feat\.?|ft\.?|featuring|with|remaster(?:ed)?(?:\s*\d{2,4})?|\d{4}\s*remaster(?:ed)?|radio edit|single version|album version|original mix|live|acoustic|explicit|clean|bonus track|version\s+[^)\]]*|soundtrack|from\s+"[^"]+")[^\)\]]*[\)\]]/gi,
+      /\s*[\(\[]\s*(?:feat\.?|ft\.?|featuring|with|remaster(?:ed)?(?:\s*\d{2,4})?|\d{4}\s*remaster(?:ed)?|radio edit|single version|album version|original mix|live|acoustic|explicit|clean|bonus track|version\s+[^)\]]*|soundtrack|from\s+"[^"]+")(?=$|[\s\)\],;:\-–—])[^\)\]]*[\)\]]/gi,
       '',
     )
     .replace(
-      /\s*[-–—]\s*(?:remaster(?:ed)?(?:\s*\d{2,4})?|\d{4}\s*remaster(?:ed)?|radio edit|single version|album version|live|from\s+["«].*)$/i,
+      /\s*[-–—]\s*(?:remaster(?:ed)?(?:\s*\d{2,4})?|\d{4}\s*remaster(?:ed)?|radio edit|single version|album version|live|from\s+["«].*)(?=$|[\s,;:\-–—\(\[]).*$/i,
       '',
     )
     .replace(/\s+/g, ' ')
@@ -399,10 +399,12 @@ function cleanTrackTitleForQuiz(rawTitle: string, rawShort?: string): string {
 }
 
 function cleanArtistForQuiz(rawArtist: string): string {
-  return rawArtist
-    .replace(/\s*[\(\[]?(?:feat\.?|ft\.?|featuring)\s+.*$/i, '')
-    .replace(/\s+/g, ' ')
-    .trim() || rawArtist.trim();
+  return (
+    rawArtist
+      .replace(/(?:\s*[\(\[]\s*|\s*[,;&]\s*|\s+)(?:feat\.?|ft\.?|featuring)(?=$|[\s\)\],;:\-–—])\.?\s+.*$/i, '')
+      .replace(/\s+/g, ' ')
+      .trim() || rawArtist.trim()
+  );
 }
 
 function normalizeDedupKey(value: string): string {
@@ -1547,9 +1549,10 @@ function buildAcceptedArtistVariants(track: GenreTrackEntry): string[] {
   };
   add(track.cleanArtist);
   add(track.artist);
-  // Also accept comma-separated collaborations only if clearly multi-artist
-  if (track.cleanArtist.includes(' feat')) {
-    add(track.cleanArtist.split(/\s+feat/i)[0] || '');
+  // Also accept primary artist before a clean collaboration marker
+  const featMatch = /\s+(?:feat\.?|featuring|ft\.?)(?=$|[\s,;\(\[])/i.exec(track.cleanArtist);
+  if (featMatch && featMatch.index > 0) {
+    add(track.cleanArtist.slice(0, featMatch.index));
   }
   return Array.from(variants);
 }

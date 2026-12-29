@@ -8,6 +8,7 @@ import {
   GUESS_LANGUAGE_SPECS_BY_KEY,
   type GuessLanguageTtsSpec,
 } from '../src/shared/guessLanguageQuestions.ts';
+import { uploadLanguageClipToR2 } from './languageAudioR2.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -240,6 +241,7 @@ async function generateAndCacheClip(spec: GuessLanguageTtsSpec): Promise<CachedL
   const entry: CachedLanguageAudio = { buffer: wavBuf, mimeType: 'audio/wav' };
 
   memoryClipCache.set(spec.clipKey, entry);
+  void uploadLanguageClipToR2(spec.clipKey, wavBuf, 'audio/wav');
   try {
     await fsp.mkdir(CACHE_DIR, { recursive: true });
     const targetPath = path.join(CACHE_DIR, `${spec.clipKey}.wav`);
